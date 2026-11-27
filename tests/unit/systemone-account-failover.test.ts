@@ -43,6 +43,8 @@ vi.mock("@/sse/services/keyAccess.js", () => ({
 
 vi.mock("open-sse/handlers/systemoneCore.js", () => ({
 	handleSystemoneCore: mocks.handleSystemoneCore,
+	// The route validates before dispatch; a mock that omits it makes every request throw.
+	validateSystemonePayload: () => null,
 }))
 
 vi.mock("@/sse/services/tokenRefresh.js", () => ({

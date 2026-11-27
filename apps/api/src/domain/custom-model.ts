@@ -19,6 +19,7 @@ export interface CustomModelInput {
 	type?: unknown
 	caps?: unknown
 	transport?: unknown
+	upstreamModelId?: unknown
 }
 
 export interface CustomModelFields {
@@ -27,6 +28,7 @@ export interface CustomModelFields {
 	type: string
 	caps: CapabilityPatch | null
 	transport: string | null
+	upstreamModelId: string | null
 }
 
 /**
@@ -60,6 +62,19 @@ export function sanitizeTransport(
 	return trimmed && isKnown(trimmed) ? trimmed : null
 }
 
+/**
+ * The selector a provider expects in the request body when it differs from the id the
+ * model is stored under (Cloudflare's decision models want `clef`, not the full `@cf/…`
+ * path). A newline or NUL would let a stored value split an HTTP header, so a string
+ * carrying one is refused rather than stored.
+ */
+export function sanitizeUpstreamModelId(upstreamModelId: unknown): string | null {
+	if (typeof upstreamModelId !== "string") return null
+	const trimmed = upstreamModelId.trim()
+	if (!trimmed || trimmed.length > 256 || /[\r\n\0]/.test(trimmed)) return null
+	return trimmed
+}
+
 /** The required fields, and the normalised body to store when they are present. */
 export function readCustomModel(
 	input: CustomModelInput,
@@ -79,6 +94,7 @@ export function readCustomModel(
 		type,
 		caps: sanitizeCaps(input.caps, knownCaps),
 		transport: sanitizeTransport(input.transport, type, isKnownTransport),
+		upstreamModelId: sanitizeUpstreamModelId(input.upstreamModelId),
 	}
 }
 

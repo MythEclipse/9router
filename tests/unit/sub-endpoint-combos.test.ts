@@ -47,6 +47,8 @@ vi.mock("open-sse/handlers/embeddingsCore", () => ({
 
 vi.mock("open-sse/handlers/systemoneCore", () => ({
 	handleSystemoneCore: mocks.systemoneCore,
+	// The route validates the payload before dispatch; the mock must export it.
+	validateSystemonePayload: () => null,
 }))
 
 vi.mock("open-sse/handlers/sttCore", () => ({

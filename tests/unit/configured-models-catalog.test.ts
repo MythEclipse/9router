@@ -56,6 +56,21 @@ beforeEach(() => {
 	)
 })
 afterEach(() => vi.unstubAllGlobals())
+/**
+ * Fetch calls made against the node under test.
+ *
+ * A bare "fetch was not called" stopped being the invariant once no-auth free
+ * providers started resolving their own live catalogue from the same request: the
+ * opencode resolver runs on every list. What must never happen is a probe of the
+ * fixture gateway, whose models are supposed to come from saved custom models or
+ * an explicit per-connection list.
+ */
+function gatewayProbes() {
+	return (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(([url]) =>
+		String(url).includes("gateway.fixture"),
+	)
+}
+
 describe("configured public model catalogs", () => {
 	it("does not expand a compatible node beyond saved custom models", async () => {
 		db.getCustomModels.mockResolvedValue([
@@ -68,7 +83,7 @@ describe("configured public model catalogs", () => {
 		const models = await buildModelsList(["llm"])
 		expect(models.some((m) => m.id === "curated/chosen")).toBe(true)
 		expect(models.some((m) => m.id === "curated/upstream-live")).toBe(false)
-		expect(fetch).not.toHaveBeenCalled()
+		expect(gatewayProbes()).toEqual([])
 	})
 	it("uses the account catalog for providers with dynamic model discovery", async () => {
 		db.getProviderConnections.mockResolvedValue([
@@ -88,7 +103,7 @@ describe("configured public model catalogs", () => {
 	it("still discovers models for an unconfigured compatible node", async () => {
 		const models = await buildModelsList(["llm"])
 		expect(models.some((m) => m.id === "curated/upstream-live")).toBe(true)
-		expect(fetch).toHaveBeenCalledTimes(1)
+		expect(gatewayProbes()).toHaveLength(1)
 	})
 	it("keeps explicit per-connection model lists", async () => {
 		db.getProviderConnections.mockResolvedValue([
@@ -102,7 +117,7 @@ describe("configured public model catalogs", () => {
 		])
 		const models = await buildModelsList(["llm"])
 		expect(models.some((m) => m.id === "curated/explicit")).toBe(true)
-		expect(fetch).not.toHaveBeenCalled()
+		expect(gatewayProbes()).toEqual([])
 	})
 	it("respects disabled saved models and still exposes no-auth free providers", async () => {
 		db.getCustomModels.mockResolvedValue([

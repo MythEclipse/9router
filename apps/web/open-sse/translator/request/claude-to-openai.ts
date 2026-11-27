@@ -1,14 +1,9 @@
 import { encodeDataUri } from "../concerns/image.ts"
-import { collapseTextParts } from "../concerns/message.ts"
+import { collapseTextParts, stripAnthropicBillingHeader } from "../concerns/message.ts"
 import { adjustMaxTokens } from "../formats/maxTokens.ts"
 import { FORMATS } from "../formats.ts"
 import { register } from "../index.ts"
 import { CLAUDE_BLOCK, OPENAI_BLOCK, ROLE } from "../schema/index.ts"
-
-function stripAnthropicBillingHeader(text) {
-	if (typeof text !== "string") return ""
-	return text.replace(/^x-anthropic-billing-header:[^\n]*(?:\r?\n)?/i, "")
-}
 
 // Translation options threaded from translateRequest() (see translator/index.ts).
 type TranslationOptions = { preserveCacheControl?: boolean }

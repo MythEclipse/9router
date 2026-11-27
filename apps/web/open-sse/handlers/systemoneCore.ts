@@ -1,10 +1,43 @@
-import { getModelUpstreamId } from "../config/providerModels.ts"
+import { getModelMeta, getModelUpstreamId } from "../config/providerModels.ts"
 import { FETCH_CONNECT_TIMEOUT_MS, HTTP_STATUS } from "../config/runtimeConfig.ts"
 import { generateSessionId } from "../executors/opencode-zen.ts"
 import { PROVIDER_MEDIA } from "../providers/index.ts"
 import { createErrorResult, formatProviderError, parseUpstreamError } from "../utils/error.ts"
 
 const OPENCODE_PROVIDERS = new Set(["opencode", "opencode-zen"])
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+	Boolean(value) && typeof value === "object" && !Array.isArray(value)
+
+/**
+ * Validate a System One payload at the trust boundary.
+ *
+ * Decision models (Clef, Jev, Drex) take `questions`; extraction models such as
+ * Cloudflare `@cf/cloudflare/clairic` declare `payloadShape: "fields"` and take
+ * `fields` instead. A custom model that is not in the registry may use either map.
+ * Returns the error message, or null when the payload is acceptable.
+ */
+export function validateSystemonePayload(
+	body: Record<string, unknown> | null | undefined,
+	provider: string | null | undefined,
+	model: string | null | undefined,
+	customPayloadShape: string | null = null,
+): string | null {
+	// `state` is canonical; `input` is the same field on lanes that renamed it (Google).
+	if (!body || (body.state === undefined && body.input === undefined)) {
+		return "Missing required field: state"
+	}
+	const meta = provider && model ? getModelMeta(provider, model) : null
+	const shape = customPayloadShape || meta?.payloadShape || (meta ? "questions" : null)
+	if (shape === "fields") return isPlainObject(body.fields) ? null : "Missing required field: fields"
+	if (shape === "questions") {
+		return isPlainObject(body.questions) ? null : "Missing required field: questions"
+	}
+	if (!isPlainObject(body.questions) && !isPlainObject(body.fields)) {
+		return "Missing required field: questions"
+	}
+	return null
+}
 
 /**
  * Resolve the System One URL. A saved host override is joined with the registry
@@ -75,7 +108,12 @@ export function buildSystemoneAuthHeaders(cfg, token) {
  * @returns {Promise<{ success: boolean, response: Response, usage?: object, status?: number, error?: string }>}
  */
 export async function handleSystemoneCore({ body, modelInfo, credentials, log, onRequestSuccess }) {
-	const { provider, model } = modelInfo
+	const {
+		provider,
+		model,
+		upstreamModelId: customUpstreamModelId,
+		payloadShape: customPayloadShape,
+	} = modelInfo
 	const cfg = PROVIDER_MEDIA[provider]?.systemoneConfig
 	let targetUrl = buildSystemoneUrl(credentials?.providerSpecificData?.baseUrl, cfg)
 	if (!targetUrl) {
@@ -99,15 +137,14 @@ export async function handleSystemoneCore({ body, modelInfo, credentials, log, o
 		targetUrl = targetUrl.replace(/\{model\}/g, model)
 	}
 
-	// Validate input at the trust boundary; question-level shape is upstream's job.
+	// Validate input at the trust boundary; field/question schema details are upstream's job.
 	// `state` is canonical, `input` is the same field on lanes that renamed it (Google).
 	const state = readSystemoneState(body)
 	if (state === undefined) {
 		return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: state")
 	}
-	if (!body.questions || typeof body.questions !== "object" || Array.isArray(body.questions)) {
-		return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: questions")
-	}
+	const payloadError = validateSystemonePayload(body, provider, model, customPayloadShape)
+	if (payloadError) return createErrorResult(HTTP_STATUS.BAD_REQUEST, payloadError)
 
 	// Normalize shorthand string questions (e.g. { q: "Is this correct?" } -> { q: { type: "noul", instructions: "Is this correct?" } })
 	let questions = body.questions
@@ -137,15 +174,20 @@ export async function handleSystemoneCore({ body, modelInfo, credentials, log, o
 		// Zen lanes expect the official client session header; other providers don't need it.
 		...(OPENCODE_PROVIDERS.has(provider) ? { "x-opencode-session": generateSessionId() } : {}),
 	}
-	// Cloudflare validates the body model as a short selector (e.g. "clef-flash"), not the full id.
-	// The state goes out under this lane's own name and the alias key is dropped, so an
-	// upstream is never handed both `state` and `input`.
+	// Cloudflare validates the body model as a short selector (e.g. "clef", "clef-omni",
+	// "clairic"), not the full id. A custom model's own upstreamModelId wins over the
+	// registry lookup. The state goes out under this lane's own name and the alias key is
+	// dropped, so an upstream is never handed both `state` and `input`.
 	const { state: _state, input: _input, ...rest } = body
+	const customSelector =
+		typeof customUpstreamModelId === "string" && customUpstreamModelId.trim()
+			? customUpstreamModelId.trim()
+			: null
 	const requestBody = {
 		...rest,
 		[systemoneStateField(cfg)]: state,
-		questions,
-		model: getModelUpstreamId(provider, model) || model,
+		...(questions !== undefined && { questions }),
+		model: customSelector || getModelUpstreamId(provider, model) || model,
 	}
 
 	log?.debug?.("SYSTEMONE", `${provider.toUpperCase()} | ${model}`)
@@ -178,6 +220,12 @@ export async function handleSystemoneCore({ body, modelInfo, credentials, log, o
 		responseBody = await providerResponse.json()
 	} catch {
 		return createErrorResult(HTTP_STATUS.BAD_GATEWAY, `Invalid JSON response from ${provider}`)
+	}
+
+	// Cloudflare's REST API wraps the answer as { result: {...}, success, errors, messages }.
+	// Callers speak System One, so hand them the inner result like any other provider's.
+	if (responseBody?.result?.answers && !responseBody.answers) {
+		responseBody = responseBody.result
 	}
 
 	if (onRequestSuccess) await onRequestSuccess()

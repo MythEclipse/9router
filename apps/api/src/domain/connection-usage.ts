@@ -37,10 +37,24 @@ export function isApiKeyAuth(connection: { readonly authType?: unknown } | null)
 }
 
 /**
+ * Auth types that mean "this connection borrows a token from a desktop app".
+ *
+ * MiniMax Code connections created from the desktop app store no token at all
+ * (`authType` `mcode-lease`): the usage handler asks the app's broker for one.
+ * They are not API-key connections, so the key whitelist never covers them and
+ * they were refused as "not available" even though the handler knows how to
+ * borrow a token.
+ */
+export function isLeaseConnection(connection: { readonly authType?: unknown } | null): boolean {
+	return connection?.authType === "mcode-lease"
+}
+
+/**
  * Whether this connection may be asked for quota at all.
  *
- * Three routes to eligibility: OAuth, a whitelisted API-key provider, or a custom-quota node
- * that opted in. The order matters only for readability — the answer is the disjunction.
+ * Four routes to eligibility: OAuth, a lease-backed desktop connection, a
+ * whitelisted API-key provider, or a custom-quota node that opted in. The order
+ * matters only for readability — the answer is the disjunction.
  */
 export function canReadConnectionUsage(input: {
 	readonly connection: { readonly authType?: unknown; readonly provider?: unknown } | null
@@ -50,6 +64,7 @@ export function canReadConnectionUsage(input: {
 	const connection = input.connection
 	if (!connection) return false
 	if (isOAuthConnection(connection)) return true
+	if (isLeaseConnection(connection)) return true
 	if (input.customQuotaEnabled) return true
 	if (!isApiKeyAuth(connection)) return false
 	return input.usageApiKeyProviders.includes(String(connection.provider ?? ""))

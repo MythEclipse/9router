@@ -106,3 +106,44 @@ describe("NVIDIA fallback and capabilities", () => {
 		expect(minimaxCaps.tools).toBe(false)
 	})
 })
+
+describe("NVIDIA embedding catalog", () => {
+	const embeddingIds = [
+		"nvidia/nemotron-3.5-embed-8b",
+		"nvidia/nemotron-3.5-embed-1b",
+		"nvidia/nemotron-3-embed-1b",
+		"nvidia/nv-embedqa-mistral-7b-v2",
+		"nvidia/embed-qa-4",
+		"nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1",
+		"nvidia/llama-3.2-nv-embedqa-1b-v1",
+		"nvidia/nvclip",
+	]
+
+	it("drops the deleted nv-embedqa-e5-v5 model", () => {
+		const ids = nvidiaConfig.models.map((m: { id: string }) => m.id)
+		expect(ids.includes("nvidia/nv-embedqa-e5-v5")).toBe(false)
+	})
+
+	it("lists the live embedding models as embedding entries", () => {
+		const ids = nvidiaConfig.models.map((m: { id: string }) => m.id)
+		for (const id of embeddingIds) expect(ids).toContain(id)
+		for (const id of embeddingIds) {
+			const model = nvidiaConfig.models.find((m: { id: string }) => m.id === id)
+			expect(model?.kind).toBe("embedding")
+		}
+	})
+
+	it("declares inputType on the asymmetric models only", () => {
+		for (const id of embeddingIds) {
+			const model = nvidiaConfig.models.find((m: { id: string }) => m.id === id) as
+				| { inputType?: string }
+				| undefined
+			if (id === "nvidia/nvclip") {
+				expect(model?.inputType).toBeUndefined()
+			} else {
+				// "query" is NIM's read-time default; callers indexing passages send their own.
+				expect(model?.inputType).toBe("query")
+			}
+		}
+	})
+})

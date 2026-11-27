@@ -105,7 +105,7 @@ export default function ProviderBarChart({ byProvider }: ProviderBarChartProps) 
 							tickLine={false}
 							axisLine={false}
 							tickFormatter={fmt}
-							width={48}
+							width={50}
 						/>
 						<Tooltip
 							contentStyle={{

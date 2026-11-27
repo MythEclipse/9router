@@ -42,6 +42,9 @@ const isOpenAICompatibleNode = (provider) => String(provider || "").startsWith("
 // Opus/Sonnet 4.6 lack xhigh (Anthropic + Kiro docs) — keep the 4-level+max set.
 const CLAUDE_NO_XHIGH = ["none", "low", "medium", "high", "max"]
 
+// Antigravity Claude 5.5 serves low/medium/high/max — no xhigh, and thinking cannot be disabled.
+const AG_CLAUDE_5_5_LEVELS = ["low", "medium", "high", "max"]
+
 // Model-name pattern overrides (glob, first match wins) — more precise than format default.
 const PATTERN_THINKING = [
 	// Antigravity's Gemini 3.8 lane rejects "minimal" with 400 ("Thinking level
@@ -51,8 +54,16 @@ const PATTERN_THINKING = [
 	// token. Scoped to the provider because the direct Gemini API is not the same
 	// backend and may well accept it — `gemini-3.8-flash` on `gemini` keeps minimal.
 	{ provider: "antigravity", pattern: "*gemini-3.8*", levels: ["low", "medium", "high"] },
-	// Gemini 4 (Argon) rejects "minimal" with 400 — LOW is the floor; cannot disable thinking.
+	// Gemini 4 Neon & Hydrogen support xhigh in addition to low/medium/high (no minimal/none).
+	{ pattern: "*gemini-4-neon*", levels: ["low", "medium", "high", "xhigh"] },
+	{ pattern: "*gemini-4-hydrogen*", levels: ["low", "medium", "high", "xhigh"] },
+	// Gemini 4 (Argon, Carbon) rejects "minimal" with 400 — LOW is the floor; cannot disable thinking.
 	{ pattern: "*gemini-4*", levels: ["low", "medium", "high"] },
+	// Antigravity Claude 5.5 supports low, medium, high, max (no xhigh, no none).
+	{ provider: "antigravity", pattern: "*claude*sonnet-5-5*", levels: AG_CLAUDE_5_5_LEVELS },
+	{ provider: "antigravity", pattern: "*claude*sonnet-5.5*", levels: AG_CLAUDE_5_5_LEVELS },
+	{ provider: "antigravity", pattern: "*claude*opus-5-5*", levels: AG_CLAUDE_5_5_LEVELS },
+	{ provider: "antigravity", pattern: "*claude*opus-5.5*", levels: AG_CLAUDE_5_5_LEVELS },
 	{ pattern: "*claude*4.6*", levels: CLAUDE_NO_XHIGH },
 	{ pattern: "*claude*4-6*", levels: CLAUDE_NO_XHIGH },
 	{ provider: "codex", pattern: "*gpt-6*", levels: CODEX_GPT_5_6_LEVELS },
@@ -141,21 +152,24 @@ const PATTERN_THINKING = [
 
 // Returns valid thinking levels for a model, or null when the model has no reasoning.
 export function getThinkingLevels(provider, model) {
-	if (provider === "kiro" && resolveKiroEffortPath(model) === null) return null
-	const caps = getCapabilitiesForModel(provider, model)
+	// "ag" is the Antigravity alias; normalize once so provider-scoped pattern entries match either spelling.
+	const normalizedProvider = provider === "ag" ? "antigravity" : provider
+	if (normalizedProvider === "kiro" && resolveKiroEffortPath(model) === null) return null
+	const caps = getCapabilitiesForModel(normalizedProvider, model)
 	if (!caps.reasoning) return null
 	const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "")
 	const modelLevels =
-		provider === "codex"
+		normalizedProvider === "codex"
 			? getProviderModels("cx").find((entry) => entry.id === baseId)?.thinkingLevels
 			: null
 	const hit = PATTERN_THINKING.find(
-		(entry) => (!entry.provider || entry.provider === provider) && matchPattern(entry.pattern, model),
+		(entry) =>
+			(!entry.provider || entry.provider === normalizedProvider) && matchPattern(entry.pattern, model),
 	)
 	let levels =
 		modelLevels ||
 		hit?.levels ||
-		(isOpenAICompatibleNode(provider) && OPENAI_MAX_EFFORT_MODEL.test(baseId)
+		(isOpenAICompatibleNode(normalizedProvider) && OPENAI_MAX_EFFORT_MODEL.test(baseId)
 			? CODEX_GPT_5_6_LEVELS
 			: null) ||
 		FORMAT_LEVELS[caps.thinkingFormat] ||

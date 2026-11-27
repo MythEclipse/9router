@@ -13,14 +13,40 @@
  */
 
 /**
+ * Scales for compact token counts, largest first. Trillions are included because a
+ * usage axis over a busy gateway passes a billion, and scaling only to `M` printed
+ * `1100.0M` — seven characters that overflowed the YAxis and clipped the leading digit.
+ */
+const COMPACT_TOKEN_UNITS = [
+	{ value: 1e12, suffix: "T" },
+	{ value: 1e9, suffix: "B" },
+	{ value: 1e6, suffix: "M" },
+	{ value: 1e3, suffix: "K" },
+]
+
+/**
  * A compact token count for an axis or legend: `1.2M`, `850.0K`, `42`.
  *
- * One decimal at both scales, so the labels stay visually aligned.
+ * One decimal at every scale, so the labels stay visually aligned.
  */
 export function formatTokenCount(n: number | null | undefined): string {
-	const value = Number(n) || 0
-	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
-	if (value >= 1000) return `${(value / 1000).toFixed(1)}K`
+	const value = Number(n)
+	if (!Number.isFinite(value) || value === 0) return "0"
+	const abs = Math.abs(value)
+	const sign = value < 0 ? "-" : ""
+
+	for (let i = 0; i < COMPACT_TOKEN_UNITS.length; i++) {
+		const { value: unit, suffix } = COMPACT_TOKEN_UNITS[i]
+		if (abs < unit) continue
+		const scaled = abs / unit
+		if (Number(scaled.toFixed(1)) >= 1000 && i > 0) {
+			const upper = COMPACT_TOKEN_UNITS[i - 1]
+			return `${sign}${(abs / upper.value).toFixed(1)}${upper.suffix}`
+		}
+		return `${sign}${scaled.toFixed(1)}${suffix}`
+	}
+
+	if (Math.round(abs) >= 1000) return `${sign}1.0K`
 	return String(value)
 }
 

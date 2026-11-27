@@ -114,13 +114,19 @@ export function makeCustomModels({
 					type: body.type,
 					caps: body.caps,
 					transport: body.transport,
+					upstreamModelId: body.upstreamModelId,
 				},
 				capabilityKeys,
 				knownTransport,
 			)
 			if (isCustomModelRefusal(fields)) throw invalid(fields.message)
 
-			const { caps, transport, ...rest } = body as Record<string, unknown>
+			const {
+				caps,
+				transport,
+				upstreamModelId: _upstreamModelId,
+				...rest
+			} = body as Record<string, unknown>
 			return models.add({
 				...rest,
 				...(fields satisfies CustomModelFields),
@@ -129,6 +135,9 @@ export function makeCustomModels({
 				// re-save with a bad transport must do.
 				...(caps === undefined ? {} : { caps: fields.caps }),
 				...(transport === undefined ? {} : fields.transport ? { transport: fields.transport } : {}),
+				// Same contract: absent means leave the stored selector alone, null means it
+				// was unusable and must not overwrite a good one.
+				...(fields.upstreamModelId ? { upstreamModelId: fields.upstreamModelId } : {}),
 			})
 		},
 

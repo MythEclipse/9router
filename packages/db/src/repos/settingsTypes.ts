@@ -168,6 +168,8 @@ export interface Settings {
 	ponytailLevel: string
 	customPromptEnabled: boolean
 	customPrompt: string
+	/** REA allow: replace built-in security-policy paragraphs with REA guidance. */
+	reaAllowEnabled: boolean
 	pxpipeEnabled: boolean
 	pxpipeAutoInstall: boolean
 	pxpipeMinChars: number
@@ -301,6 +303,8 @@ export const DEFAULT_SETTINGS = {
 	ponytailEnabled: false,
 	ponytailLevel: "full",
 	// User-authored system prompt, injected independently of the built-in savers.
+	// REA allow: replace built-in security-policy paragraphs with REA guidance.
+	reaAllowEnabled: false,
 	customPromptEnabled: false,
 	customPrompt: "",
 	pxpipeEnabled: false,

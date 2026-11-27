@@ -105,6 +105,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
 			responseFormat,
 			language,
 			style,
+			options: body,
 		})
 		if (result.success) return result.response
 		return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "TTS failed")
@@ -140,6 +141,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
 			responseFormat,
 			language,
 			style,
+			options: body,
 		})
 
 		if (result.success) return result.response

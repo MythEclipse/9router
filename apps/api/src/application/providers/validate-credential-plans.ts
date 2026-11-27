@@ -1,5 +1,6 @@
 /** Validate credential: static and generic probe plans. */
 
+import { createHash } from "node:crypto"
 import type { AiProviderEntry, ProbePlan, RegistryEntry } from "./validate-credential-types.ts"
 import {
 	bearer,
@@ -125,11 +126,19 @@ export function staticPlan(
 				verdict: byStatus(blackboxVerdict),
 			}
 		case "opencode-go":
+			// opencode.ai answers 400 missing_session_id without this header, and the probe's
+			// notRefused verdict reads a 400 as "key accepted" — so without it every key looked
+			// valid. The id is derived from the key (SHA-256, 16 hex chars): the raw key is never
+			// stored or logged and the probe stays stateless.
 			return {
 				request: {
 					url: "https://opencode.ai/inference/go/openai/v1/chat/completions",
 					method: "POST",
-					headers: { ...json, ...bearer(apiKey) },
+					headers: {
+						...json,
+						...bearer(apiKey),
+						"x-opencode-session": `validate-${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}`,
+					},
 					body: JSON.stringify({
 						model: defaultModel("opencode-go"),
 						messages: [{ role: "user", content: "ping" }],

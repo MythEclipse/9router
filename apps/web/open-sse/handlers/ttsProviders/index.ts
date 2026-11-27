@@ -2,7 +2,7 @@
 
 import { parseModelVoice } from "./_base.ts"
 import edgeTts, { fetchEdgeTtsVoices } from "./edgeTts.ts"
-import elevenlabs, { fetchElevenLabsVoices } from "./elevenlabs.ts"
+import elevenlabs, { fetchElevenLabsModels, fetchElevenLabsVoices } from "./elevenlabs.ts"
 import gemini, { fetchGeminiVoices } from "./gemini.ts"
 import { FORMAT_HANDLERS } from "./genericFormats.ts"
 import googleTts from "./googleTts.ts"
@@ -55,6 +55,12 @@ export const VOICE_FETCHERS = {
 	gemini: fetchGeminiVoices,
 }
 
-export type { ElevenLabsVoice } from "./elevenlabs.ts"
+export type { ElevenLabsTtsModel, ElevenLabsVoice } from "./elevenlabs.ts"
 // Re-export for backward compat
-export { fetchEdgeTtsVoices, fetchElevenLabsVoices, fetchGeminiVoices, fetchLocalDeviceVoices }
+export {
+	fetchEdgeTtsVoices,
+	fetchElevenLabsModels,
+	fetchElevenLabsVoices,
+	fetchGeminiVoices,
+	fetchLocalDeviceVoices,
+}

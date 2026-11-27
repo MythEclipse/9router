@@ -1,9 +1,10 @@
 import { getClientIp } from "@9router/auth/loginLimiter"
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig"
-import { handleSystemoneCore } from "open-sse/handlers/systemoneCore"
+import { handleSystemoneCore, validateSystemonePayload } from "open-sse/handlers/systemoneCore"
+import REGISTRY from "open-sse/providers/registry/index"
 import { handleComboChat } from "open-sse/services/combo"
 import { errorResponse } from "open-sse/utils/error"
-import { getSettings } from "@/lib/localDb"
+import { getCustomModels, getSettings } from "@/lib/localDb"
 import { saveRequestUsage } from "@/lib/usageDb"
 import { unavailableCredentialResponse } from "../services/accountFallbackLoop.ts"
 import {
@@ -78,10 +79,6 @@ export async function handleSystemone(request) {
 	) {
 		return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: state")
 	}
-	if (!body.questions || typeof body.questions !== "object" || Array.isArray(body.questions)) {
-		return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: questions")
-	}
-
 	// Per-key access control: requested target, before combo expansion.
 	const keyCtx = await keyAccess.getKeyAccessContext(request)
 	if (typeof keyAccess.enforceKeyAccess === "function") {
@@ -118,6 +115,34 @@ export async function handleSystemone(request) {
 	return handleSingleModelSystemone(body, modelStr, apiKey, url.pathname, keyCtx)
 }
 
+/**
+ * The upstreamModelId a custom System One model declared, when one exists.
+ *
+ * The provider may arrive as a registry id or as any of its aliases, so every accepted
+ * spelling is checked. A store failure falls back to static registry metadata rather
+ * than failing the request.
+ */
+async function resolveCustomUpstreamModelId(provider, model) {
+	try {
+		const entry = REGISTRY.find((r) => r.id === provider || r.alias === provider)
+		const accepted = new Set(
+			[provider, entry?.id, entry?.alias, entry?.uiAlias, ...(entry?.aliases || [])].filter(Boolean),
+		)
+		const hit = (await getCustomModels()).find(
+			(c) =>
+				c &&
+				c.type === "systemone" &&
+				accepted.has(c.providerAlias) &&
+				c.id === model &&
+				typeof c.upstreamModelId === "string" &&
+				c.upstreamModelId.trim(),
+		)
+		return hit ? String(hit.upstreamModelId).trim() : null
+	} catch {
+		return null
+	}
+}
+
 async function handleSingleModelSystemone(body, modelStr, apiKey, endpoint, keyCtx) {
 	const modelInfo = await modelService.getModelInfo(modelStr)
 	if (!modelInfo.provider) {
@@ -126,6 +151,12 @@ async function handleSingleModelSystemone(body, modelStr, apiKey, endpoint, keyC
 	}
 
 	const { provider, model } = modelInfo
+
+	// A custom System One model may carry its own upstreamModelId (the short selector
+	// Cloudflare expects). Registry metadata cannot know it, so it is read from the store.
+	const customUpstreamModelId = await resolveCustomUpstreamModelId(provider, model)
+	const payloadError = validateSystemonePayload(body, provider, model)
+	if (payloadError) return errorResponse(HTTP_STATUS.BAD_REQUEST, payloadError)
 
 	// Per-key access control for direct models
 	if (typeof keyAccess.enforceKeyAccessResolved === "function") {
@@ -174,7 +205,11 @@ async function handleSingleModelSystemone(body, modelStr, apiKey, endpoint, keyC
 
 		const result = await handleSystemoneCore({
 			body,
-			modelInfo: { provider, model },
+			modelInfo: {
+				provider,
+				model,
+				...(customUpstreamModelId ? { upstreamModelId: customUpstreamModelId } : {}),
+			},
 			credentials: refreshedCredentials,
 			log,
 			onRequestSuccess: async () => {

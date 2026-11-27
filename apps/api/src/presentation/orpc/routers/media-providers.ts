@@ -48,6 +48,16 @@ export const mediaProvidersRouter = {
 			context.useCases.ttsVoices.elevenlabs({ lang: input?.lang }),
 		),
 
+	/**
+	 * Live TTS models for the connected account, falling back to the static catalogue.
+	 *
+	 * Never fails: a picker with no models cannot be used, so a missing connection or an
+	 * upstream refusal both answer with the shipped list.
+	 */
+	elevenlabsModels: authed.handler(async ({ context }) =>
+		context.useCases.ttsVoices.elevenlabsModels(),
+	),
+
 	/** `languages: [...]` per voice; a voice with none is still usable. */
 	inworldVoices: authed
 		.input(Lang)

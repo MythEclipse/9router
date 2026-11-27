@@ -92,11 +92,27 @@ export function getAntigravityModelQuota(quotas, model) {
 	}
 
 	// 2. Direct tier aliases if base model was passed
-	if (cleanModel === "claude-sonnet-5-5" && quotas["claude-sonnet-5-5-high"]) {
-		candidates.push(quotas["claude-sonnet-5-5-high"])
+	// Claude 5.5 defaults to its medium tier, so the base alias reads medium first and
+	// only falls back to high when the account reports no medium row.
+	if (cleanModel === "claude-sonnet-5-5") {
+		const row = quotas["claude-sonnet-5-5-medium"] || quotas["claude-sonnet-5-5-high"]
+		if (row) candidates.push(row)
 	}
-	if (cleanModel === "claude-opus-5-5" && quotas["claude-opus-5-5-high"]) {
-		candidates.push(quotas["claude-opus-5-5-high"])
+	if (cleanModel === "claude-opus-5-5") {
+		const row = quotas["claude-opus-5-5-medium"] || quotas["claude-opus-5-5-high"]
+		if (row) candidates.push(row)
+	}
+	if (cleanModel === "gemini-4-carbon" && quotas["gemini-4-carbon-high"]) {
+		candidates.push(quotas["gemini-4-carbon-high"])
+	}
+	if (cleanModel === "gemini-4-argon" && quotas["gemini-4-argon-high"]) {
+		candidates.push(quotas["gemini-4-argon-high"])
+	}
+	if (cleanModel === "gemini-4-neon" && quotas["gemini-4-neon-high"]) {
+		candidates.push(quotas["gemini-4-neon-high"])
+	}
+	if (cleanModel === "gemini-4-hydrogen" && quotas["gemini-4-hydrogen-high"]) {
+		candidates.push(quotas["gemini-4-hydrogen-high"])
 	}
 	if (cleanModel === "gemini-3.8-flash" && quotas["gemini-3.8-flash-medium"]) {
 		candidates.push(quotas["gemini-3.8-flash-medium"])

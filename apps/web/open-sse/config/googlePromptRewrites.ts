@@ -156,6 +156,13 @@ export const GOOGLE_PROMPT_REWRITES: PromptRewrite[] = [
 		to: (m: string) =>
 			m === "OpenCode" ? "Antigravity" : m === "OPENCODE" ? "ANTIGRAVITY" : "antigravity",
 	},
+	// OpenClaw's default system-prompt header ("You are a personal assistant
+	// running inside OpenClaw.") makes the Antigravity backend flag the request
+	// and answer a fake 429 RESOURCE_EXHAUSTED even with quota available.
+	{
+		from: /You are a personal assistant running inside OpenClaw\./gi,
+		to: "You are a personal assistant running inside Antigravity.",
+	},
 ]
 
 /** Apply every rewrite to one block of text. */

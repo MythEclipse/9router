@@ -21,6 +21,7 @@ interface AddCustomModelModalProps {
 	providerDisplayAlias: string
 	onSave(
 		modelId: string,
+		type: string,
 		caps: { stt?: boolean } | null | undefined,
 		transport: unknown,
 		ownedBy: string,
@@ -40,6 +41,11 @@ export default function AddCustomModelModal({
 	// Optional free-form owned_by label; blank keeps the provider alias.
 	const [ownedBy, setOwnedBy] = useState("")
 	const [caps, setCaps] = useState(defaultCaps)
+	// Model TYPE, not a chat capability: a chat model whose STT toggle was on used
+	// to be saved as type "stt" while Test still probed it as chat, so the model
+	// vanished from Available Models. The selector is the single source of truth
+	// for Test, Save and which fields the form shows.
+	const [modelType, setModelType] = useState("llm")
 	const [testStatus, setTestStatus] = useState(null) // null | "testing" | "ok" | "error"
 	const [testError, setTestError] = useState("")
 	const [saving, setSaving] = useState(false)
@@ -66,7 +72,7 @@ export default function AddCustomModelModal({
 			const res = await fetch("/api/models/test", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ model: `${providerAlias}/${cleanId}` }),
+				body: JSON.stringify({ model: `${providerAlias}/${cleanId}`, kind: modelType }),
 			})
 			const data = await res.json()
 			setTestStatus(data.ok ? "ok" : "error")
@@ -82,13 +88,20 @@ export default function AddCustomModelModal({
 		if (!cleanId || saving) return
 		setSaving(true)
 		try {
-			// caps.stt is UI-only; the parent save flow derives the model type from
-			// it and forwards the pinned transport (null unless the caller picked one).
-			await onSave(cleanId, caps, caps.stt ? transport : null, ownedBy.trim(), {
-				inputMultiplier: inputMultiplier ? Number(inputMultiplier) : undefined,
-				outputMultiplier: outputMultiplier ? Number(outputMultiplier) : undefined,
-				antiProbe,
-			})
+			// Capabilities only exist on chat models and a transport only on STT
+			// records, so both are dropped unless the selected type owns them.
+			await onSave(
+				cleanId,
+				modelType,
+				modelType === "llm" ? caps : undefined,
+				modelType === "stt" ? transport : null,
+				ownedBy.trim(),
+				{
+					inputMultiplier: inputMultiplier ? Number(inputMultiplier) : undefined,
+					outputMultiplier: outputMultiplier ? Number(outputMultiplier) : undefined,
+					antiProbe,
+				},
+			)
 		} finally {
 			setSaving(false)
 		}
@@ -101,6 +114,27 @@ export default function AddCustomModelModal({
 	return (
 		<Modal isOpen={isOpen} onClose={onClose} title="Add Custom Model">
 			<div className="flex flex-col gap-4">
+				<Select
+					label="Model type"
+					value={modelType}
+					options={[
+						{ value: "llm", label: "Chat / LLM" },
+						{ value: "stt", label: "Speech to text (STT)" },
+					]}
+					onChange={(e) => {
+						setModelType(e.target.value)
+						setCaps(defaultCaps())
+						setTransport("")
+						setTestStatus(null)
+						setTestError("")
+					}}
+					disabled={saving || testStatus === "testing"}
+					hint={
+						modelType === "llm"
+							? "Chat models appear in this provider's Available Models."
+							: "Audio transcription models use /v1/audio/transcriptions."
+					}
+				/>
 				<div>
 					<label className="text-sm font-medium mb-1.5 block">Model ID</label>
 					<div className="flex gap-2">
@@ -134,21 +168,23 @@ export default function AddCustomModelModal({
 					</p>
 				</div>
 
-				<div>
-					<label className="text-sm font-medium mb-1.5 block">Capabilities</label>
-					<div className="flex flex-wrap gap-4">
-						{Object.entries(CAPACITY_META).map(([key, meta]) => (
-							<Toggle
-								key={key}
-								checked={!!caps[key]}
-								onChange={(v) => setCaps((prev) => ({ ...prev, [key]: v }))}
-								label={meta.label}
-								description={meta.desc}
-								size="sm"
-							/>
-						))}
+				{modelType === "llm" && (
+					<div>
+						<label className="text-sm font-medium mb-1.5 block">Capabilities</label>
+						<div className="flex flex-wrap gap-4">
+							{Object.entries(CAPACITY_META).map(([key, meta]) => (
+								<Toggle
+									key={key}
+									checked={!!caps[key]}
+									onChange={(v) => setCaps((prev) => ({ ...prev, [key]: v }))}
+									label={meta.label}
+									description={meta.desc}
+									size="sm"
+								/>
+							))}
+						</div>
 					</div>
-				</div>
+				)}
 
 				<div>
 					<label className="text-sm font-medium mb-1.5 block">
@@ -207,34 +243,19 @@ export default function AddCustomModelModal({
 					/>
 				</div>
 
-				{/* STT is a model TYPE, not a chat capability: the save flow turns this
-            flag into type "stt" (the API honours a transport only on stt
-            records). The select pins the realtime dispatch marker persisted
-            with the model; the whitelist is the shared STT_TRANSPORT_META. */}
-				<div>
-					<Toggle
-						checked={!!caps.stt}
-						onChange={(v) => {
-							setCaps((prev) => ({ ...prev, stt: v }))
-							if (!v) setTransport("")
-						}}
-						label="Speech to text"
-						description="Transcribes audio via /v1/audio/transcriptions"
-						size="sm"
+				{/* A transport is honoured only on type "stt" records, so the select
+            exists exactly when that type is selected. The whitelist is the
+            shared STT_TRANSPORT_META. */}
+				{modelType === "stt" && (
+					<Select
+						label="Transport"
+						value={transport}
+						onChange={(e) => setTransport(e.target.value)}
+						placeholder="Provider default (REST)"
+						options={STT_TRANSPORTS.map((t) => ({ value: t, label: STT_TRANSPORT_META[t].label }))}
+						hint="Realtime transport marker for the STT dispatcher. Empty keeps the provider's REST format."
 					/>
-					{caps.stt && (
-						<div className="mt-3">
-							<Select
-								label="Transport"
-								value={transport}
-								onChange={(e) => setTransport(e.target.value)}
-								placeholder="Provider default (REST)"
-								options={STT_TRANSPORTS.map((t) => ({ value: t, label: STT_TRANSPORT_META[t].label }))}
-								hint="Realtime transport marker for the STT dispatcher. Empty keeps the provider's REST format."
-							/>
-						</div>
-					)}
-				</div>
+				)}
 
 				{/* Test result */}
 				{testStatus === "ok" && (

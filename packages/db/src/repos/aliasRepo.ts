@@ -14,6 +14,8 @@ export interface CustomModel {
 	inputMultiplier?: number
 	outputMultiplier?: number
 	antiProbe?: boolean
+	/** Upstream selector sent in the body when it differs from the stored id (Cloudflare Clairic). */
+	upstreamModelId?: string
 	[key: string]: unknown
 }
 
@@ -29,6 +31,7 @@ export interface CustomModelInput {
 	inputMultiplier?: number | string
 	outputMultiplier?: number | string
 	antiProbe?: unknown
+	upstreamModelId?: string
 }
 
 /** One tool's anthropic-to-openai alias mappings. */
@@ -80,11 +83,14 @@ export async function addCustomModel({
 	inputMultiplier,
 	outputMultiplier,
 	antiProbe,
+	upstreamModelId,
 }: CustomModelInput): Promise<boolean> {
 	const k = customKey(providerAlias, id, type)
 	const inMult = positiveMultiplier(inputMultiplier)
 	const outMult = positiveMultiplier(outputMultiplier)
 	const ap = typeof antiProbe === "boolean" ? antiProbe : undefined
+	const cleanUpstream =
+		typeof upstreamModelId === "string" && upstreamModelId.trim() ? upstreamModelId.trim() : null
 	const db = await getAdapter()
 	let added = false
 	db.transaction(() => {
@@ -103,6 +109,7 @@ export async function addCustomModel({
 				...(inMult !== undefined ? { inputMultiplier: inMult } : {}),
 				...(outMult !== undefined ? { outputMultiplier: outMult } : {}),
 				...(ap !== undefined ? { antiProbe: ap } : {}),
+				...(cleanUpstream ? { upstreamModelId: cleanUpstream } : {}),
 			}
 			db.run(`UPDATE kv SET value = ? WHERE scope = 'customModels' AND key = ?`, [
 				stringifyJson(next),
@@ -121,6 +128,7 @@ export async function addCustomModel({
 			...(inMult !== undefined ? { inputMultiplier: inMult } : {}),
 			...(outMult !== undefined ? { outputMultiplier: outMult } : {}),
 			...(ap !== undefined ? { antiProbe: ap } : {}),
+			...(cleanUpstream ? { upstreamModelId: cleanUpstream } : {}),
 		})
 		db.run(`INSERT INTO kv(scope, key, value) VALUES('customModels', ?, ?)`, [k, value])
 		added = true

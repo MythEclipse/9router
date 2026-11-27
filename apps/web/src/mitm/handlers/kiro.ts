@@ -486,7 +486,7 @@ function convertOpenAIToKiro(chunk, state) {
 	}
 
 	if (frames.length === 0) {
-		// اولین چانک ممکنه فقط role/empty باشه - initial رو همون‌جا بفرست
+		// The first chunk may carry only role/empty content - send the initial event there
 		if (!state.initialSent) return withInitialFrame(state, null)
 		return null
 	}

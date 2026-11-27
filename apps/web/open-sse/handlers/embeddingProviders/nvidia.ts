@@ -30,6 +30,23 @@ function modelEntry(model: string): Record<string, unknown> | undefined {
 	return models?.find((m) => m.id === model)
 }
 
+/** The only values NIM accepts; anything else degrades retrieval or is rejected. */
+const INPUT_TYPE_VALUES = ["query", "passage"]
+
+/**
+ * Pick the `input_type` to send: the caller's value when it is one NIM accepts,
+ * the model's declared default otherwise. A caller-supplied value is untrusted
+ * input, and forwarding a typo makes NIM answer 400 instead of embedding.
+ */
+function resolveInputType(
+	clientValue: unknown,
+	modelDefault: string | undefined,
+): string | undefined {
+	if (!modelDefault) return undefined
+	const raw = typeof clientValue === "string" ? clientValue.trim().toLowerCase() : ""
+	return INPUT_TYPE_VALUES.includes(raw) ? raw : modelDefault
+}
+
 /** Request body for one NIM embeddings call. */
 interface NvidiaEmbedContext {
 	input?: unknown
@@ -69,7 +86,7 @@ const Nvidia = {
 		// A caller's choice wins; otherwise the model's own requirement. Omitted
 		// entirely when neither exists - a symmetric model rejects a field it does
 		// not implement, so this must not be sent "just in case".
-		const resolvedInputType = input_type || (entry?.inputType as string | undefined)
+		const resolvedInputType = resolveInputType(input_type, entry?.inputType as string | undefined)
 		if (resolvedInputType) body.input_type = resolvedInputType
 
 		const resolvedTruncate = truncate || (entry?.truncate as string | undefined)

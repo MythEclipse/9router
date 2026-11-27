@@ -123,6 +123,13 @@ export interface ModelCataloguePort {
 	/** Models a free provider currently publishes, fetched live. */
 	liveFree(): Promise<LiveCatalogueEntry[]>
 	capabilities(provider: string, model: string): Capabilities
+	/**
+	 * The thinking levels this model really serves, or null when it does not think.
+	 *
+	 * Published alongside the caps so a CLI-tool card can seed its own level list from
+	 * the same table /v1/models uses, instead of guessing from the model name.
+	 */
+	thinkingLevels(provider: string, model: string): string[] | null
 	/** Resolves an alias to the provider id the capability tables are keyed by. */
 	providerIdOf(alias: string): string
 	/** What a combo's members add up to, or null when no member is known. */

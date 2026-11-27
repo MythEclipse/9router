@@ -8,7 +8,7 @@ import type { ModelListAdapter } from "9router-api/application/providers/ports"
 import { getModelsByProviderId } from "open-sse/config/providerModels"
 import { resolveOllamaLocalHost } from "open-sse/config/providers"
 import codexProvider from "open-sse/providers/registry/codex"
-import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared"
+import { ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION } from "open-sse/providers/shared"
 import { resolveClineModels, resolveClinepassModels } from "open-sse/services/clinepassModels"
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels"
 import { resolveCursorModels } from "open-sse/services/cursorModels"
@@ -362,6 +362,10 @@ export async function resolveCustomModels(
 								"Content-Type": "application/json",
 								Authorization: `Bearer ${connection.accessToken}`,
 								"User-Agent": ANTIGRAVITY_IDE_USER_AGENT,
+								// The Hub client fingerprint is checked as a triple: UA alone is not
+								// enough for the endpoint to treat the caller as the desktop app.
+								"X-Client-Name": "antigravity",
+								"X-Client-Version": ANTIGRAVITY_IDE_VERSION,
 							},
 							body: JSON.stringify({}),
 							signal: AbortSignal.timeout(timeoutMs),

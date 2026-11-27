@@ -172,6 +172,13 @@ export const MODEL_PRICING = {
 		cache_creation: 5.0,
 	},
 	"claude-opus-5-5": { input: 4.0, output: 20.0, cached: 0.2, reasoning: 20.0, cache_creation: 5.0 },
+	"claude-opus-5-5-max": {
+		input: 4.0,
+		output: 20.0,
+		cached: 0.2,
+		reasoning: 20.0,
+		cache_creation: 5.0,
+	},
 	"claude-opus-5-5-high": {
 		input: 4.0,
 		output: 20.0,
@@ -229,6 +236,13 @@ export const MODEL_PRICING = {
 		cache_creation: 2.5,
 	},
 	"claude-sonnet-5-5-thinking": {
+		input: 2.0,
+		output: 10.0,
+		cached: 0.2,
+		reasoning: 10.0,
+		cache_creation: 2.5,
+	},
+	"claude-sonnet-5-5-max": {
 		input: 2.0,
 		output: 10.0,
 		cached: 0.2,
@@ -1059,6 +1073,12 @@ export const PATTERN_PRICING = [
 	{
 		pattern: "gemini-*-pro",
 		pricing: { input: 2.0, output: 12.0, cached: 0.25, reasoning: 18.0, cache_creation: 2.0 },
+	},
+	// Gemini 4 Hydrogen: flat $1.50 / $7.50 across the 1M window. Implicit caching only (95% off
+	// input → $0.075); there are no explicit cache writes, so cache_creation bills as plain input.
+	{
+		pattern: "gemini-4-hydrogen*",
+		pricing: { input: 1.5, output: 7.5, cached: 0.075, reasoning: 7.5, cache_creation: 1.5 },
 	},
 	{
 		pattern: "gemini-4-*",

@@ -19,7 +19,7 @@ describe("Gemini 4 Argon Support & Config", () => {
 		expect(models["gemini-4-argon-high"]).toBe("gemini-4-argon-high(high)")
 		expect(models["gemini-4-argon-medium"]).toBe("gemini-4-argon-medium(medium)")
 		expect(models["gemini-4-argon-low"]).toBe("gemini-4-argon-low(low)")
-		expect(models["gemini-4-argon"]).toBe("gemini-4-argon-medium(medium)")
+		expect(models["gemini-4-argon"]).toBe("gemini-4-argon-high(high)")
 	})
 
 	it("resolves capabilities correctly for gemini-4-argon models with official limits", () => {

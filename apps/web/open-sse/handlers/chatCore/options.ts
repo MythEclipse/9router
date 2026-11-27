@@ -65,6 +65,8 @@ export interface TokenSaverConfig {
 	ponytailLevel?: unknown
 	customPromptEnabled?: boolean
 	customPrompt?: string
+	/** REA allow: strip built-in security-policy paragraphs, inject REA guidance. */
+	reaAllowEnabled?: boolean
 	pxpipeEnabled?: unknown
 	pxpipeMinChars?: unknown
 	pxpipeTimeoutMs?: number
@@ -184,6 +186,7 @@ const TOKEN_SAVER_FIELDS = [
 	"ponytailLevel",
 	"customPromptEnabled",
 	"customPrompt",
+	"reaAllowEnabled",
 	"pxpipeEnabled",
 	"pxpipeMinChars",
 	"pxpipeTimeoutMs",

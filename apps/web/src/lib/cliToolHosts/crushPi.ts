@@ -34,6 +34,7 @@ import { parseTOML, stringifyTOML } from "confbox"
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities"
 import { resolveCliApiKey } from "@/app/api/cli-tools/resolveApiKey"
 import { resolveModelDisplayName } from "@/shared/utils/modelDisplayName"
+import { sanitizePiModelCaps } from "@/shared/utils/piModels"
 import { readConfigForWrite } from "../cliTools/configWrite"
 
 import { execAsync, readJson } from "./shared.ts"
@@ -188,11 +189,20 @@ export const piSettingsConfig: ToolConfigPort = {
 		const current = config as PiConfig
 		const providers = { ...(current.providers ?? {}) }
 		const existing = providers["9router"] ?? {}
+		// Capabilities are optional in models.json. The card always states them, and a value
+		// the schema does not accept is dropped rather than passed through, so a stale or
+		// hand-edited entry is cleaned up the first time the card applies.
 		const models: ModelEntry[] = mergeModelEntries(
 			existing.models,
 			Array.isArray(input.models) && input.models.length > 0 ? input.models : [input.model],
 			resolveModelDisplayName,
-		)
+		).map((entry) => {
+			const merged = entry as Record<string, unknown>
+			delete merged.input
+			delete merged.reasoning
+			delete merged.thinkingLevelMap
+			return { ...merged, ...sanitizePiModelCaps(merged) } as ModelEntry
+		})
 		providers["9router"] = {
 			...existing,
 			baseUrl: input.baseUrl,

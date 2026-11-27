@@ -1,5 +1,5 @@
-// Gate: so kết quả test hiện tại với baseline known-fails.
-// PASS nếu KHÔNG có test nào pass(baseline) → fail(now). Test mới được phép.
+// Gate: compare current test results against the known-fails baseline.
+// PASS if NO test goes pass(baseline) → fail(now). New tests are allowed.
 // Usage: node tests/__baseline__/verify-no-regression.mjs <current-results.json>
 import { readFileSync } from "node:fs"
 
@@ -54,7 +54,7 @@ const nowFileFails = r.testResults
 
 const allFails = [...nowFails, ...nowFileFails]
 
-// Regression = fail bây giờ NHƯNG không có trong baseline known-fails
+// Regression = fails now BUT is not in the known-fails baseline
 const regressions = allFails.filter((f) => !knownFails.has(f))
 
 if (regressions.length) {

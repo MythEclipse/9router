@@ -64,7 +64,12 @@ import {
 	installPxpipeEngine,
 	installSemanticCacheModule,
 } from "9router-api/infrastructure/use-cases-factory"
-import { fetchElevenLabsVoices, VOICE_FETCHERS } from "open-sse/handlers/ttsCore"
+import { TTS_MODELS_CONFIG } from "open-sse/config/ttsModels"
+import {
+	fetchElevenLabsModels,
+	fetchElevenLabsVoices,
+	VOICE_FETCHERS,
+} from "open-sse/handlers/ttsCore"
 import { getSemanticCacheStats, resetSemanticCacheStats } from "open-sse/rtk/semanticCache"
 import { getTokenSavingsReport } from "open-sse/rtk/tokenSaverStats"
 import { modelIdSpellings } from "open-sse/services/model"
@@ -302,6 +307,8 @@ function cache(): Cache {
 				fetchVoices: (provider, apiKey) =>
 					VOICE_FETCHERS[provider as keyof typeof VOICE_FETCHERS](apiKey),
 				fetchElevenLabs: (apiKey) => fetchElevenLabsVoices(apiKey),
+				fetchElevenLabsModels: (apiKey) => fetchElevenLabsModels(apiKey),
+				staticElevenLabsModels: TTS_MODELS_CONFIG.elevenlabs.models,
 				fetchImpl: globalThis.fetch,
 				providers: Object.keys(VOICE_FETCHERS),
 			},

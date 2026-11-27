@@ -17,6 +17,7 @@ import {
 	pollDeployReady,
 } from "@/lib/network/netlifyRelay"
 import { createProxyPool } from "@/models"
+import { buildCloudflareWorkerUploadRequest } from "./cloudflareWorkerUpload.ts"
 
 /**
  * The four relay providers' HTTP calls.
@@ -120,31 +121,26 @@ const cloudflare: RelayProviderDeps = {
 		const accountId = fields.accountId ?? ""
 		const scriptUrl = `${CLOUDFLARE_API}/accounts/${accountId}/workers/scripts/${projectName}`
 
-		const form = new FormData()
-		form.append(
-			"index",
-			new Blob([CLOUDFLARE_WORKER_CODE], { type: "application/javascript+module" }),
-			"index",
-		)
-		form.append(
-			"metadata",
-			new Blob(
-				[
-					JSON.stringify({
-						main_module: "index",
-						compatibility_date: "2024-03-20",
-						observability: { enabled: true },
-					}),
-				],
-				{ type: "application/json" },
-			),
-			"metadata.json",
-		)
+		// A native FormData cannot be serialized by the patched fetch (undici): the body
+		// leaves as "[object FormData]" and Cloudflare answers 415, so the multipart body
+		// is assembled by hand and the boundary declared explicitly.
+		const { body: uploadBody, contentType: uploadContentType } = buildCloudflareWorkerUploadRequest({
+			scriptName: "index",
+			scriptContent: CLOUDFLARE_WORKER_CODE,
+			bindings: [],
+			metadata: {
+				compatibility_date: "2024-03-20",
+				observability: { enabled: true },
+			},
+		})
 
 		const upload = await fetch(scriptUrl, {
 			method: "PUT",
-			headers: { Authorization: `Bearer ${token}` },
-			body: form,
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"Content-Type": uploadContentType,
+			},
+			body: uploadBody,
 		})
 		if (!upload.ok) throw await providerError(upload, "Failed to upload Worker to Cloudflare")
 

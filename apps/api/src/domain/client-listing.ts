@@ -134,8 +134,9 @@ export function sanitizeConnection(connection: RawConnection): ClientConnection 
  * Two questions, in order: a compatible provider is eligible only when its node
  * opted into quota tracking, because there is no vendor endpoint to ask; a
  * built-in provider is eligible when the registry says its usage endpoint exists
- * *and* the account can authenticate to it — an OAuth account always can, an
- * api-key account only for the providers whose usage endpoint accepts a key.
+ * *and* the account can authenticate to it — an OAuth account always can, a
+ * lease-backed desktop account always can (the handler borrows its token), and
+ * an api-key account only for the providers whose usage endpoint accepts a key.
  */
 export function isUsageEligible(
 	connection: RawConnection,
@@ -151,7 +152,9 @@ export function isUsageEligible(
 	}
 	return (
 		registry.supportsUsage(connection.provider) &&
-		(connection.authType === "oauth" || registry.supportsApiKeyUsage(connection.provider))
+		(connection.authType === "oauth" ||
+			connection.authType === "mcode-lease" ||
+			registry.supportsApiKeyUsage(connection.provider))
 	)
 }
 

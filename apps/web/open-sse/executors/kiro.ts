@@ -3,6 +3,7 @@ import { AWS_EVENTSTREAM } from "../config/awsConstants.ts"
 import {
 	KIRO_CODEWHISPERER_TARGET,
 	KIRO_ENDPOINT_FALLBACK_STATUSES,
+	KIRO_RUNTIME_REGIONS,
 	resolveKiroModel,
 } from "../config/kiroConstants.ts"
 import { PROVIDERS } from "../config/providers.ts"
@@ -10,6 +11,13 @@ import { STREAM_FIRST_CHUNK_TIMEOUT_MS } from "../config/runtimeConfig.ts"
 import { refreshKiroToken } from "../services/tokenRefresh.ts"
 import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.ts"
 import { crc32, parseEventFrame } from "../utils/awsEventStream.ts"
+import {
+	buildKiroCreateResponseBody,
+	buildKiroCreateResponseHeaders,
+	buildKiroCreateResponseUrl,
+	transformCreateResponseStreamToSSE,
+} from "../utils/kiroCreateResponse.ts"
+import { proxyAwareFetch } from "../utils/proxyFetch.ts"
 import { SSE_DONE, SSE_HEADERS } from "../utils/sseConstants.ts"
 import { estimateInputTokens } from "../utils/usageTracking.ts"
 import { BaseExecutor } from "./base.ts"
@@ -34,7 +42,7 @@ export type { KiroStreamTransformOptions } from "./kiroStream.ts"
 const KIRO_REPAIR_BUFFER_MAX_BYTES = 8 * 1024 * 1024
 const KIRO_SERVICE_REGIONS = {
 	q: new Set(["us-east-1", "eu-central-1"]),
-	runtime: new Set(["us-east-1", "eu-central-1"]),
+	runtime: KIRO_RUNTIME_REGIONS,
 	codewhisperer: new Set(["us-east-1"]),
 }
 const KIRO_REPAIR_HEARTBEAT_MS = 10_000
@@ -182,7 +190,57 @@ export class KiroExecutor extends BaseExecutor {
 	 * classify the status, and trigger account fallback/cooldown.
 	 */
 	async execute(args) {
+		const crMode = (
+			process.env.NINEROUTER_KIRO_CREATE_RESPONSE ||
+			process.env.KIRO_CREATE_RESPONSE ||
+			"auto"
+		).toLowerCase()
+
+		// `always`: skip the legacy path entirely — the account is known to be throttled there.
+		if (crMode === "always" && args?.body?.conversationState) {
+			args.log?.debug?.("KIRO", "Using /v1/responses CreateResponse (direct mode)")
+			const direct = await this.executeCreateResponse(args)
+			if (direct) return direct
+		}
+
 		const result = await super.execute(args)
+
+		// Accounts enrolled in Kiro's create_response_api experiment are answered 429
+		// USER_REQUEST_RATE_EXCEEDED on generateAssistantResponse even with monthly quota
+		// left, because AWS throttles that path when it is the main inference route.
+		// Replay the same turn against /v1/responses instead of cooling the account down.
+		if (result?.response?.status === 429 && args?.body?.conversationState && crMode !== "off") {
+			let errorBody = ""
+			try {
+				if (typeof result.response.clone === "function") {
+					errorBody = await result.response.clone().text()
+				} else {
+					errorBody = await result.response.text()
+					// Keep the body readable for the caller's own error classification.
+					result.response = new Response(errorBody, {
+						status: result.response.status,
+						statusText: result.response.statusText,
+						headers: result.response.headers,
+					})
+				}
+			} catch {
+				errorBody = ""
+			}
+
+			if (errorBody.includes("USER_REQUEST_RATE_EXCEEDED")) {
+				args.log?.warn?.(
+					"KIRO",
+					"generateAssistantResponse hit USER_REQUEST_RATE_EXCEEDED, falling back to /v1/responses CreateResponse",
+				)
+				try {
+					const fallback = await this.executeCreateResponse(args)
+					if (fallback) return fallback
+				} catch (err) {
+					args.log?.error?.("KIRO", `CreateResponse fallback failed: ${err?.message || err}`)
+				}
+			}
+		}
+
 		if (result?.response?.ok) {
 			// KIRO_INTEGRITY_GATE=off streams through, forfeiting the tool-call repair retry.
 			if (process.env.KIRO_INTEGRITY_GATE === "off") {
@@ -196,6 +254,60 @@ export class KiroExecutor extends BaseExecutor {
 			}
 		}
 		return result
+	}
+
+	/**
+	 * Replay a turn against `POST runtime.<region>.kiro.dev/v1/responses`.
+	 *
+	 * Returns null when the request never reached Kiro (network failure), so the caller
+	 * keeps the original 429 rather than reporting a transport error that did not happen.
+	 */
+	async executeCreateResponse(args) {
+		const { model, body, credentials, signal, log, proxyOptions = null } = args
+		const region = (credentials?.providerSpecificData?.region || "us-east-1").trim() || "us-east-1"
+		const url = buildKiroCreateResponseUrl(region)
+		const crBody = buildKiroCreateResponseBody({ body, credentials, model })
+		const headers = buildKiroCreateResponseHeaders({ credentials, body })
+
+		log?.debug?.("KIRO", `CreateResponse -> ${url} | model=${crBody.model}`)
+
+		let response: Response
+		try {
+			response = await proxyAwareFetch(
+				url,
+				{ method: "POST", headers, body: JSON.stringify(crBody), signal },
+				proxyOptions,
+			)
+
+			// Kiro enforces a strict one-concurrent-request window on this endpoint, so a
+			// 429 here is contention rather than a quota verdict: retry once after 1500ms.
+			if (response.status === 429 && !signal?.aborted) {
+				log?.warn?.("KIRO", "CreateResponse received 429, waiting 1500ms before retry...")
+				await new Promise((resolve) => setTimeout(resolve, 1500))
+				if (!signal?.aborted) {
+					response = await proxyAwareFetch(
+						url,
+						{ method: "POST", headers, body: JSON.stringify(crBody), signal },
+						proxyOptions,
+					)
+				}
+			}
+		} catch (err) {
+			log?.error?.("KIRO", `CreateResponse network failure: ${err?.message || err}`)
+			return null
+		}
+
+		if (!response.ok) {
+			log?.warn?.("KIRO", `CreateResponse returned status ${response.status}`)
+			return { response, url, headers, transformedBody: crBody }
+		}
+
+		const sseResponse = new Response(transformCreateResponseStreamToSSE(response.body, model), {
+			status: 200,
+			headers: { ...SSE_HEADERS },
+		})
+
+		return { response: sseResponse, url, headers, transformedBody: crBody }
 	}
 
 	attachIntegrityGate(result, args) {

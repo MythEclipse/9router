@@ -17,18 +17,39 @@ import {
  * expression it replaced so unifying them later is a visible decision.
  */
 describe("formatTokenCount", () => {
-	// Was inlined identically in ProviderBarChart, TopModelsChart and UsageChart.
+	// Was inlined identically in ProviderBarChart, TopModelsChart and UsageChart. The
+	// inlined copy scaled only to M, so it is the reference below the billion boundary
+	// and the cases above it are asserted separately.
 	const legacy = (n: number) => {
 		if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`
 		if (n >= 1000) return `${(n / 1000).toFixed(1)}K`
 		return String(n || 0)
 	}
 
-	it("matches the expression it replaced across the range", () => {
-		const values = [0, 1, 999, 1000, 1500, 250000, 999999, 1000000, 1234567, 2500000000]
+	it("matches the expression it replaced below a billion", () => {
+		// 999_950 is excluded: the promotion below intentionally differs from the legacy
+		// expression, which printed "1000.0K" there.
+		const values = [0, 1, 999, 1000, 1500, 250000, 999_000, 1_000_000, 1_234_567]
 		for (const v of values) {
 			expect(formatTokenCount(v)).toBe(legacy(v))
 		}
+	})
+
+	it("scales billions and trillions instead of overflowing the axis", () => {
+		// The old expression produced "1100.0M" and "2500.0M" here — seven characters,
+		// which overflowed the 44px YAxis and clipped the leading digit.
+		expect(formatTokenCount(1_100_000_000)).toBe("1.1B")
+		expect(formatTokenCount(2_500_000_000)).toBe("2.5B")
+		expect(formatTokenCount(4_200_000_000_000)).toBe("4.2T")
+	})
+
+	it("promotes a value that rounds up to the next unit", () => {
+		expect(formatTokenCount(999_950_000)).toBe("1.0B")
+		expect(formatTokenCount(999_950)).toBe("1.0M")
+	})
+
+	it("keeps the sign of a negative count", () => {
+		expect(formatTokenCount(-1_500_000)).toBe("-1.5M")
 	})
 
 	it("uses one decimal at both scales", () => {

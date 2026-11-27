@@ -148,6 +148,7 @@ async function runChatCore(
 			ponytailLevel: chatSettings.ponytailLevel || "full",
 			customPromptEnabled: Boolean(chatSettings.customPromptEnabled),
 			customPrompt: chatSettings.customPrompt || "",
+			reaAllowEnabled: Boolean(chatSettings.reaAllowEnabled),
 			pxpipeEnabled: Boolean(chatSettings.pxpipeEnabled),
 			pxpipeMinChars: chatSettings.pxpipeMinChars,
 			pxpipeTimeoutMs: chatSettings.pxpipeTimeoutMs,

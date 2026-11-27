@@ -41,6 +41,7 @@ import p37 from "./cursor.ts"
 import p38 from "./dahl.ts"
 import p147 from "./deepai-code.ts"
 import p39 from "./deepgram.ts"
+import p153 from "./deeprelay.ts"
 import p40 from "./deepseek.ts"
 import p41 from "./deepseek-web.ts"
 import p42 from "./devin-cli.ts"
@@ -100,6 +101,7 @@ import p94 from "./openai.ts"
 import p95 from "./opencode.ts"
 import p96 from "./opencode-go.ts"
 import p97 from "./opencode-zen.ts"
+import p152 from "./opendesign-go.ts"
 import p98 from "./openrouter.ts"
 import p143 from "./perchai.ts"
 import p99 from "./perplexity.ts"
@@ -108,6 +110,7 @@ import p101 from "./playht.ts"
 import p102 from "./poolside.ts"
 import p103 from "./qoder.ts"
 import p104 from "./qoder-cn.ts"
+import p154 from "./qwencloud.ts"
 import p105 from "./recraft.ts"
 import p144 from "./runcrate.ts"
 import p106 from "./runwayml.ts"
@@ -123,6 +126,7 @@ import p146 from "./sensenova-intl.ts"
 import p115 from "./serper.ts"
 import p116 from "./siliconflow.ts"
 import p117 from "./stability-ai.ts"
+import p151 from "./synthetic.ts"
 import p118 from "./tavily.ts"
 import p119 from "./tencent.ts"
 import p120 from "./tinyfish.ts"
@@ -298,4 +302,8 @@ export default [
 	p144,
 	p145,
 	p146,
+	p151,
+	p152,
+	p153,
+	p154,
 ] as RegistryEntry[]

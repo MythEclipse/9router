@@ -63,7 +63,7 @@ const Antigravity = {
 		{
 			id: "gemini-4-carbon",
 			name: "Gemini 4 Carbon",
-			upstreamModelId: "gemini-4-carbon-medium(medium)",
+			upstreamModelId: "gemini-4-carbon-high(high)",
 		},
 		{
 			id: "gemini-4-argon-high",
@@ -83,7 +83,57 @@ const Antigravity = {
 		{
 			id: "gemini-4-argon",
 			name: "Gemini 4 Argon",
-			upstreamModelId: "gemini-4-argon-medium(medium)",
+			upstreamModelId: "gemini-4-argon-high(high)",
+		},
+		{
+			id: "gemini-4-neon-xhigh",
+			name: "Gemini 4 Neon (XHigh)",
+			upstreamModelId: "gemini-4-neon-xhigh(xhigh)",
+		},
+		{
+			id: "gemini-4-neon-high",
+			name: "Gemini 4 Neon (High)",
+			upstreamModelId: "gemini-4-neon-high(high)",
+		},
+		{
+			id: "gemini-4-neon-medium",
+			name: "Gemini 4 Neon (Medium)",
+			upstreamModelId: "gemini-4-neon-medium(medium)",
+		},
+		{
+			id: "gemini-4-neon-low",
+			name: "Gemini 4 Neon (Low)",
+			upstreamModelId: "gemini-4-neon-low(low)",
+		},
+		{
+			id: "gemini-4-neon",
+			name: "Gemini 4 Neon",
+			upstreamModelId: "gemini-4-neon-high(high)",
+		},
+		{
+			id: "gemini-4-hydrogen-xhigh",
+			name: "Gemini 4 Hydrogen (XHigh)",
+			upstreamModelId: "gemini-4-hydrogen-xhigh(xhigh)",
+		},
+		{
+			id: "gemini-4-hydrogen-high",
+			name: "Gemini 4 Hydrogen (High)",
+			upstreamModelId: "gemini-4-hydrogen-high(high)",
+		},
+		{
+			id: "gemini-4-hydrogen-medium",
+			name: "Gemini 4 Hydrogen (Medium)",
+			upstreamModelId: "gemini-4-hydrogen-medium(medium)",
+		},
+		{
+			id: "gemini-4-hydrogen-low",
+			name: "Gemini 4 Hydrogen (Low)",
+			upstreamModelId: "gemini-4-hydrogen-low(low)",
+		},
+		{
+			id: "gemini-4-hydrogen",
+			name: "Gemini 4 Hydrogen",
+			upstreamModelId: "gemini-4-hydrogen-high(high)",
 		},
 		{
 			id: "gemini-3.8-flash-high",
@@ -143,6 +193,11 @@ const Antigravity = {
 			upstreamModelId: "gemini-3.1-pro-low(low)",
 		},
 		{
+			id: "claude-sonnet-5-5-max",
+			name: "Claude Sonnet 5.5 (Max)",
+			upstreamModelId: "claude-sonnet-5-5-max(max)",
+		},
+		{
 			id: "claude-sonnet-5-5-high",
 			name: "Claude Sonnet 5.5 (High)",
 			upstreamModelId: "claude-sonnet-5-5-high(high)",
@@ -160,7 +215,12 @@ const Antigravity = {
 		{
 			id: "claude-sonnet-5-5",
 			name: "Claude Sonnet 5.5 (Thinking)",
-			upstreamModelId: "claude-sonnet-5-5-high(high)",
+			upstreamModelId: "claude-sonnet-5-5-medium(medium)",
+		},
+		{
+			id: "claude-opus-5-5-max",
+			name: "Claude Opus 5.5 (Max)",
+			upstreamModelId: "claude-opus-5-5-max(max)",
 		},
 		{
 			id: "claude-opus-5-5-high",
@@ -180,7 +240,7 @@ const Antigravity = {
 		{
 			id: "claude-opus-5-5",
 			name: "Claude Opus 5.5 (Thinking)",
-			upstreamModelId: "claude-opus-5-5-high(high)",
+			upstreamModelId: "claude-opus-5-5-medium(medium)",
 		},
 		{ id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)" },
 		{ id: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)" },

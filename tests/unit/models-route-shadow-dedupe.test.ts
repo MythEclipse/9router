@@ -37,6 +37,7 @@ function catalogue() {
 				return []
 			},
 			capabilities: (provider, model) => catalogueHost.capabilities(provider, model),
+			thinkingLevels: (provider, model) => catalogueHost.thinkingLevels(provider, model),
 			providerIdOf: (alias) => catalogueHost.providerIdOf(alias),
 			aggregateCombo: (members, byName, window) =>
 				catalogueHost.aggregateCombo(members, byName, window),

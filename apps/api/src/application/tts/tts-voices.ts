@@ -187,5 +187,29 @@ export function makeTtsVoices(deps: TtsVoiceDeps): TtsVoices {
 		return answer(normalizeMiniMaxVoices(data as MiniMaxVoicesPayload), query.lang)
 	}
 
-	return { listing, deepgram, elevenlabs, inworld, minimax }
+	/**
+	 * Live TTS models for the connected account.
+	 *
+	 * The static catalogue is the fallback, not a failure path: a picker with no models is
+	 * unusable, so "no connection" and "upstream refused" both answer 200 with the list the
+	 * build shipped.
+	 */
+	const elevenlabsModels = async () => {
+		const fallback = { models: deps.staticElevenLabsModels, source: "static" }
+		let apiKey: string | undefined
+		try {
+			apiKey = (await deps.connectionOf("elevenlabs"))?.apiKey
+		} catch {
+			return fallback
+		}
+		if (!apiKey) return fallback
+		try {
+			const models = await deps.fetchElevenLabsModels(apiKey)
+			return models.length ? { models, source: "live" } : fallback
+		} catch {
+			return fallback
+		}
+	}
+
+	return { listing, deepgram, elevenlabs, elevenlabsModels, inworld, minimax }
 }

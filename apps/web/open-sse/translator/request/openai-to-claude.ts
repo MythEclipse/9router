@@ -3,6 +3,7 @@ import { DEFAULT_THINKING_CLAUDE_SIGNATURE } from "../../config/defaultThinkingS
 import { getCapabilitiesForModel } from "../../providers/capabilities.ts"
 import { parseDataUri } from "../concerns/image.ts"
 import { safeParseJSON } from "../concerns/json.ts"
+import { stripAnthropicBillingHeader } from "../concerns/message.ts"
 import { extractReasoningText } from "../concerns/reasoning.ts"
 import { extractTextContent } from "../formats/gemini.ts"
 import { adjustMaxTokens } from "../formats/maxTokens.ts"
@@ -158,9 +159,12 @@ export function openaiToClaudeRequest(model, body, stream) {
 		const isSystemRole = (role) => role === ROLE.SYSTEM || role === ROLE.DEVELOPER
 		for (const msg of body.messages) {
 			if (isSystemRole(msg.role)) {
-				systemParts.push(
-					typeof msg.content === "string" ? msg.content : extractTextContent(msg.content, "\n"),
-				)
+				// Strip per turn before joining: the billing line varies every turn and would
+				// otherwise become cached prompt text, splitting a session's prompt cache.
+				const textParts = Array.isArray(msg.content)
+					? msg.content.filter((part) => part.type === OPENAI_BLOCK.TEXT).map((part) => part.text)
+					: [msg.content]
+				systemParts.push(...textParts.map(stripAnthropicBillingHeader).filter(Boolean))
 			}
 		}
 

@@ -30,6 +30,8 @@ interface Fixture {
 	/** Makes the settings read throw, which must not take the picker down. */
 	pluginsThrow?: boolean
 	capabilities?: Record<string, typeof CAPS>
+	/** Levels the catalogue publishes next to a row's caps; null = does not think. */
+	thinkingLevels?: string[] | null
 	/** Provider alias → provider id, for the capability-table lookup. */
 	providerIds?: Record<string, string>
 	aggregate?: Record<string, unknown> | null
@@ -45,6 +47,9 @@ function build(fixture: Fixture = {}) {
 		},
 		capabilities(provider, model) {
 			return fixture.capabilities?.[`${provider}/${model}`] ?? CAPS
+		},
+		thinkingLevels() {
+			return fixture.thinkingLevels ?? null
 		},
 		providerIdOf(alias) {
 			return fixture.providerIds?.[alias] ?? alias

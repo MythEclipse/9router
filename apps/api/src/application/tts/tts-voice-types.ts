@@ -88,6 +88,10 @@ export interface TtsVoiceDeps {
 	) => Promise<LocalDeviceVoice[] | ElevenShapeVoice[] | EdgeTtsVoice[]>
 	/** ElevenLabs' fetcher, which needs the key as a positional argument. */
 	readonly fetchElevenLabs: (apiKey: string) => Promise<ElevenLabsVoice[]>
+	/** ElevenLabs' live TTS model list for the account (24h cached per key). */
+	readonly fetchElevenLabsModels: (apiKey: string) => Promise<ElevenLabsTtsModel[]>
+	/** The static ElevenLabs catalogue, used whenever the live call cannot answer. */
+	readonly staticElevenLabsModels: readonly ElevenLabsTtsModel[]
 	readonly fetchImpl: typeof fetch
 	/** The providers the generic endpoint serves, so a typo is refused by name. */
 	readonly providers: readonly string[]
@@ -105,10 +109,18 @@ export interface TtsVoiceQuery {
 /** The three shapes of provider payload whose language/country live in different places. */
 export type RawVoices = LocalDeviceVoice[] | ElevenShapeVoice[] | EdgeTtsVoice[]
 
+export interface ElevenLabsTtsModel {
+	readonly id: string
+	readonly name: string
+	readonly type: string
+}
+
 export interface TtsVoices {
 	readonly listing: (query: TtsVoiceQuery) => Promise<unknown>
 	readonly deepgram: (query: { lang?: string }) => Promise<unknown>
 	readonly elevenlabs: (query: { lang?: string }) => Promise<unknown>
+	/** Live TTS models, falling back to the static catalogue so the picker is never empty. */
+	readonly elevenlabsModels: () => Promise<unknown>
 	readonly inworld: (query: { lang?: string }) => Promise<unknown>
 	readonly minimax: (query: {
 		provider?: string

@@ -469,7 +469,7 @@ export class OpenCodeExecutor extends BaseExecutor {
 		// per-request blocks so the system prompt agrees with the body.
 		const harness = this.requestHarness(model || body?.model)
 		if (isResponsesModel(model || body?.model) && body && typeof body === "object") {
-			// ponytail: chỉ model đã xác nhận auto-only; mở allowlist khi có bằng chứng.
+			// ponytail: only models confirmed auto-only; widen the allowlist when evidence appears.
 			if (
 				"tool_choice" in body &&
 				body.tool_choice !== "auto" &&

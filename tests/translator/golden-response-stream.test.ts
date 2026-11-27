@@ -1,12 +1,12 @@
-// P0 GOLDEN: lock OUTPUT của translateResponse (stream) cho các concern đặc biệt.
-// Feed chuỗi chunk THẬT (shape provider) → snapshot mảng chunk openai emit.
-// Sau refactor chạy lại phải khớp y hệt (chunk/usage/thinking/tool/finish).
+// P0 GOLDEN: lock the translateResponse (stream) OUTPUT for special concerns.
+// Feed a REAL chunk sequence (provider shape) → snapshot the array of chunks openai emits.
+// After the refactor, re-running must match exactly (chunk/usage/thinking/tool/finish).
 import { describe, expect, it } from "vitest"
 import "./registerAll.js"
 import { FORMATS } from "../../apps/web/open-sse/translator/formats.js"
 import { initState, translateResponse } from "../../apps/web/open-sse/translator/index.js"
 
-// Chuẩn hoá field động (Date.now trong created + id) để snapshot ổn định.
+// Normalise dynamic fields (Date.now in created + id) so the snapshot stays stable.
 function stripVolatile(chunks) {
 	return JSON.parse(JSON.stringify(chunks), (key, val) => {
 		if (key === "created") return 0
@@ -20,7 +20,7 @@ function stripVolatile(chunks) {
 	})
 }
 
-// Chạy 1 chuỗi event qua translateResponse, gom toàn bộ chunk emit.
+// Run one event sequence through translateResponse, collecting every emitted chunk.
 function runStream(targetFormat, sourceFormat, events) {
 	const state = initState(sourceFormat)
 	const all = []

@@ -5,6 +5,21 @@ import { useEffect, useState } from "react"
 import { Button, Card, ManualConfigModal, ModelSelectModal } from "@/shared/components"
 import { DEFAULT_LOCAL_API_KEY } from "@/shared/constants/config"
 import {
+	buildPiModelEntry,
+	capOptions,
+	capsFromModelInfo,
+	formatTokens,
+	PI_CONTEXT_WINDOWS,
+	PI_DEFAULT_THINKING_LEVELS,
+	PI_MAX_CONTEXT_WINDOW,
+	PI_MAX_MAX_TOKENS,
+	PI_MAX_TOKENS,
+	PI_THINKING_LEVELS,
+	piInputHasImage,
+	piModelCaps,
+	readPiModels,
+} from "@/shared/utils/piModels"
+import {
 	buildModelGroups,
 	collectModelValues,
 	LIVE_CATALOG_PROVIDERS,
@@ -14,36 +29,6 @@ import ApiKeySelect from "./ApiKeySelect.tsx"
 import { EndpointField } from "./CardField.tsx"
 import { matchKnownEndpoint } from "./cliEndpointMatch.ts"
 import { rememberEndpoint } from "./cliEndpointPresets.ts"
-
-const PI_DEFAULT_CONTEXT_WINDOW = 128000
-const PI_DEFAULT_MAX_TOKENS = 16384
-
-function readPiModelCaps(models) {
-	if (!Array.isArray(models)) return {}
-	return Object.fromEntries(
-		models.flatMap((entry) => {
-			const model = typeof entry === "string" ? { id: entry } : entry
-			if (!model?.id) return []
-			const contextWindow = Number(model.contextWindow)
-			const maxTokens = Number(model.maxTokens)
-			return [
-				[
-					model.id,
-					{
-						contextWindow:
-							Number.isFinite(contextWindow) && contextWindow > 0 && contextWindow <= 2000000
-								? contextWindow
-								: PI_DEFAULT_CONTEXT_WINDOW,
-						maxTokens:
-							Number.isFinite(maxTokens) && maxTokens > 0 && maxTokens <= 200000
-								? maxTokens
-								: PI_DEFAULT_MAX_TOKENS,
-					},
-				],
-			]
-		}),
-	)
-}
 
 export default function GenericCliToolCard({
 	tool,
@@ -71,17 +56,13 @@ export default function GenericCliToolCard({
 		const cfg = initialStatus?.config
 		return cfg?.model || cfg?.openai?.model || cfg?.providers?.["9router"]?.models?.[0]?.id || ""
 	})
-	const [selectedModels, setSelectedModels] = useState(() => {
-		const cfg = initialStatus?.config
-		const list = cfg?.providers?.["9router"]?.models
-		if (Array.isArray(list) && list.length > 0) {
-			return list.map((m) => (typeof m === "string" ? m : m.id))
-		}
-		return []
-	})
-	const [selectedModelCaps, setSelectedModelCaps] = useState(() =>
-		readPiModelCaps(initialStatus?.config?.providers?.["9router"]?.models),
-	)
+	const initialPi = readPiModels(initialStatus?.config)
+	const [selectedModels, setSelectedModels] = useState(() => initialPi?.ids || [])
+	const [selectedModelCaps, setSelectedModelCaps] = useState(() => initialPi?.caps || {})
+	// Model capability metadata from the picker's own endpoint, keyed by the routed model
+	// value this card stores. Adding a model then starts from the catalog's vision /
+	// reasoning / context values instead of hardcoded defaults.
+	const [modelInfo, setModelInfo] = useState({})
 	const [modalOpen, setModalOpen] = useState(false)
 	const [showManualConfigModal, setShowManualConfigModal] = useState(false)
 	const [customBaseUrl, setCustomBaseUrl] = useState("")
@@ -98,11 +79,10 @@ export default function GenericCliToolCard({
 						setStatus(data)
 						const cfg = data?.config
 						if (tool.id === "pi") {
-							const list = cfg?.providers?.["9router"]?.models
-							if (Array.isArray(list) && list.length > 0) {
-								const ids = list.map((m) => (typeof m === "string" ? m : m.id))
-								setSelectedModels(ids)
-								setSelectedModelCaps(readPiModelCaps(list))
+							const pi = readPiModels(cfg)
+							if (pi) {
+								setSelectedModels(pi.ids)
+								setSelectedModelCaps(pi.caps)
 							}
 						} else {
 							const mod = cfg?.model || cfg?.openai?.model || cfg?.providers?.["9router"]?.models?.[0]?.id
@@ -119,6 +99,26 @@ export default function GenericCliToolCard({
 		}
 	}, [isExpanded, initialStatus, endpointUrl, tool.id])
 
+	useEffect(() => {
+		if (tool.id !== "pi" || !isExpanded) return
+		let active = true
+		fetch("/api/models", { cache: "no-store" })
+			.then((res) => (res.ok ? res.json() : null))
+			.then((data) => {
+				if (!active) return
+				const info = {}
+				for (const model of data?.models || []) {
+					const key = model.routedModel || model.fullModel
+					if (key) info[key] = { ...(model.caps || {}), thinking_levels: model.thinking_levels }
+				}
+				setModelInfo(info)
+			})
+			.catch(() => {})
+		return () => {
+			active = false
+		}
+	}, [tool.id, isExpanded])
+
 	const checkStatus = async () => {
 		setChecking(true)
 		try {
@@ -127,11 +127,10 @@ export default function GenericCliToolCard({
 			setStatus(data)
 			const cfg = data?.config
 			if (tool.id === "pi") {
-				const list = cfg?.providers?.["9router"]?.models
-				if (Array.isArray(list) && list.length > 0) {
-					const ids = list.map((m) => (typeof m === "string" ? m : m.id))
-					setSelectedModels(ids)
-					setSelectedModelCaps(readPiModelCaps(list))
+				const pi = readPiModels(cfg)
+				if (pi) {
+					setSelectedModels(pi.ids)
+					setSelectedModelCaps(pi.caps)
 				}
 			} else {
 				const mod = cfg?.model || cfg?.openai?.model || cfg?.providers?.["9router"]?.models?.[0]?.id
@@ -150,13 +149,7 @@ export default function GenericCliToolCard({
 		if (!Number.isFinite(value) || value < 1 || value > maximum) return
 		setSelectedModelCaps((prev) => ({
 			...prev,
-			[modelId]: {
-				...(prev[modelId] || {
-					contextWindow: PI_DEFAULT_CONTEXT_WINDOW,
-					maxTokens: PI_DEFAULT_MAX_TOKENS,
-				}),
-				[field]: value,
-			},
+			[modelId]: { ...piModelCaps(prev[modelId]), [field]: value },
 		}))
 	}
 
@@ -209,12 +202,7 @@ export default function GenericCliToolCard({
 			if (tool.id === "pi") {
 				;(payload as any).models =
 					selectedModels.length > 0
-						? selectedModels.map((id) => ({
-								id,
-								name: id,
-								contextWindow: selectedModelCaps[id]?.contextWindow ?? PI_DEFAULT_CONTEXT_WINDOW,
-								maxTokens: selectedModelCaps[id]?.maxTokens ?? PI_DEFAULT_MAX_TOKENS,
-							}))
+						? selectedModels.map((id) => buildPiModelEntry(id, selectedModelCaps[id]))
 						: ["provider/model-id"]
 			} else {
 				;(payload as any).model = selectedModel
@@ -263,12 +251,12 @@ export default function GenericCliToolCard({
 		if (tool.id === "pi") {
 			if (!selectedModels.includes(model.value)) {
 				setSelectedModels((prev) => [...prev, model.value])
+				// /api/models knows nothing about live-catalogue-only models (commandcode,
+				// cursor…), so the picker hands over the caps its own rows carry.
+				const info = { ...model.caps, ...modelInfo[model.value] }
 				setSelectedModelCaps((prev) => ({
 					...prev,
-					[model.value]: prev[model.value] || {
-						contextWindow: PI_DEFAULT_CONTEXT_WINDOW,
-						maxTokens: PI_DEFAULT_MAX_TOKENS,
-					},
+					[model.value]: prev[model.value] || capsFromModelInfo(info),
 				}))
 			}
 		} else {
@@ -323,32 +311,47 @@ export default function GenericCliToolCard({
 			}),
 		)
 
-		return collectModelValues(
-			buildModelGroups({
-				connections,
-				allConnections,
-				modelAliases: aliasData?.aliases || {},
-				customModels: customData?.models || [],
-				disabledModels: disabledData?.disabled || {},
-				liveModels,
-			}),
-		)
+		const groups = buildModelGroups({
+			connections,
+			allConnections,
+			modelAliases: aliasData?.aliases || {},
+			customModels: customData?.models || [],
+			disabledModels: disabledData?.disabled || {},
+			liveModels,
+		})
+
+		// Seeds for every model being added: the picker's own row when it carries capability
+		// fields (live catalogues), otherwise the /api/models entry. Doing it here keeps
+		// "Add All" and "Add Model" from disagreeing about the same model.
+		const caps = {}
+		for (const group of Object.values(groups)) {
+			for (const model of group.models as Array<Record<string, any>>) {
+				if (!model?.value) continue
+				if (!model.caps && !modelInfo[model.value]) continue
+				caps[model.value] = capsFromModelInfo({ ...model.caps, ...modelInfo[model.value] })
+			}
+		}
+
+		return { values: collectModelValues(groups), caps }
 	}
 
 	const handleAddAllActiveModels = async () => {
 		setAddingAll(true)
 		setMessage(null)
 		try {
-			const allModels = await loadActiveModelValues()
+			const { values: allModels, caps } = await loadActiveModelValues()
 			if (allModels.length === 0) {
 				setMessage({ type: "error", text: "No active models found to add." })
 				return
 			}
 			setSelectedModels((prev) => Array.from(new Set([...prev, ...allModels])))
-			setSelectedModelCaps((prev) => ({
-				...Object.fromEntries(Object.entries(readPiModelCaps(allModels.map((id) => ({ id }))))),
-				...prev,
-			}))
+			setSelectedModelCaps((prev) => {
+				const next = { ...prev }
+				allModels.forEach((id) => {
+					next[id] ||= caps[id] || capsFromModelInfo(modelInfo[id])
+				})
+				return next
+			})
 		} catch (error) {
 			setMessage({ type: "error", text: error.message })
 		} finally {
@@ -358,6 +361,42 @@ export default function GenericCliToolCard({
 
 	const handleRemoveModel = (modelToRemove) => {
 		setSelectedModels((prev) => prev.filter((m) => m !== modelToRemove))
+	}
+
+	const setModelInput = (modelId, mode) => {
+		setSelectedModelCaps((prev) => ({
+			...prev,
+			[modelId]: {
+				...piModelCaps(prev[modelId]),
+				input: mode === "text+image" ? ["text", "image"] : ["text"],
+			},
+		}))
+	}
+
+	const setModelReasoning = (modelId, enabled) => {
+		setSelectedModelCaps((prev) => ({
+			...prev,
+			[modelId]: { ...piModelCaps(prev[modelId]), reasoning: enabled },
+		}))
+	}
+
+	// Keep at least one supported level: a model with every level nulled leaves Pi no
+	// thinking state it can select.
+	const toggleThinkingLevel = (modelId, level) => {
+		setSelectedModelCaps((prev) => {
+			const caps = piModelCaps(prev[modelId])
+			const supported = caps.thinkingLevels ?? PI_DEFAULT_THINKING_LEVELS
+			const enabled = supported.includes(level)
+			const next = enabled ? supported.filter((l) => l !== level) : [...supported, level]
+			if (next.length === 0) return prev
+			return {
+				...prev,
+				[modelId]: {
+					...caps,
+					thinkingLevels: PI_THINKING_LEVELS.filter((l) => next.includes(l)),
+				},
+			}
+		})
 	}
 
 	const getInstallCommand = () => {
@@ -397,12 +436,7 @@ export default function GenericCliToolCard({
 										baseUrl: effectiveUrl,
 										apiKey: key,
 										api: "openai-completions",
-										models: modelsList.map((id) => ({
-											id,
-											name: id,
-											contextWindow: selectedModelCaps[id]?.contextWindow ?? PI_DEFAULT_CONTEXT_WINDOW,
-											maxTokens: selectedModelCaps[id]?.maxTokens ?? PI_DEFAULT_MAX_TOKENS,
-										})),
+										models: modelsList.map((id) => buildPiModelEntry(id, selectedModelCaps[id])),
 									},
 								},
 							},
@@ -672,36 +706,97 @@ export default function GenericCliToolCard({
 													))
 												)}
 											</div>
-											{selectedModels.map((modelId) => (
-												<div
-													key={`${modelId}-caps`}
-													className="grid grid-cols-1 gap-2 rounded border border-border-subtle bg-surface/40 p-2 sm:grid-cols-[minmax(0,1fr)_10rem_10rem]"
-												>
-													<span className="truncate self-center text-xs text-text-muted">{modelId}</span>
-													<label className="flex items-center gap-2 text-[11px] text-text-muted">
-														Context
-														<input
-															type="number"
-															min="1"
-															max="2000000"
-															value={selectedModelCaps[modelId]?.contextWindow ?? PI_DEFAULT_CONTEXT_WINDOW}
-															onChange={(event) => updatePiModelCap(modelId, "contextWindow", event.target.value)}
-															className="w-full min-w-0 rounded border border-border bg-surface px-2 py-1 text-xs text-text-main"
-														/>
-													</label>
-													<label className="flex items-center gap-2 text-[11px] text-text-muted">
-														Max output
-														<input
-															type="number"
-															min="1"
-															max="200000"
-															value={selectedModelCaps[modelId]?.maxTokens ?? PI_DEFAULT_MAX_TOKENS}
-															onChange={(event) => updatePiModelCap(modelId, "maxTokens", event.target.value)}
-															className="w-full min-w-0 rounded border border-border bg-surface px-2 py-1 text-xs text-text-main"
-														/>
-													</label>
-												</div>
-											))}
+											{selectedModels.map((modelId) => {
+												const caps = piModelCaps(selectedModelCaps[modelId])
+												return (
+													<div
+														key={`${modelId}-caps`}
+														className="grid grid-cols-1 gap-2 rounded border border-border-subtle bg-surface/40 p-2 sm:grid-cols-[minmax(0,1fr)_8rem_8rem]"
+													>
+														<span className="truncate self-center text-xs text-text-muted">{modelId}</span>
+														<label className="flex items-center gap-2 text-[11px] text-text-muted">
+															Context
+															<input
+																type="number"
+																min="1"
+																max={PI_MAX_CONTEXT_WINDOW}
+																list={`pi-context-${modelId}`}
+																value={caps.contextWindow}
+																onChange={(event) => updatePiModelCap(modelId, "contextWindow", event.target.value)}
+																className="w-full min-w-0 rounded border border-border bg-surface px-2 py-1 text-xs text-text-main"
+															/>
+															<datalist id={`pi-context-${modelId}`}>
+																{capOptions(PI_CONTEXT_WINDOWS, caps.contextWindow).map((n) => (
+																	<option key={n} value={n} />
+																))}
+															</datalist>
+														</label>
+														<label className="flex items-center gap-2 text-[11px] text-text-muted">
+															Max output
+															<input
+																type="number"
+																min="1"
+																max={PI_MAX_MAX_TOKENS}
+																list={`pi-output-${modelId}`}
+																value={caps.maxTokens}
+																onChange={(event) => updatePiModelCap(modelId, "maxTokens", event.target.value)}
+																className="w-full min-w-0 rounded border border-border bg-surface px-2 py-1 text-xs text-text-main"
+															/>
+															<datalist id={`pi-output-${modelId}`}>
+																{capOptions(PI_MAX_TOKENS, caps.maxTokens).map((n) => (
+																	<option key={n} value={n} />
+																))}
+															</datalist>
+														</label>
+														<div className="flex flex-wrap items-center gap-1.5 sm:col-span-3">
+															<select
+																value={piInputHasImage(caps) ? "text+image" : "text"}
+																onChange={(event) => setModelInput(modelId, event.target.value)}
+																title="Model input"
+																className="rounded border border-border bg-surface px-1 py-0.5 text-[11px] text-text-main"
+															>
+																<option value="text">Text</option>
+																<option value="text+image">Text+Vision</option>
+															</select>
+															<select
+																value={caps.reasoning ? "on" : "off"}
+																onChange={(event) => setModelReasoning(modelId, event.target.value === "on")}
+																title="Thinking support"
+																className="rounded border border-border bg-surface px-1 py-0.5 text-[11px] text-text-main"
+															>
+																<option value="off">No thinking</option>
+																<option value="on">Thinking</option>
+															</select>
+															<span className="text-[10px] text-text-muted">
+																{formatTokens(caps.contextWindow)} ctx / {formatTokens(caps.maxTokens)} out
+															</span>
+														</div>
+														{caps.reasoning && (
+															<span className="flex w-full flex-wrap items-center gap-1 border-t border-border/60 pt-1 sm:col-span-3">
+																<span className="text-[10px] text-text-muted">Levels</span>
+																{PI_THINKING_LEVELS.map((level) => {
+																	const enabled = (caps.thinkingLevels ?? PI_DEFAULT_THINKING_LEVELS).includes(level)
+																	return (
+																		<button
+																			key={level}
+																			type="button"
+																			onClick={() => toggleThinkingLevel(modelId, level)}
+																			title={enabled ? `${level}: supported` : `${level}: unsupported`}
+																			className={`rounded border px-1 py-0.5 text-[10px] ${
+																				enabled
+																					? "border-primary text-primary"
+																					: "border-border text-text-muted hover:text-text-main"
+																			}`}
+																		>
+																			{level}
+																		</button>
+																	)
+																})}
+															</span>
+														)}
+													</div>
+												)
+											})}
 											<div className="flex flex-wrap items-center gap-2">
 												<Button
 													type="button"
@@ -738,7 +833,7 @@ export default function GenericCliToolCard({
 									</div>
 								)}
 
-								{/* Model (1 model cho các tool khác, trừ omp) */}
+								{/* Model (one model per tool; omp and pi get their own pickers) */}
 								{tool.id !== "omp" && tool.id !== "pi" && (
 									<div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
 										<span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm">

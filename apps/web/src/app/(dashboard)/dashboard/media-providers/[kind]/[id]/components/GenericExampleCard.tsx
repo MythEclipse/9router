@@ -147,16 +147,30 @@ export function GenericExampleCard({ providerId, kind }) {
 		acc[k] = v
 		return acc
 	}, {})
+	// Extraction models (Cloudflare Clairic) take `fields`; decision models take
+	// `questions`. The example has to mirror the shape the model declares, or the
+	// copied curl is rejected by the handler's own shape validation.
+	const isFieldsShape =
+		(selectedModelObj as { payloadShape?: string } | undefined)?.payloadShape === "fields"
 	const systemoneQuestions =
 		kind === "systemone"
-			? {
-					questions: {
-						is_urgent: {
-							type: "noul",
-							instructions: question.trim() || "Does this request require urgent attention?",
+			? isFieldsShape
+				? {
+						fields: {
+							summary: {
+								type: "text",
+								instructions: question.trim() || "Extract the key request summary.",
+							},
 						},
-					},
-				}
+					}
+				: {
+						questions: {
+							is_urgent: {
+								type: "noul",
+								instructions: question.trim() || "Does this request require urgent attention?",
+							},
+						},
+					}
 			: {}
 	const requestBody = {
 		model: modelFull,

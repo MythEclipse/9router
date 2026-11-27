@@ -1,3 +1,4 @@
+import { getModelMeta } from "open-sse/config/providerModels"
 import { unwrapClineEnvelope } from "open-sse/shared/clineEnvelope"
 import { getApiKeys } from "@/lib/localDb"
 import { SERVER_CONFIG } from "@/shared/constants/config"
@@ -186,15 +187,37 @@ export async function pingModelByKind(
 	}
 
 	if (kind === "systemone") {
+		// Clairic is an extraction model: it takes `fields`, not `questions`. A probe that
+		// sends the wrong map is rejected by the handler's own shape validation, so the
+		// probe has to ask the registry which shape this model declares.
+		const slashIdx = typeof model === "string" ? model.indexOf("/") : -1
+		const rawProvider = slashIdx > 0 ? model.slice(0, slashIdx) : ""
+		const rawModelId = slashIdx > 0 ? model.slice(slashIdx + 1) : model
+		const resolvedProvider = rawProvider ? resolveProviderId(rawProvider) || rawProvider : ""
+		const meta = resolvedProvider
+			? getModelMeta(resolvedProvider, rawModelId) || getModelMeta(rawProvider, rawModelId)
+			: null
+		const isFieldsShape = meta?.payloadShape === "fields"
 		const res = await fetch(`${baseUrl}/api/v1/systemone`, {
 			method: "POST",
 			headers,
 			body: JSON.stringify({
 				model,
 				state: "Customer: I was charged twice for my order this morning.",
-				questions: {
-					probe: { type: "noul", instructions: "Is the customer reporting a billing problem?" },
-				},
+				...(isFieldsShape
+					? {
+							fields: {
+								probe: {
+									type: "text",
+									instructions: "Extract the billing issue reported by the customer.",
+								},
+							},
+						}
+					: {
+							questions: {
+								probe: { type: "noul", instructions: "Is the customer reporting a billing problem?" },
+							},
+						}),
 			}),
 			signal: AbortSignal.timeout(probeTimeoutMs(model)),
 		})
@@ -216,14 +239,18 @@ export async function pingModelByKind(
 			}
 		}
 
-		const hasAnswers =
-			parsed?.answers && typeof parsed.answers === "object" && Object.keys(parsed.answers).length > 0
+		const answerMap = isFieldsShape
+			? parsed?.fields || parsed?.values || parsed?.answers || parsed?.result
+			: parsed?.answers
+		const hasAnswers = answerMap && typeof answerMap === "object" && Object.keys(answerMap).length > 0
 		if (!hasAnswers) {
 			return {
 				ok: false,
 				latencyMs,
 				status: res.status,
-				error: "Provider returned no answers for this model",
+				error: isFieldsShape
+					? "Provider returned no extracted fields for this model"
+					: "Provider returned no answers for this model",
 			}
 		}
 		return { ok: true, latencyMs, error: null, status: res.status }

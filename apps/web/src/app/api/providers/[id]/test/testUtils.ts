@@ -8,6 +8,7 @@ import {
 } from "open-sse/config/providerModels"
 import { PROVIDERS, resolveOllamaLocalHost } from "open-sse/config/providers"
 import { probeBedrockCredentials } from "open-sse/executors/bedrock"
+import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared"
 import {
 	createNousApiKeyProbe,
 	getNousApiKeyValidationError,
@@ -20,6 +21,7 @@ import {
 	shouldRefreshCredentials,
 } from "open-sse/services/oauthCredentialManager"
 import { buildDeepAiCodeHeaders } from "open-sse/shared/deepaiCode"
+import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity"
 import { pingModelByKind } from "@/app/api/models/test/ping"
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb"
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy"
@@ -255,7 +257,7 @@ function parseProviderErrorMessage(bodyText, fallback) {
 async function probeCloudCodeAssistAccess(connection, accessToken, effectiveProxy = null) {
 	const userAgent =
 		connection.provider === "antigravity"
-			? ANTIGRAVITY_CONFIG.loadCodeAssistUserAgent || "antigravity/hub/2.24.0 darwin/arm64"
+			? ANTIGRAVITY_CONFIG.loadCodeAssistUserAgent || ANTIGRAVITY_IDE_USER_AGENT
 			: "google-api-nodejs-client/9.15.1 gemini-cli/0.34.0"
 
 	const res = await fetchWithConnectionProxy(
@@ -386,7 +388,7 @@ async function refreshOAuthToken(connection: {
 				typeof KIRO_CONFIG.socialRefreshUrl === "string" ? KIRO_CONFIG.socialRefreshUrl : ""
 			const response = await fetch(socialRefreshUrl, {
 				method: "POST",
-				headers: { "Content-Type": "application/json", "User-Agent": "kiro-cli/1.0.0" },
+				headers: { "Content-Type": "application/json", ...buildKiroIdentityHeaders({ refreshToken }) },
 				body: JSON.stringify({ refreshToken }),
 			})
 			if (!response.ok) return null
@@ -1054,9 +1056,14 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
 				)
 				return { valid: res.ok, error: res.ok ? null : "Invalid API key" }
 			}
-			case "runcrate": {
+			case "runcrate":
+			// /openai/v1/models on synthetic answers 200 for any Bearer value, so the
+			// generic catalog probe would store a revoked key as valid; validateUrl
+			// points at /v2/quotas, which does reject it.
+			case "synthetic": {
+				const cfg = PROVIDERS[connection.provider]
 				const res = await fetchWithConnectionProxy(
-					PROVIDERS.runcrate.validateUrl,
+					cfg.validateUrl,
 					{
 						headers: { Authorization: `Bearer ${connection.apiKey}` },
 					},

@@ -22,7 +22,11 @@ import {
 	resolveProviderName,
 } from "@/shared/utils/providerDisplay"
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher"
-import { NO_AUTH_PROVIDER_IDS } from "@/shared/utils/selectableModels"
+import {
+	LIVE_CATALOG_PROVIDERS,
+	liveModelCaps,
+	NO_AUTH_PROVIDER_IDS,
+} from "@/shared/utils/selectableModels"
 import { buildStudioTargetIndex } from "@/shared/utils/studioModelVisibility"
 import CapacityBadges from "./CapacityBadges.tsx"
 import Modal, { type ModalSize } from "./Modal.tsx"
@@ -62,11 +66,9 @@ const PROVIDER_ORDER = [
 // entries stay out because their upstream channel is gone even though they keep
 // `noAuth` so a replayed model id still resolves.
 
-// Providers with per-account live catalogs via /api/providers/[id]/models.
-// Static registry stays as fallback when live fetch fails or is empty.
-// zed added in #4244: its backend customResolver already returns live models
-// but the frontend omitted it, hiding Zed entirely from the Combo picker.
-const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "nous"]
+// Providers with per-account live catalogs live in selectableModels so the Combo
+// picker, the CLI-tool cards and /api/providers/[id]/models cannot drift apart.
+// The static registry stays as the fallback when a live fetch fails or is empty.
 
 // Fetch a provider's account-scoped catalog for every active connection and merge
 // the results. Entries collapse by model id on purpose: two connections of the
@@ -277,6 +279,8 @@ export default function ModelSelectModal({
 	const clinepassConnectionIds = liveConnectionIdsByProvider.clinepass
 	const zedConnectionIds = liveConnectionIdsByProvider.zed
 	const nousConnectionIds = liveConnectionIdsByProvider.nous
+	const claudeConnectionIds = liveConnectionIdsByProvider.claude
+	const commandcodeConnectionIds = liveConnectionIdsByProvider.commandcode
 
 	// Free no-auth providers publish a moving public catalogue (OpenCode Free
 	// changes weekly). The registry table is curated, so live entries are merged
@@ -328,8 +332,34 @@ export default function ModelSelectModal({
 	const cursorModels = useLiveProviderModels(isOpen, cursorConnectionIds, "Cursor")
 	const clineModels = useLiveProviderModels(isOpen, clineConnectionIds, "Cline")
 	const clinepassModels = useLiveProviderModels(isOpen, clinepassConnectionIds, "ClinePass")
-	const _zedModels = useLiveProviderModels(isOpen, zedConnectionIds, "Zed")
-	const _nousModels = useLiveProviderModels(isOpen, nousConnectionIds, "Nous")
+	const zedModels = useLiveProviderModels(isOpen, zedConnectionIds, "Zed")
+	const nousModels = useLiveProviderModels(isOpen, nousConnectionIds, "Nous")
+	const claudeModels = useLiveProviderModels(isOpen, claudeConnectionIds, "Claude")
+	const commandcodeModels = useLiveProviderModels(isOpen, commandcodeConnectionIds, "CommandCode")
+
+	// Keyed by provider id, so a provider added to LIVE_CATALOG_PROVIDERS needs one entry
+	// here rather than another ternary in the grouping memo below. Memoised so the
+	// grouping memo keeps its identity check; each array is already stable per render.
+	const liveModelsByProvider = useMemo<Record<string, any[]>>(
+		() => ({
+			cursor: cursorModels,
+			cline: clineModels,
+			clinepass: clinepassModels,
+			zed: zedModels,
+			nous: nousModels,
+			claude: claudeModels,
+			commandcode: commandcodeModels,
+		}),
+		[
+			cursorModels,
+			clineModels,
+			clinepassModels,
+			zedModels,
+			nousModels,
+			claudeModels,
+			commandcodeModels,
+		],
+	)
 
 	const fetchCombos = async () => {
 		try {
@@ -677,14 +707,7 @@ export default function ModelSelectModal({
 					hasModels: mergedModels.length > 0,
 				}
 			} else {
-				const liveModels =
-					providerId === "cursor"
-						? cursorModels
-						: providerId === "cline"
-							? clineModels
-							: providerId === "clinepass"
-								? clinepassModels
-								: []
+				const liveModels = liveModelsByProvider[providerId] || []
 				const baseModels = liveModels.length > 0 ? liveModels : getModelsByProviderId(providerId)
 				const liveFreeIds = new Set(baseModels.map((m) => m.id))
 				const hardcodedModels = [
@@ -734,6 +757,7 @@ export default function ModelSelectModal({
 						value: `${alias}/${m.id}`,
 						kind: getModelKind(m),
 						isFree: m.isFree,
+						caps: liveModelCaps(m),
 					})),
 					...customAliasModels,
 					...customRegisteredModels,
@@ -936,6 +960,10 @@ export default function ModelSelectModal({
 		cursorModels,
 		clineModels,
 		clinepassModels,
+		zedModels,
+		nousModels,
+		claudeModels,
+		commandcodeModels,
 		studioModels,
 		showStudioTargets,
 		allowedModelPatterns,

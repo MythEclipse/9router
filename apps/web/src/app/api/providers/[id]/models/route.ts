@@ -13,11 +13,40 @@
  */
 import { getSessionContext } from "@9router/auth/dashboardPermissions"
 import { NextResponse } from "next/server"
+import { getCapabilitiesForModel } from "open-sse/providers/capabilities"
+import { getThinkingLevels } from "open-sse/providers/thinkingLevels"
 import { createApiClient, sessionClaimsOf } from "@/lib/orpcClient"
 import { failed } from "@/lib/routeErrors"
 import { getUseCases } from "@/lib/useCases"
 
 export const dynamic = "force-dynamic"
+
+/**
+ * Fill in what the provider omitted, in the field names the pickers already read.
+ *
+ * Live catalogues are inconsistent: commandcode reports isVL / isReasoning /
+ * contextLength, cursor and zed report almost nothing. Consumers that seed a model's
+ * capabilities (CLI-tool cards) would otherwise fall back to a text-only, non-reasoning
+ * default for every live model. The local registry already knows most of it, so only
+ * gaps are filled and nothing the provider said is overwritten.
+ */
+function withModelCapabilities(provider: string, models: unknown[]): unknown[] {
+	if (!Array.isArray(models)) return []
+	return models.map((model) => {
+		const row = model as Record<string, any> | null
+		const id = row?.id || row?.slug || row?.model
+		if (!id) return model
+		const caps = getCapabilitiesForModel(provider, id)
+		const levels = getThinkingLevels(provider, id)
+		return {
+			...row,
+			contextLength: row.contextLength ?? caps.contextWindow,
+			isVL: row.isVL ?? caps.vision,
+			isReasoning: row.isReasoning ?? caps.reasoning,
+			...(Array.isArray(levels) && levels.length > 0 ? { thinking_levels: levels } : {}),
+		}
+	})
+}
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params
@@ -27,7 +56,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 			useCases: getUseCases(),
 			headers: _request.headers,
 		})
-		return NextResponse.json(await client.providers.models({ id }))
+		const result = await client.providers.models({ id })
+		return NextResponse.json({
+			...result,
+			models: withModelCapabilities(result.provider, result.models),
+		})
 	} catch (error) {
 		if (error instanceof Error && error.name === "TimeoutError") {
 			return NextResponse.json(

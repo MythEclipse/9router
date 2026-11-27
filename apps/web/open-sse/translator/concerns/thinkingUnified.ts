@@ -179,6 +179,12 @@ function resolveFormat(targetFormat, model, provider) {
 	const providerFmt = provider ? PROVIDERS[provider]?.thinkingFormat : null
 	if (providerFmt) return providerFmt
 	const caps = getCapabilitiesForModel(provider, model)
+	// Antigravity's Claude lane is a Gemini-shaped envelope, so the adaptive/budget thinking
+	// shapes have to be translated to the gemini level/budget wire instead of claude's own.
+	if (targetFormat === "antigravity") {
+		if (caps.thinkingFormat === "claude-adaptive") return "gemini-level"
+		if (caps.thinkingFormat === "claude-budget") return "gemini-budget"
+	}
 	const isOpenAIWire = targetFormat === "openai" || targetFormat === "openai-responses"
 	if (caps.thinkingFormat && !(isOpenAIWire && NATIVE_ONLY_FORMATS.has(caps.thinkingFormat))) {
 		// Muse (Meta) strict Responses API rejects top-level reasoning_effort and
@@ -226,9 +232,18 @@ function normalizeOpenAILevel(level, supportedLevels, maxAsXhigh = false) {
 	return "high"
 }
 
-function toGeminiThinkingLevel(cfg) {
-	const raw = cfg.mode === "auto" ? "high" : toLevel(cfg) || "high"
-	return effortToThinkingLevel(raw)
+function toGeminiThinkingLevel(cfg, supportedLevels) {
+	const raw = (cfg.mode === "auto" ? "high" : toLevel(cfg) || "high").toLowerCase()
+	const level = raw === "ultra" ? "max" : raw
+	// Honor the model's own tier ladder instead of collapsing through effortToThinkingLevel:
+	// Hydrogen/Neon serve xhigh, Antigravity Claude 5.5 serves max, and anything the model
+	// does not advertise steps down to high rather than jumping to the floor.
+	if (supportedLevels?.length) {
+		if (supportedLevels.includes(level)) return level
+		if (level === "max" && supportedLevels.includes("xhigh")) return "xhigh"
+		if ((level === "max" || level === "xhigh") && supportedLevels.includes("high")) return "high"
+	}
+	return effortToThinkingLevel(level)
 }
 
 function toKimiReasoningEffort(cfg) {
@@ -401,7 +416,7 @@ function applyFormat(
 			break
 		}
 		case "gemini-level": {
-			let level = none ? "minimal" : toGeminiThinkingLevel(eff)
+			let level = none ? "minimal" : toGeminiThinkingLevel(eff, supportedLevels)
 			// Models without a "minimal" tier (Gemini 4) reject it with 400 — clamp to the lowest supported level.
 			const lowest = supportedLevels?.find((l) => l !== "none")
 			if (supportedLevels?.length && lowest && !supportedLevels.includes(level)) level = lowest

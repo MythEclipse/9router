@@ -162,13 +162,22 @@ async function defaultUploadImage({
 		mediaType: mediaType || "application/octet-stream",
 	})
 	const psd = credentials?.providerSpecificData || {}
-	const cosyHeaders = buildCosyHeaders(body, url, {
-		userId: psd.userId,
-		authToken: credentials.accessToken,
-		name: credentials.displayName || "",
-		email: credentials.email || "",
-		machineId: psd.machineId || "",
-	})
+	const cosyHeaders = buildCosyHeaders(
+		body,
+		url,
+		{
+			userId: psd.userId,
+			authToken: credentials.accessToken,
+			name: credentials.displayName || "",
+			email: credentials.email || "",
+			machineId: psd.machineId || "",
+		},
+		{
+			// Qoder's upload signer expects the ASCII decimal multipart length, while the
+			// request body and integrity headers must keep describing `body`.
+			signatureBody: Buffer.from(String(body.length), "ascii"),
+		},
+	)
 	const headers = {
 		...cosyHeaders,
 		Accept: "application/json",

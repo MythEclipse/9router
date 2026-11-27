@@ -35,8 +35,9 @@ const NEMOTRON_1B = "nvidia/nemotron-3-embed-1b"
 
 describe("nvidia embeddings adapter", () => {
 	it("supplies the model's input_type when the caller does not", () => {
+		// NIM's own default is the read side; a caller indexing documents says so.
 		const body = nvidiaAdapter.buildBody(NEMOTRON_8B, { input: "hello world" })
-		expect(body.input_type).toBe("passage")
+		expect(body.input_type).toBe("query")
 	})
 
 	it("supplies truncate so an over-long document is cut rather than refused", () => {
@@ -101,15 +102,30 @@ describe("nvidia catalogue", () => {
 		expect(ids).not.toContain("nvidia/nv-embedqa-e5-v5")
 	})
 
+	// The live NIM catalogue, not a hand-picked pair: an id that is not here
+	// cannot be selected in the dashboard at all.
+	const LIVE_EMBEDDINGS = [
+		NEMOTRON_8B,
+		"nvidia/nemotron-3.5-embed-1b",
+		NEMOTRON_1B,
+		"nvidia/nv-embedqa-mistral-7b-v2",
+		"nvidia/embed-qa-4",
+		"nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1",
+		"nvidia/llama-3.2-nv-embedqa-1b-v1",
+		"nvidia/nvclip",
+	]
+
 	it("lists the replacement embedding models", () => {
 		const embeddings = nvidiaConfig.models.filter((m) => m.kind === "embedding")
-		expect(embeddings.map((m) => m.id)).toEqual([NEMOTRON_8B, NEMOTRON_1B])
+		expect(embeddings.map((m) => m.id)).toEqual(LIVE_EMBEDDINGS)
 	})
 
-	it("declares the input_type each replacement requires", () => {
-		for (const id of [NEMOTRON_8B, NEMOTRON_1B]) {
+	it("declares the input_type each asymmetric replacement requires", () => {
+		for (const id of LIVE_EMBEDDINGS) {
 			const entry = nvidiaConfig.models.find((m) => m.id === id)
-			expect(entry?.inputType).toBe("passage")
+			// NVCLIP is symmetric: it implements no input_type and rejects one.
+			if (id === "nvidia/nvclip") expect(entry?.inputType).toBeUndefined()
+			else expect(entry?.inputType).toBe("query")
 		}
 	})
 })
@@ -157,7 +173,7 @@ describe("handleEmbeddingsCore - nvidia input_type", () => {
 		await handleEmbeddingsCore(makeOptions({ model: NEMOTRON_8B, input: "test" }))
 
 		const sent = sentBody()
-		expect(sent.input_type).toBe("passage")
+		expect(sent.input_type).toBe("query")
 		expect(sent.model).toBe(NEMOTRON_8B)
 	})
 

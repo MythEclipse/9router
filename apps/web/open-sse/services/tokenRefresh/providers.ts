@@ -1,6 +1,7 @@
 import { buildExternalIdpRefreshParams } from "9router-api/domain/kiro-external-idp"
 import { buildKimiHeaders, GITHUB_COPILOT, OAUTH_ENDPOINTS } from "../../config/appConstants.ts"
 import { PROVIDER_OAUTH, PROVIDERS } from "../../config/providers.ts"
+import { buildKiroIdentityHeaders } from "../../shared/kiroIdentity.ts"
 import { proxyAwareFetch } from "../../utils/proxyFetch.ts"
 import { dedupRefresh } from "./dedup.ts"
 
@@ -495,7 +496,7 @@ export async function refreshKiroToken(
 					headers: {
 						"Content-Type": "application/json",
 						Accept: "application/json",
-						"User-Agent": "kiro-cli/1.0.0",
+						...buildKiroIdentityHeaders({ refreshToken }),
 					},
 					body: JSON.stringify({
 						refreshToken: refreshToken,

@@ -1,6 +1,7 @@
 import { fromOpenAIFinish } from "../concerns/finishReason.ts"
 import { extractReasoningText } from "../concerns/reasoning.ts"
 import { coerceDeclaredTypes } from "../concerns/toolCallRescue.ts"
+import { extractTextContent } from "../formats/gemini.ts"
 import { FORMATS } from "../formats.ts"
 import { register } from "../index.ts"
 import { CLAUDE_BLOCK, MODEL_FALLBACK, ROLE } from "../schema/index.ts"
@@ -303,8 +304,12 @@ export function openaiToClaudeResponse(chunk, state) {
 		})
 	}
 
-	// Handle regular content
-	if (delta?.content) {
+	// Handle regular content. Mistral streams `content` as an array of parts with thinking
+	// next to text, and the Anthropic stream protocol requires a string in text_delta —
+	// copying the array through gave Claude-format clients an array and leaked reasoning
+	// into visible text.
+	const textContent = extractTextContent(delta?.content)
+	if (textContent) {
 		stopThinkingBlock(state, results)
 
 		// A provider that separates turns with a bare "\n" used to open a text
@@ -313,9 +318,9 @@ export function openaiToClaudeResponse(chunk, state) {
 		// leading whitespace until something visible arrives; whitespace that
 		// follows real text is forwarded untouched, so "a" + " b" still reads
 		// as "a b".
-		let contentToEmit = delta.content
+		let contentToEmit: string | null = textContent
 		if (!state.textBlockStarted) {
-			const pending = `${state.pendingText || ""}${delta.content}`
+			const pending = `${state.pendingText || ""}${textContent}`
 			if (!/\S/.test(pending)) {
 				state.pendingText = pending
 				contentToEmit = null

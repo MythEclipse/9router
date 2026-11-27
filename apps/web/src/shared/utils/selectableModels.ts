@@ -49,8 +49,50 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS).filter(
 	(id) => AI_PROVIDERS[id].noAuth && !AI_PROVIDERS[id].hidden,
 )
 
-/** Providers with a per-account live catalogue via /api/providers/[id]/models. */
-export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "nous"]
+/**
+ * Providers with a per-account live catalogue via /api/providers/[id]/models.
+ *
+ * Single source of truth: the Combo picker and the CLI-tool cards both import this, so a
+ * provider the route supports cannot be missing from just one of them (commandcode models
+ * were unreachable from the cards for exactly that reason).
+ */
+export const LIVE_CATALOG_PROVIDERS = [
+	"cursor",
+	"cline",
+	"clinepass",
+	"zed",
+	"nous",
+	"claude",
+	"commandcode",
+]
+
+/**
+ * Capabilities carried by a live catalogue row, when the provider reports any.
+ *
+ * Live rows use their own field names (isVL / isReasoning / contextLength) and some
+ * providers answer only {id,name}; `undefined` lets the caller fall back to /api/models.
+ */
+export function liveModelCaps(model: Record<string, any> | null | undefined) {
+	if (!model) return undefined
+	const { isVL, isReasoning, contextLength, maxTokens, thinking_levels } = model
+	const hasLevels = Array.isArray(thinking_levels) && thinking_levels.length > 0
+	if (
+		isVL === undefined &&
+		isReasoning === undefined &&
+		contextLength === undefined &&
+		maxTokens === undefined &&
+		!hasLevels
+	) {
+		return undefined
+	}
+	return {
+		vision: isVL === true,
+		reasoning: isReasoning === true,
+		contextWindow: contextLength,
+		maxOutput: maxTokens,
+		...(hasLevels ? { thinking_levels } : {}),
+	}
+}
 
 export const ALL_PROVIDERS = {
 	...OAUTH_PROVIDERS,
@@ -238,9 +280,21 @@ export function buildModelGroups(input: BuildModelGroupsInput = {}): Record<stri
 					(m) => !getModelKind(m) || getModelKind(m) === "llm",
 				)
 				const seen = new Set([...aliasModels, ...registeredLlms].map((m) => m.value))
-				const hardcoded = getModelsByProviderId(providerId)
+				// A passthrough provider can still have a live per-account catalogue
+				// (commandcode), which replaces the static list the same way it does for the
+				// non-passthrough branch below.
+				const liveProviderModels = liveFor(providerId)
+				const hardcoded = (
+					liveProviderModels.length > 0 ? liveProviderModels : getModelsByProviderId(providerId)
+				)
 					.filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
-					.map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
+					.map((m) => ({
+						id: m.id,
+						name: m.name,
+						value: `${alias}/${m.id}`,
+						kind: getModelKind(m),
+						caps: liveModelCaps(m),
+					}))
 					.filter((m) => !seen.has(m.value))
 				combined = [
 					...registeredLlms,
@@ -354,6 +408,7 @@ export function buildModelGroups(input: BuildModelGroupsInput = {}): Record<stri
 				name: m.name,
 				value: `${alias}/${m.id}`,
 				kind: getModelKind(m),
+				caps: liveModelCaps(m),
 			})),
 			...customAliasModels,
 			...customRegisteredModels,

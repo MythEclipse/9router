@@ -79,7 +79,13 @@ const AUTO_PING_SETTINGS_KEYS = {
 // Providers whose registry list is only an offline fallback: the dashboard
 // renders the live per-connection catalog from GET /api/providers/[id]/models
 // when one resolves, and falls back to the static rows otherwise.
-const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode"])
+const LIVE_MODEL_CATALOG_PROVIDERS = new Set([
+	"cursor",
+	"zed",
+	"claude",
+	"commandcode",
+	"antigravity",
+])
 
 function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms))
@@ -2275,12 +2281,10 @@ export default function ProviderDetailPage() {
 					isOpen={showAddCustomModel}
 					providerAlias={providerStorageAlias}
 					providerDisplayAlias={providerDisplayAlias}
-					onSave={async (modelId, caps, transport, ownedBy, multipliers) => {
-						// caps.stt is a UI-only flag; the API accepts transports only on
-						// type "stt" records, so the save derives the type from it.
+					onSave={async (modelId, type, caps, transport, ownedBy, multipliers) => {
 						await handleAddCustomModel(
 							modelId,
-							caps?.stt ? "stt" : "llm",
+							type,
 							providerStorageAlias,
 							caps,
 							transport,

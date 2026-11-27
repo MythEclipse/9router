@@ -46,6 +46,7 @@ export interface CatalogueHost {
 		contextWindow: number
 		maxOutput: number
 	}
+	thinkingLevels(provider: string, model: string): string[] | null
 	providerIdOf(alias: string): string
 	aggregateCombo(
 		members: string[],
@@ -80,6 +81,7 @@ export function createModelCataloguePort(host: CatalogueHost): ModelCataloguePor
 			return host.fetchLiveFree()
 		},
 		capabilities: (provider, model) => host.capabilities(provider, model),
+		thinkingLevels: (provider, model) => host.thinkingLevels(provider, model),
 		providerIdOf: (alias) => host.providerIdOf(alias),
 		aggregateCombo: (members, byName, contextWindow) =>
 			host.aggregateCombo(members, byName, contextWindow),

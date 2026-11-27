@@ -52,6 +52,8 @@ export interface ModelRow {
 	alias: string
 	caps: Capabilities & Record<string, unknown>
 	pluginMarks: string[]
+	/** The levels this model serves, when it thinks. Absent rather than empty. */
+	thinking_levels?: string[]
 	liveSuggested?: boolean
 	isStudio?: boolean
 	isCombo?: boolean
@@ -90,6 +92,19 @@ export function makeModelCatalogue(deps: ModelCatalogueDependencies) {
 			Object.assign(caps, source.effect)
 		}
 		return marks
+	}
+
+	/**
+	 * The thinking levels a row publishes.
+	 *
+	 * Same set /v1/models resolves, so a CLI-tool card can seed Pi's
+	 * `thinkingLevelMap` instead of guessing from the model name. An empty list is
+	 * left out rather than published as `[]`, because a consumer cannot tell
+	 * "no levels" from "not computed".
+	 */
+	function levelsOf(provider: string, model: string): { thinking_levels?: string[] } {
+		const levels = deps.catalogue.thinkingLevels(provider, model)
+		return Array.isArray(levels) && levels.length > 0 ? { thinking_levels: levels } : {}
 	}
 
 	function capsOf(provider: string, model: string, overrides?: Partial<Capabilities>) {
@@ -150,6 +165,7 @@ export function makeModelCatalogue(deps: ModelCatalogueDependencies) {
 						alias: aliases[fullModel] || entry.model,
 						caps,
 						pluginMarks: applyPluginMarks(caps, [fullModel, routedModel, entry.model], sources),
+						...levelsOf(entry.provider, entry.model),
 					}
 				})
 
@@ -170,6 +186,7 @@ export function makeModelCatalogue(deps: ModelCatalogueDependencies) {
 					alias: aliases[fullModel] || live.model,
 					caps,
 					pluginMarks: applyPluginMarks(caps, [fullModel, live.model], sources),
+					...levelsOf(live.alias, live.model),
 					liveSuggested: true,
 				})
 			}
@@ -194,6 +211,7 @@ export function makeModelCatalogue(deps: ModelCatalogueDependencies) {
 					alias: aliases[fullModel] || id,
 					caps,
 					pluginMarks: applyPluginMarks(caps, [fullModel, id], sources),
+					...levelsOf(deps.catalogue.providerIdOf(providerAlias), id),
 				})
 			}
 

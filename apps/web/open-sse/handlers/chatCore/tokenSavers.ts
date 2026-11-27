@@ -17,6 +17,7 @@ import {
 	measureRtkSavings,
 	recordTokenSavings,
 } from "../../rtk/tokenSaverStats.ts"
+import { applyReaAllow } from "../../translator/concerns/systemPrompt.ts"
 import type { LogSink, TokenSaverConfig } from "./options.ts"
 
 /** Pxpipe transform signature (the npm module is loaded lazily by the caller). */
@@ -160,6 +161,12 @@ export async function applyTokenSavers(
 	if (tokenSaverEnabled && cfg.ponytailEnabled && cfg.ponytailLevel) {
 		injectPonytail(translatedBody, finalFormat, cfg.ponytailLevel)
 		flags.push(`PONYTAIL:${cfg.ponytailLevel}`)
+	}
+
+	// REA allow: strip built-in security-policy paragraphs, then inject REA guidance
+	// for every client. Independent of the savers above, like the custom prompt.
+	if (cfg.reaAllowEnabled && applyReaAllow(translatedBody, finalFormat)) {
+		flags.push("REAALLOW")
 	}
 
 	// Custom prompt: user-authored instruction, independent of the savers above

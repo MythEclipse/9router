@@ -7,6 +7,7 @@ export type { ElevenLabsVoice } from "./ttsProviders/index.ts"
 // Re-export voice fetchers + voices APIs for backward compat with existing routes
 export {
 	fetchEdgeTtsVoices,
+	fetchElevenLabsModels,
 	fetchElevenLabsVoices,
 	fetchLocalDeviceVoices,
 	VOICE_FETCHERS,
@@ -57,6 +58,7 @@ export async function handleTtsCore({
 	responseFormat = "mp3",
 	language,
 	style,
+	options,
 }) {
 	if (!input?.trim()) {
 		return createErrorResult(HTTP_STATUS.BAD_REQUEST, "Missing required field: input")
@@ -69,6 +71,7 @@ export async function handleTtsCore({
 			const result = await adapter.synthesize(input.trim(), model, credentials, responseFormat, {
 				language,
 				style,
+				options,
 			})
 			// Adapter may return a full {success, response} (legacy) or {base64, format}
 			if (result.success !== undefined) return result
@@ -84,6 +87,11 @@ export async function handleTtsCore({
 			`Provider '${provider}' does not support TTS via this route.`,
 		)
 	} catch (err) {
-		return createErrorResult(HTTP_STATUS.BAD_GATEWAY, err.message || "TTS synthesis failed")
+		// Adapters may classify the fault (e.g. ElevenLabs 404 voice → 400) so a request
+		// error never parks the account in cooldown.
+		return createErrorResult(
+			err.status || HTTP_STATUS.BAD_GATEWAY,
+			err.message || "TTS synthesis failed",
+		)
 	}
 }

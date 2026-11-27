@@ -22,6 +22,7 @@ import { getCommandCodeUsage } from "./usage/commandcode.ts"
 import { getCursorUsage } from "./usage/cursor.ts"
 import { getCustomCreditsUsage, isCustomQuotaProvider } from "./usage/customCredits.ts"
 import { getDeepAiCodeUsage } from "./usage/deepai-code.ts"
+import { getDeepRelayUsage } from "./usage/deeprelay.ts"
 import { getDeepseekUsage } from "./usage/deepseek.ts"
 import { getGlmUsage } from "./usage/glm.ts"
 import { getGrokCliUsage } from "./usage/grok-cli.ts"
@@ -37,7 +38,9 @@ import {
 } from "./usage/misc.ts"
 import { getOpenCodeGoUsage } from "./usage/opencode-go.ts"
 import { getOpenCodeZenUsage } from "./usage/opencode-zen.ts"
+import { getOpenDesignUsage } from "./usage/opendesign.ts"
 import type { UsageProviderData, UsageQuotaMap } from "./usage/shared.ts"
+import { getSyntheticUsage } from "./usage/synthetic.ts"
 import { getXiaomiMimoUsage } from "./usage/xiaomi-mimo.ts"
 import { getZedUsage } from "./usage/zed.ts"
 
@@ -102,6 +105,11 @@ const USAGE_HANDLERS: Record<string, (c: UsageHandlerContext) => Promise<Provide
 	zed: (c) => getZedUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
 	"xiaomi-mimo": (c) => getXiaomiMimoUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
 	commandcode: (c) => getCommandCodeUsage(c.apiKey, c.proxyOptions),
+	synthetic: (c) => getSyntheticUsage(c.apiKey, c.proxyOptions),
+	deeprelay: (c) => getDeepRelayUsage(c.apiKey, c.proxyOptions),
+	// OpenDesign Go reads quota with the control-plane key from
+	// `providerSpecificData`, never the runtime apiKey (sk-amr cannot see quota).
+	"opendesign-go": (c) => getOpenDesignUsage(c),
 	cursor: (c) => getCursorUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
 	// OAuth WorkOS JWT (workos: prefix) or plain ClinePass API key — same usage-limits URL.
 	clinepass: (c) => getClinepassUsage(c.accessToken, c.apiKey, c.proxyOptions),
@@ -147,6 +155,9 @@ export async function getUsageForProvider(
 	if (!handler) return { message: `Usage API not implemented for ${provider}` }
 	return await handler({
 		provider,
+		// Lease-mode handlers (MiniMax desktop) detect their credential source from
+		// authType; dropping it here made them answer "Usage API not implemented".
+		authType: connection.authType,
 		accessToken,
 		apiKey,
 		providerSpecificData,

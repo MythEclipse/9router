@@ -63,6 +63,8 @@ export type ModelCapabilities = {
 	forcedToolChoice?: boolean
 	contextWindow: number
 	maxOutput: number
+	/** true when a max_tokens above one hop's 64K runs CONTINUATION hops up to 1M (Gemini 4 Hydrogen). */
+	longDecode?: boolean
 }
 
 export const DEFAULT_CAPABILITIES: ModelCapabilities = {
@@ -87,6 +89,7 @@ export const DEFAULT_CAPABILITIES: ModelCapabilities = {
 	// limits (tokens)
 	contextWindow: 200000,
 	maxOutput: 64000,
+	longDecode: false,
 }
 
 export function comboWindowSetting(
@@ -240,6 +243,18 @@ export const MODEL_CAPABILITIES = {
 		forcedToolChoice: false,
 	},
 	"claude-opus-5-5-thinking": {
+		vision: true,
+		pdf: true,
+		reasoning: true,
+		search: true,
+		thinkingFormat: "claude-adaptive",
+		contextWindow: 1000000,
+		maxOutput: 128000,
+		thinkingCanDisable: false,
+		forcedToolChoice: false,
+	},
+	// The max tier is the same model at the top of its ladder, so it carries the same limits.
+	"claude-opus-5-5-max": {
 		vision: true,
 		pdf: true,
 		reasoning: true,
@@ -422,6 +437,17 @@ export const MODEL_CAPABILITIES = {
 		forcedToolChoice: false,
 	},
 	"claude-sonnet-5-5-thinking": {
+		vision: true,
+		pdf: true,
+		reasoning: true,
+		search: true,
+		thinkingFormat: "claude-adaptive",
+		contextWindow: 1000000,
+		maxOutput: 128000,
+		thinkingOffType: "between_tools",
+		forcedToolChoice: false,
+	},
+	"claude-sonnet-5-5-max": {
 		vision: true,
 		pdf: true,
 		reasoning: true,
@@ -703,6 +729,25 @@ export const MODEL_CAPABILITIES = {
 		contextWindow: 1048576,
 		maxOutput: 131072,
 	},
+	// Kimi Code's official ids omit the "kimi-" platform prefix.
+	"k3.1-pro": {
+		vision: true,
+		videoInput: true,
+		reasoning: true,
+		thinkingFormat: "kimi",
+		thinkingCanDisable: false,
+		contextWindow: 1048576,
+		maxOutput: 131072,
+	},
+	"k3.1-pro-highspeed": {
+		vision: true,
+		videoInput: true,
+		reasoning: true,
+		thinkingFormat: "kimi",
+		thinkingCanDisable: false,
+		contextWindow: 1048576,
+		maxOutput: 131072,
+	},
 	"kimi-for-coding": {
 		vision: true,
 		videoInput: true,
@@ -823,6 +868,67 @@ export const MODEL_CAPABILITIES = {
 		contextWindow: 1000000,
 		maxOutput: 131072,
 	},
+	// OpenCode free ids, pinned to their live catalog windows.
+	"longcat-2.5-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 1000000,
+		maxOutput: 262144,
+	},
+	"iceman-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 262144,
+		maxOutput: 131072,
+	},
+	"inkling-2-small-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 1048576,
+		maxOutput: 131072,
+	},
+	"beam-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 1048576,
+		maxOutput: 131072,
+	},
+	"flint-40b-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 262144,
+		maxOutput: 65536,
+	},
+	"nemotron-3.5-super-vl-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 1048576,
+		maxOutput: 131072,
+	},
+	"jev-1.13-free": {
+		reasoning: false,
+		thinkingFormat: "openai",
+		contextWindow: 64000,
+		maxOutput: 32000,
+	},
+	"nemotron-3.5-lightning-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 262144,
+		maxOutput: 262144,
+	},
+	"hy4-flash-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 1048576,
+		maxOutput: 65536,
+	},
+	"tidepool-alpha-free": {
+		reasoning: true,
+		thinkingFormat: "openai",
+		contextWindow: 1048576,
+		maxOutput: 131072,
+	},
 }
 
 const KIRO_GPT_5_6_CAPABILITIES = {
@@ -870,6 +976,13 @@ const DEVIN_CLI_GPT_CAPS = {
  * Provider-specific capability overrides. Keyed by provider alias/id.
  */
 export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelCapabilities>>> = {
+	// Native /v1/models resolves `latest` to Large 4 (2026-11-13); older Large ids and
+	// resellers keep their own limits, so only the native provider gets the 1M window.
+	mistral: {
+		"mistral-large-latest": { vision: true, contextWindow: 1048576 },
+		"mistral-large-4": { vision: true, contextWindow: 1048576 },
+		"mistral-large-4-0": { vision: true, contextWindow: 1048576 },
+	},
 	// NVIDIA NIM is OpenAI-compatible → rejects MiniMax/GLM native `thinking` field.
 	// Force openai reasoning_effort format for its reasoning models. #issue
 	nvidia: {
@@ -888,11 +1001,13 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			contextWindow: 128000,
 			maxOutput: 8192,
 		},
+		// Hosted endpoint accepted a 1,000,057-token prompt and the streamed Read/Edit/Read
+		// fixture (2026-11-13). maxOutput stays 8192: no larger output limit was verified.
 		"nvidia/nemotron-3-ultra-550b-a55b": {
-			tools: false,
+			tools: true,
 			reasoning: true,
 			thinkingFormat: "openai",
-			contextWindow: 128000,
+			contextWindow: 1000000,
 			maxOutput: 8192,
 		},
 		"poolside/laguna-xs-2.1": { tools: true, contextWindow: 200000, maxOutput: 32000 },
@@ -1727,7 +1842,14 @@ export const PATTERN_CAPABILITIES = [
 
 	// ── Gemini (all 2.0+ multimodal + google_search grounding, 1M ctx) ─
 	{ pattern: "*gemini*image*", caps: { vision: true, imageOutput: true, contextWindow: 1048576 } },
-	// Gemini 4 (Argon): no "minimal" tier (400) and no thinkingBudget — LOW/MEDIUM/HIGH only, cannot disable.
+	// Gemini 4 Hydrogen: text/image/video/audio/PDF in, 1M unified window, 64K per request
+	// (models/gemini-4-hydrogen: inputTokenLimit 1048576, outputTokenLimit 65536). Levels in thinkingLevels.ts.
+	// longDecode: a max_tokens above 64K runs CONTINUATION hops up to 1M (utils/geminiLongDecode.ts).
+	{
+		pattern: "*gemini-4-hydrogen*",
+		caps: { ...GEMINI_LEVEL, pdf: true, maxOutput: 65536, longDecode: true },
+	},
+	// Gemini 4 (Carbon/Argon): no "minimal" tier (400) and no thinkingBudget — LOW/MEDIUM/HIGH only, cannot disable.
 	{ pattern: "*gemini-4*", caps: { ...GEMINI_LEVEL, maxOutput: 65536 } },
 	{ pattern: "*gemini-3.8*", caps: { ...GEMINI_LEVEL, maxOutput: 65536 } },
 	{ pattern: "*gemini-3.7*", caps: { ...GEMINI_LEVEL, maxOutput: 65536 } },
@@ -2291,7 +2413,12 @@ export function aggregateComboCapabilities(
 		}
 		const slash = fullId.indexOf("/")
 		const provider = slash === -1 ? null : fullId.slice(0, slash)
-		const model = slash === -1 ? fullId : fullId.slice(slash + 1)
+		// A seat may carry a thinking-level override like "(max)" or "(high)". That is not
+		// part of the model id: leaving it on misses the provider-scoped catalog entry and
+		// falls through to the 1M default.
+		const model = (slash === -1 ? fullId : fullId.slice(slash + 1))
+			.replace(/\([^()]+\)\s*$/, "")
+			.trim()
 		const local = getCapabilitiesForModel(provider, model)
 		const override = resolve?.(fullId)
 		return override ? { ...local, ...override } : local
@@ -2471,7 +2598,7 @@ export function getCapabilitiesForModel(
 	return refine(null, provider, model)
 }
 
-// Gemini 4 (Argon) drops sampling params and requires functionResponse-last merged user turns.
+// Gemini 4 (Hydrogen/Carbon/Argon) drops sampling params and requires functionResponse-last merged user turns.
 export function isGemini4Model(model) {
 	return /(?:^|\/)gemini-4(?:$|[-.])/i.test(String(model || ""))
 }
