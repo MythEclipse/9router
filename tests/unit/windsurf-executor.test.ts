@@ -7,7 +7,7 @@ import {
 	default as WindsurfExecutor,
 } from "open-sse/executors/windsurf.js"
 import windsurfRegistry from "open-sse/providers/registry/windsurf.js"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 // Default chat endpoint (registry entry, executor fallback and the default apiServerUrl).
 // server.self-serve.windsurf.com is only the auth1_ (Devin) token host.
@@ -214,5 +214,17 @@ describe("WindsurfExecutor class", () => {
 		expect(PROVIDERS.windsurf).toBeDefined()
 		expect(PROVIDERS.windsurf.baseUrl).toBe(WS_CHAT_URL)
 		expect(windsurfRegistry.transport.baseUrl).toBe(WS_CHAT_URL)
+	})
+
+	it("transformToSSE cancels upstream reader when client cancels stream", async () => {
+		const ex = new WindsurfExecutor()
+		const cancel = vi.fn().mockResolvedValue(undefined)
+		const upstreamBody = new ReadableStream({
+			cancel,
+		})
+		const sseRes = ex.transformToSSE(new Response(upstreamBody, { status: 200 }), "windsurf-model")
+		const reader = sseRes.body!.getReader()
+		await reader.cancel("client_abort")
+		expect(cancel).toHaveBeenCalledWith("client_abort")
 	})
 })

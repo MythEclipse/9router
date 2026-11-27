@@ -4,6 +4,7 @@ import { getServerCredentials } from "../config/index.ts"
 import { GEMINI_CONFIG, getOAuthClientMetadata } from "../constants/oauth.ts"
 import { startLocalServer } from "../utils/server.ts"
 import { spinner as createSpinner } from "../utils/ui.ts"
+import { waitForOAuthCallback } from "../utils/waitForCallback.ts"
 
 /**
  * Gemini CLI (Google Cloud Code Assist) OAuth Service
@@ -185,21 +186,7 @@ export class GeminiCLIService {
 			// Wait for callback
 			spinner.start("Waiting for Google authorization...")
 
-			await new Promise((resolve, reject) => {
-				const timeout = setTimeout(() => {
-					reject(new Error("Authentication timeout (5 minutes)"))
-				}, 300000)
-
-				const checkInterval = setInterval(() => {
-					if (callbackParams) {
-						clearInterval(checkInterval)
-						clearTimeout(timeout)
-						resolve(undefined)
-					}
-				}, 100)
-			})
-
-			close()
+			await waitForOAuthCallback(() => callbackParams, close, 300000)
 
 			if (callbackParams.error) {
 				throw new Error(callbackParams.error_description || callbackParams.error)

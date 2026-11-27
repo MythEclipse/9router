@@ -479,26 +479,73 @@ function errorResponse(status, message) {
  * tool-call JSON in half, which then parses as "no call".
  */
 const END_FRAME_RE = /\[\["e",\d+/
+const GEMINI_STREAM_HARD_MS = 150000
+const GEMINI_STREAM_IDLE_MS = 30000
 
-export async function readGeminiStream(res: Response, externalSignal?: AbortSignal) {
+async function readChunkWithDeadline(
+	reader: ReadableStreamDefaultReader<Uint8Array>,
+	timeoutMs: number,
+	externalSignal?: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array> | { done: true; timedOut: true }> {
+	if (externalSignal?.aborted || timeoutMs <= 0) {
+		return { done: true, timedOut: true }
+	}
+	let timer: ReturnType<typeof setTimeout> | null = null
+	let onAbort: (() => void) | null = null
+	const guard = new Promise<{ done: true; timedOut: true }>((resolve) => {
+		timer = setTimeout(() => resolve({ done: true, timedOut: true }), timeoutMs)
+		if (externalSignal) {
+			onAbort = () => resolve({ done: true, timedOut: true })
+			externalSignal.addEventListener("abort", onAbort, { once: true })
+		}
+	})
+	try {
+		return await Promise.race([reader.read(), guard])
+	} finally {
+		if (timer) clearTimeout(timer)
+		if (externalSignal && onAbort) externalSignal.removeEventListener("abort", onAbort)
+	}
+}
+
+function computeIncrementalDelta(next: string, sent: string): string {
+	if (!next || next.length <= sent.length) return ""
+	if (next.startsWith(sent)) return next.slice(sent.length)
+	let common = 0
+	while (common < sent.length && next.charCodeAt(common) === sent.charCodeAt(common)) {
+		common += 1
+	}
+	return next.slice(common)
+}
+
+export async function readGeminiStream(
+	res: Response,
+	externalSignal?: AbortSignal,
+	timeouts?: { hardMs?: number; idleMs?: number },
+) {
 	if (!res.body) return ""
 	const reader = res.body.getReader()
 	const decoder = new TextDecoder()
 	let buf = ""
 	let _chunks = 0
 	const t0 = Date.now()
-	const HARD_MS = 150000
-	const IDLE_MS = 30000
+	const HARD_MS = timeouts?.hardMs ?? GEMINI_STREAM_HARD_MS
+	const IDLE_MS = timeouts?.idleMs ?? GEMINI_STREAM_IDLE_MS
 	let lastData = Date.now()
 	let gotFirst = false
 	try {
 		while (true) {
 			if (externalSignal?.aborted) break
-			const elapsed = Date.now() - t0
-			if (elapsed > HARD_MS) break
-			if (gotFirst && Date.now() - lastData > IDLE_MS) break
-			const r = await reader.read()
-			if (r.done) break
+			const now = Date.now()
+			const hardRemaining = HARD_MS - (now - t0)
+			if (hardRemaining <= 0) break
+			const idleRemaining = gotFirst ? IDLE_MS - (now - lastData) : hardRemaining
+			if (idleRemaining <= 0) break
+			const r = await readChunkWithDeadline(
+				reader,
+				Math.min(hardRemaining, idleRemaining),
+				externalSignal,
+			)
+			if ("timedOut" in r || r.done) break
 			_chunks++
 			lastData = Date.now()
 			gotFirst = true
@@ -510,6 +557,7 @@ export async function readGeminiStream(res: Response, externalSignal?: AbortSign
 	} catch {
 		// Timeout/abort below: whatever accumulated is what we can use.
 	} finally {
+		buf += decoder.decode()
 		try {
 			reader.cancel()
 		} catch {}
@@ -517,10 +565,11 @@ export async function readGeminiStream(res: Response, externalSignal?: AbortSign
 	return buf
 }
 
-async function streamGeminiResponse(
+export async function streamGeminiResponse(
 	res: Response,
 	modelId: string,
 	externalSignal?: AbortSignal,
+	timeouts?: { hardMs?: number; idleMs?: number },
 ): Promise<{ ok: true; response: Response } | { ok: false; bytesReceived: number }> {
 	if (!res.body) return { ok: false, bytesReceived: 0 }
 
@@ -529,8 +578,8 @@ async function streamGeminiResponse(
 	const encoder = new TextEncoder()
 	const id = `chatcmpl-gwe-${Date.now()}`
 	const created = Math.floor(Date.now() / 1000)
-	const HARD_MS = 150000
-	const IDLE_MS = 30000
+	const HARD_MS = timeouts?.hardMs ?? GEMINI_STREAM_HARD_MS
+	const IDLE_MS = timeouts?.idleMs ?? GEMINI_STREAM_IDLE_MS
 	const t0 = Date.now()
 	let lastData = t0
 	let gotFirst = false
@@ -565,21 +614,15 @@ async function streamGeminiResponse(
 			}
 			const parts = extractGeminiFrameParts(line)
 			if (!parts) continue
-			if (parts.reasoning && parts.reasoning.length > sentReasoning.length) {
-				const rDelta = parts.reasoning.startsWith(sentReasoning)
-					? parts.reasoning.slice(sentReasoning.length)
-					: parts.reasoning
-				if (rDelta) {
-					sentReasoning = parts.reasoning
-					out.push(formatChunk({ reasoning_content: rDelta }))
-				}
+			const rDelta = computeIncrementalDelta(parts.reasoning, sentReasoning)
+			if (rDelta) {
+				sentReasoning = parts.reasoning
+				out.push(formatChunk({ reasoning_content: rDelta }))
 			}
-			if (parts.text && parts.text.length > sentText.length) {
-				const tDelta = parts.text.startsWith(sentText) ? parts.text.slice(sentText.length) : parts.text
-				if (tDelta) {
-					sentText = parts.text
-					out.push(formatChunk({ content: tDelta }))
-				}
+			const tDelta = computeIncrementalDelta(parts.text, sentText)
+			if (tDelta) {
+				sentText = parts.text
+				out.push(formatChunk({ content: tDelta }))
 			}
 		}
 		if (!sawEnd && END_FRAME_RE.test(lineBuf)) {
@@ -588,13 +631,20 @@ async function streamGeminiResponse(
 		return out
 	}
 
+	const nextTimeoutMs = () => {
+		const now = Date.now()
+		const hardRemaining = HARD_MS - (now - t0)
+		const idleRemaining = gotFirst ? IDLE_MS - (now - lastData) : hardRemaining
+		return Math.min(hardRemaining, idleRemaining)
+	}
+
 	const initialFrames: Uint8Array[] = []
 	try {
 		while (!sawEnd && initialFrames.length === 0) {
-			if (externalSignal?.aborted) break
-			if (Date.now() - t0 > HARD_MS) break
-			if (gotFirst && Date.now() - lastData > IDLE_MS) break
-			const r = await reader.read()
+			const waitMs = nextTimeoutMs()
+			if (externalSignal?.aborted || waitMs <= 0) break
+			const r = await readChunkWithDeadline(reader, waitMs, externalSignal)
+			if ("timedOut" in r) break
 			if (r.done) {
 				eof = true
 				const tail = decoder.decode()
@@ -647,11 +697,16 @@ async function streamGeminiResponse(
 			}
 			try {
 				while (!sawEnd) {
-					if (externalSignal?.aborted || Date.now() - t0 > HARD_MS || Date.now() - lastData > IDLE_MS) {
+					const waitMs = nextTimeoutMs()
+					if (externalSignal?.aborted || waitMs <= 0) {
 						eof = true
 						break
 					}
-					const r = await reader.read()
+					const r = await readChunkWithDeadline(reader, waitMs, externalSignal)
+					if ("timedOut" in r) {
+						eof = true
+						break
+					}
 					if (r.done) {
 						eof = true
 						const tail = decoder.decode()

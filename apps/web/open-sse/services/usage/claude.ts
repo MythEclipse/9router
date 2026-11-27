@@ -45,18 +45,37 @@ export async function getClaudeUsage(
 	const stale = (!force && accessToken && usageCache.get(accessToken)?.result) || null
 
 	const promise = (async () => {
-		const result = await fetchClaudeUsageRaw(accessToken, proxyOptions)
-		// Only cache real quota data, not soft-failure {message: ...} payloads
-		if (accessToken && result?.quotas) {
-			usageCache.set(accessToken, {
-				result,
-				expiresAt: Date.now() + USAGE_CACHE_TTL_MS,
-			})
+		try {
+			const result = await fetchClaudeUsageRaw(accessToken, proxyOptions)
+			// Only cache real quota data, not soft-failure {message: ...} payloads
+			if (accessToken && result?.quotas) {
+				usageCache.set(accessToken, {
+					result,
+					expiresAt: Date.now() + USAGE_CACHE_TTL_MS,
+				})
+				return result
+			}
+			if (accessToken && usageCache.get(accessToken)?.promise === promise) {
+				if (stale) {
+					usageCache.set(accessToken, { result: stale, expiresAt: 0 })
+				} else {
+					usageCache.delete(accessToken)
+				}
+			}
+			// Soft failure (429/error): prefer the last good read over a transient error
+			if (stale) return stale
 			return result
+		} catch (err) {
+			if (accessToken && usageCache.get(accessToken)?.promise === promise) {
+				if (stale) {
+					usageCache.set(accessToken, { result: stale, expiresAt: 0 })
+				} else {
+					usageCache.delete(accessToken)
+				}
+			}
+			if (stale) return stale
+			throw err
 		}
-		// Soft failure (429/error): prefer the last good read over a transient error
-		if (stale) return stale
-		return result
 	})()
 
 	if (accessToken) usageCache.set(accessToken, { promise })

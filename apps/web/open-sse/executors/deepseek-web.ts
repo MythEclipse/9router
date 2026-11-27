@@ -214,14 +214,23 @@ function transformSSE(deepseekStream, model) {
 	const thinkingModel = isThinkingModel(streamModel)
 	const searchResults = []
 
+	let cancelled = false
+	let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+	let clearDrain: (() => void) | null = null
+
 	return new ReadableStream(
 		{
 			async start(controller) {
-				const reader = deepseekStream.getReader()
+				reader = deepseekStream.getReader()
 				let buffer = ""
 
 				const emit = (obj) => {
-					controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`))
+					if (cancelled) return
+					try {
+						controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`))
+					} catch {
+						cancelled = true
+					}
 				}
 
 				const chunk = (delta: Record<string, unknown>, finish?: string | null) => {
@@ -242,6 +251,7 @@ function transformSSE(deepseekStream, model) {
 				}
 
 				const { finishOnce: finishStream, hasFinished } = createFinishOnceGuard(() => {
+					if (cancelled) return
 					const citations = appendSearchCitations(searchResults, streamModel)
 					if (citations) {
 						ensureRole()
@@ -249,12 +259,19 @@ function transformSSE(deepseekStream, model) {
 					}
 					ensureRole()
 					chunk({}, "stop")
-					controller.enqueue(encoder.encode("data: [DONE]\n\n"))
-					controller.close()
+					if (!cancelled) {
+						try {
+							controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+							controller.close()
+						} catch {
+							cancelled = true
+						}
+					}
 				})
 
 				const { scheduleFinishAfterDrain, clearFinishedDrain, isDrainPending } =
 					createFinishedDrainScheduler(finishStream)
+				clearDrain = clearFinishedDrain
 
 				const sendByPath = (raw) => {
 					const text = formatStreamContent(raw, streamModel)
@@ -289,8 +306,9 @@ function transformSSE(deepseekStream, model) {
 
 				try {
 					while (true) {
+						if (cancelled) break
 						const { done, value } = await reader.read()
-						if (done) break
+						if (done || cancelled) break
 
 						buffer += decoder.decode(value, { stream: true })
 						const lines = buffer.split("\n")
@@ -382,15 +400,25 @@ function transformSSE(deepseekStream, model) {
 					}
 				} catch (err) {
 					clearFinishedDrain()
-					if (!hasFinished()) {
-						controller.error(err)
+					if (!cancelled && !hasFinished()) {
+						try {
+							controller.error(err)
+						} catch {
+							cancelled = true
+						}
 					}
 					return
+				} finally {
+					await reader?.cancel().catch(() => {})
 				}
 
-				finishStream()
+				if (!cancelled) finishStream()
 			},
-			cancel() {},
+			cancel(reason) {
+				cancelled = true
+				clearDrain?.()
+				void reader?.cancel(reason).catch(() => {})
+			},
 		},
 		{ highWaterMark: 16384 },
 	)
@@ -434,75 +462,80 @@ async function collectSSEContent(deepseekStream, model) {
 		appendByPath(frag.content)
 	}
 
-	while (true) {
-		const { done, value } = await reader.read()
-		if (done) break
-		buffer += decoder.decode(value, { stream: true })
-		const lines = buffer.split("\n")
-		buffer = lines.pop() || ""
+	try {
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) break
+			buffer += decoder.decode(value, { stream: true })
+			const lines = buffer.split("\n")
+			buffer = lines.pop() || ""
 
-		for (const line of lines) {
-			if (!line.startsWith("data: ") && !line.startsWith("data:")) continue
-			const payload = line.replace(/^data:\s*/, "").trim()
-			try {
-				const data = JSON.parse(payload)
-				const p = data?.p
-				const v = data?.v
+			for (const line of lines) {
+				if (!line.startsWith("data: ") && !line.startsWith("data:")) continue
+				const payload = line.replace(/^data:\s*/, "").trim()
+				try {
+					const data = JSON.parse(payload)
+					const p = data?.p
+					const v = data?.v
 
-				if (v && typeof v === "object" && v.response) {
-					if (v.response.thinking_enabled === true) currentPath = "thinking"
-					else if (v.response.thinking_enabled === false) currentPath = "content"
-					if (Array.isArray(v.response.fragments)) {
-						for (const frag of v.response.fragments) handleFragment(frag, false)
-					}
-				}
-
-				if (p === "response/fragments") {
-					if (Array.isArray(v)) {
-						for (const frag of v) handleFragment(frag, true)
-					} else if (v && typeof v === "object") {
-						handleFragment(v, true)
-					}
-				}
-
-				if (p === "response" && Array.isArray(v)) {
-					for (const entry of v) {
-						if (entry?.p === "response" && entry?.v?.thinking_enabled === true) {
-							currentPath = "thinking"
+					if (v && typeof v === "object" && v.response) {
+						if (v.response.thinking_enabled === true) currentPath = "thinking"
+						else if (v.response.thinking_enabled === false) currentPath = "content"
+						if (Array.isArray(v.response.fragments)) {
+							for (const frag of v.response.fragments) handleFragment(frag, false)
 						}
 					}
-				}
 
-				if (p === "response/search_status") continue
+					if (p === "response/fragments") {
+						if (Array.isArray(v)) {
+							for (const frag of v) handleFragment(frag, true)
+						} else if (v && typeof v === "object") {
+							handleFragment(v, true)
+						}
+					}
 
-				if (p === "response/search_results" && Array.isArray(v)) {
-					if (data?.o !== "BATCH") {
-						searchResults.length = 0
-						searchResults.push(...v)
-					} else {
-						for (const op of v) {
-							const match = String(op?.p || "").match(/^(\d+)\/cite_index$/)
-							if (match) {
-								const index = parseInt(match[1], 10)
-								if (searchResults[index]) searchResults[index].cite_index = op.v
+					if (p === "response" && Array.isArray(v)) {
+						for (const entry of v) {
+							if (entry?.p === "response" && entry?.v?.thinking_enabled === true) {
+								currentPath = "thinking"
 							}
 						}
 					}
-					continue
-				}
 
-				if (typeof v === "string") {
-					appendByPath(v)
-				} else if (Array.isArray(v) && p === "response") {
-					for (const entry of v) {
-						if (Array.isArray(entry?.v)) {
-							const joined = entry.v.map((item) => item?.content || "").join("")
-							if (joined) appendByPath(joined)
+					if (p === "response/search_status") continue
+
+					if (p === "response/search_results" && Array.isArray(v)) {
+						if (data?.o !== "BATCH") {
+							searchResults.length = 0
+							searchResults.push(...v)
+						} else {
+							for (const op of v) {
+								const match = String(op?.p || "").match(/^(\d+)\/cite_index$/)
+								if (match) {
+									const index = parseInt(match[1], 10)
+									if (searchResults[index]) searchResults[index].cite_index = op.v
+								}
+							}
+						}
+						continue
+					}
+
+					if (typeof v === "string") {
+						appendByPath(v)
+					} else if (Array.isArray(v) && p === "response") {
+						for (const entry of v) {
+							if (Array.isArray(entry?.v)) {
+								const joined = entry.v.map((item) => item?.content || "").join("")
+								if (joined) appendByPath(joined)
+							}
 						}
 					}
-				}
-			} catch {}
+				} catch {}
+			}
 		}
+		buffer += decoder.decode()
+	} finally {
+		await reader.cancel().catch(() => {})
 	}
 
 	const citations = appendSearchCitations(searchResults, streamModel)
@@ -660,16 +693,25 @@ function wrapStreamWithCleanup(responseStream, cleanup) {
 	const reader = responseStream.getReader()
 	return new ReadableStream({
 		async pull(controller) {
-			const { done, value } = await reader.read()
-			if (done) {
-				controller.close()
+			try {
+				const { done, value } = await reader.read()
+				if (done) {
+					controller.close()
+					cleanup().catch(() => {})
+					return
+				}
+				controller.enqueue(value)
+			} catch (err) {
 				cleanup().catch(() => {})
-				return
+				try {
+					controller.error(err)
+				} catch {
+					/* already closed/cancelled */
+				}
 			}
-			controller.enqueue(value)
 		},
 		cancel() {
-			reader.cancel()
+			void reader.cancel().catch(() => {})
 			cleanup().catch(() => {})
 		},
 	})

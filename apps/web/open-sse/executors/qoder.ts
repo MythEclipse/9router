@@ -1015,6 +1015,7 @@ export class QoderExecutor extends BaseExecutor {
 				// successful peek means we consumed the head of a real completion, so
 				// replay to get an intact stream.
 				if (peek.isError) {
+					await reader.cancel().catch(() => {})
 					const status = peek.isBilling
 						? HTTP_STATUS.FORBIDDEN
 						: Number.isInteger(peek.statusVal) && peek.statusVal >= 400 && peek.statusVal <= 599
@@ -1103,6 +1104,7 @@ export class QoderExecutor extends BaseExecutor {
 				}
 			}
 
+			await reader.cancel().catch(() => {})
 			lastQueueInfo = queueInfo
 			const waitedMs = Date.now() - waitStartedAt
 			if (waitedMs >= maxQueueWaitMs) {

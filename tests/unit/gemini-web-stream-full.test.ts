@@ -10,6 +10,7 @@ vi.mock("../../apps/web/open-sse/utils/proxyFetch.js", () => ({
 import {
 	GeminiWebExecutor,
 	readGeminiStream,
+	streamGeminiResponse,
 } from "../../apps/web/open-sse/executors/gemini-web.js"
 
 /** A wrb.fr frame whose `inner[4][0][1]` is the answer so far. */
@@ -60,6 +61,19 @@ describe("gemini-web stream read", () => {
 
 	it("answers an empty body with an empty string", async () => {
 		expect(await readGeminiStream(new Response(null))).toBe("")
+	})
+
+	it("flushes trailing TextDecoder state when stream ends with truncated multibyte UTF-8", async () => {
+		const res = new Response(
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(new Uint8Array([0x61, 0xe2, 0x82])) // "a" + incomplete "€"
+					controller.close()
+				},
+			}),
+		)
+		const raw = await readGeminiStream(res)
+		expect(raw).toBe("a\ufffd")
 	})
 })
 
@@ -126,5 +140,58 @@ describe("gemini-web live incremental streaming", () => {
 			const { done } = await reader.read()
 			if (done) break
 		}
+	})
+
+	it("aborts a stalled reader.read() once idleMs elapses", async () => {
+		const encoder = new TextEncoder()
+		const decoder = new TextDecoder()
+		const stalledBody = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(encoder.encode(answerFrame("Hello")))
+				// Never close and never send another byte.
+			},
+		})
+
+		const started = Date.now()
+		const streamed = await streamGeminiResponse(
+			new Response(stalledBody, { status: 200 }),
+			"gemini-3.0-flash",
+			undefined,
+			{ hardMs: 1000, idleMs: 60 },
+		)
+		expect(streamed.ok).toBe(true)
+		if (!streamed.ok) return
+
+		const reader = streamed.response.body!.getReader()
+		let fullText = ""
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) break
+			fullText += decoder.decode(value)
+		}
+		expect(Date.now() - started).toBeLessThan(800)
+		expect(fullText).toContain('"content":"Hello"')
+		expect(fullText).toContain("[DONE]")
+	})
+
+	it("does not duplicate the shared prefix when Gemini revises text", async () => {
+		const decoder = new TextDecoder()
+		const streamed = await streamGeminiResponse(
+			streamOf(answerFrame("Hello world"), answerFrame("Hello brave new world"), TERMINAL_FRAME),
+			"gemini-3.0-flash",
+		)
+		expect(streamed.ok).toBe(true)
+		if (!streamed.ok) return
+
+		const reader = streamed.response.body!.getReader()
+		let fullText = ""
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) break
+			fullText += decoder.decode(value)
+		}
+		expect(fullText).toContain('"content":"Hello world"')
+		expect(fullText).toContain('"content":"brave new world"')
+		expect(fullText).not.toContain('"content":"Hello brave new world"')
 	})
 })

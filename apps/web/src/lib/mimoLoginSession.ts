@@ -520,12 +520,27 @@ async function socksFetch(url, init, proxyUrl) {
 			},
 		)
 		const signal = init?.signal
-		if (signal) {
-			if (signal.aborted) req.destroy(new Error("aborted"))
-			else signal.addEventListener("abort", () => req.destroy(new Error("aborted")), { once: true })
+		let onAbort = null
+		const cleanupSignal = () => {
+			if (signal && onAbort) {
+				signal.removeEventListener("abort", onAbort)
+				onAbort = null
+			}
 		}
+		if (signal) {
+			if (signal.aborted) {
+				req.destroy(new Error("aborted"))
+			} else {
+				onAbort = () => req.destroy(new Error("aborted"))
+				signal.addEventListener("abort", onAbort, { once: true })
+			}
+		}
+		req.on("close", cleanupSignal)
 		req.on("timeout", () => req.destroy(new Error("socks fetch timeout")))
-		req.on("error", reject)
+		req.on("error", (err) => {
+			cleanupSignal()
+			reject(err)
+		})
 		if (body) req.write(body)
 		req.end()
 	})

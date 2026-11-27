@@ -755,41 +755,50 @@ export default function BasicChatPageClient() {
 			let buffer = ""
 			let assistantText = ""
 
-			while (true) {
-				const { value, done } = await reader.read()
-				if (done) break
+			const processLine = (line: string) => {
+				const trimmed = line.trim()
+				if (!trimmed.startsWith("data:")) return
+				const payload = trimmed.slice(5).trim()
+				if (!payload || payload === "[DONE]") return
+				try {
+					const chunk = JSON.parse(payload)
+					const text = readAssistantText(chunk)
+					if (!text) return
+					assistantText += text
+					setStreamingText(assistantText)
+					updateSession(sessionId, (currentSession) => ({
+						...currentSession,
+						messages: currentSession.messages.map((message) =>
+							message.id === assistantMessageId
+								? { ...message, content: assistantText, status: "streaming" }
+								: message,
+						),
+						updatedAt: new Date().toISOString(),
+					}))
+				} catch {
+					// Ignore malformed chunks.
+				}
+			}
 
-				buffer += decoder.decode(value, { stream: true })
-				const lines = buffer.split(/\r?\n/)
-				buffer = lines.pop() || ""
+			try {
+				while (true) {
+					const { value, done } = await reader.read()
+					if (done) break
 
-				for (const line of lines) {
-					const trimmed = line.trim()
-					if (!trimmed.startsWith("data:")) continue
+					buffer += decoder.decode(value, { stream: true })
+					const lines = buffer.split(/\r?\n/)
+					buffer = lines.pop() || ""
 
-					const payload = trimmed.slice(5).trim()
-					if (!payload || payload === "[DONE]") continue
-
-					try {
-						const chunk = JSON.parse(payload)
-						const text = readAssistantText(chunk)
-						if (!text) continue
-
-						assistantText += text
-						setStreamingText(assistantText)
-						updateSession(sessionId, (currentSession) => ({
-							...currentSession,
-							messages: currentSession.messages.map((message) =>
-								message.id === assistantMessageId
-									? { ...message, content: assistantText, status: "streaming" }
-									: message,
-							),
-							updatedAt: new Date().toISOString(),
-						}))
-					} catch {
-						// Ignore malformed chunks.
+					for (const line of lines) {
+						processLine(line)
 					}
 				}
+				buffer += decoder.decode()
+				if (buffer.trim()) {
+					processLine(buffer)
+				}
+			} finally {
+				await reader.cancel().catch(() => {})
 			}
 
 			updateSession(sessionId, (currentSession) => ({

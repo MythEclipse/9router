@@ -3,6 +3,7 @@
 
 import { spawn } from "node:child_process"
 import crypto from "node:crypto"
+import { StringDecoder } from "node:string_decoder"
 import { LOCAL_STDIO_PLUGINS } from "@/shared/constants/coworkPlugins"
 
 const G_KEY = "__9routerMcpBridges"
@@ -138,9 +139,10 @@ function getOrSpawn(name) {
 	entry = { proc, sessions: new Map(), buffer: "" }
 	store.set(name, entry)
 
+	const decoder = new StringDecoder("utf8")
 	// Parse newline-delimited JSON-RPC from child stdout, broadcast to all sessions.
 	proc.stdout.on("data", (chunk) => {
-		entry.buffer += chunk.toString("utf8")
+		entry.buffer += typeof chunk === "string" ? chunk : decoder.write(chunk)
 		let idx
 		while ((idx = entry.buffer.indexOf("\n")) >= 0) {
 			const raw = entry.buffer.slice(0, idx).trim()
@@ -158,9 +160,13 @@ function getOrSpawn(name) {
 	})
 
 	proc.stderr.on("data", (d) => console.log(`[mcp:${name}]`, d.toString().trim()))
+	proc.on("error", (err) => {
+		console.error(`[mcp:${name}] process error:`, err?.message || err)
+		if (store.get(name) === entry) store.delete(name)
+	})
 	proc.on("exit", (code) => {
 		console.log(`[mcp:${name}] exited`, code)
-		store.delete(name)
+		if (store.get(name) === entry) store.delete(name)
 	})
 
 	return entry

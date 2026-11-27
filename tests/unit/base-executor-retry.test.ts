@@ -112,3 +112,30 @@ describe("BaseExecutor.execute - computeRetryDelay hook veto", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 	})
 })
+
+describe("BaseExecutor.execute - abort during retry backoff", () => {
+	it("aborts immediately during backoff sleep without issuing another fetch", async () => {
+		const ex = makeExec({ baseUrl: "https://x/api", retry: { 502: { attempts: 2, delayMs: 5000 } } })
+		const ac = new AbortController()
+		fetchMock.mockResolvedValueOnce(res(502))
+		setTimeout(() => ac.abort(), 30)
+
+		const started = Date.now()
+		let thrown: Error | null = null
+		try {
+			await ex.execute({
+				model: "m",
+				body: {},
+				stream: false,
+				credentials: creds,
+				signal: ac.signal,
+			})
+		} catch (e) {
+			thrown = e as Error
+		}
+
+		expect(thrown?.name).toBe("AbortError")
+		expect(Date.now() - started).toBeLessThan(500)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+	})
+})

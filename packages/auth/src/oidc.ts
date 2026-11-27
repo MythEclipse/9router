@@ -59,9 +59,14 @@ export async function getOidcRuntimeConfig() {
 	}
 }
 
+const OIDC_FETCH_TIMEOUT_MS = 15_000
+
 export async function fetchOidcDiscovery(issuerUrl) {
 	const discoveryUrl = `${trimTrailingSlashes(issuerUrl)}/.well-known/openid-configuration`
-	const res = await fetch(discoveryUrl, { cache: "no-store" })
+	const res = await fetch(discoveryUrl, {
+		cache: "no-store",
+		signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
+	})
 	if (!res.ok) {
 		throw new Error(`Failed to load OIDC discovery document from ${discoveryUrl}`)
 	}
@@ -127,6 +132,7 @@ export async function exchangeOidcCode({
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body,
+		signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
 	})
 
 	const data = await res.json().catch(() => ({}))
@@ -166,6 +172,7 @@ export async function probeOidcClientSecret({
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body,
+		signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
 	})
 
 	const data = await res.json().catch(() => ({}))

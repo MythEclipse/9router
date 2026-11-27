@@ -212,7 +212,25 @@ export class BaseExecutor {
 				"RETRY",
 				`${reason} retry ${retryAttemptsByUrl[urlIndex]}/${attempts} after ${waitMs / 1000}s`,
 			)
-			await new Promise((resolve) => setTimeout(resolve, waitMs))
+			if (signal?.aborted) {
+				const err = new Error("Request aborted during retry backoff")
+				err.name = "AbortError"
+				throw err
+			}
+			await new Promise<void>((resolve, reject) => {
+				let timer: ReturnType<typeof setTimeout> | null = null
+				const onAbort = () => {
+					if (timer) clearTimeout(timer)
+					const err = new Error("Request aborted during retry backoff")
+					err.name = "AbortError"
+					reject(err)
+				}
+				timer = setTimeout(() => {
+					signal?.removeEventListener("abort", onAbort)
+					resolve()
+				}, waitMs)
+				signal?.addEventListener("abort", onAbort, { once: true })
+			})
 			return true
 		}
 
@@ -264,6 +282,7 @@ export class BaseExecutor {
 				)
 
 				if (await tryRetry(urlIndex, String(response.status), `status ${response.status}`, response)) {
+					await response.body?.cancel?.().catch(() => {})
 					// A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
 					if (response.status === HTTP_STATUS.BAD_GATEWAY) forceFreshSocketByUrl[urlIndex] = true
 					urlIndex--
@@ -271,6 +290,7 @@ export class BaseExecutor {
 				}
 
 				if (this.shouldRetry(response.status, urlIndex)) {
+					await response.body?.cancel?.().catch(() => {})
 					log?.debug?.("RETRY", `${response.status} on ${url}, trying fallback ${urlIndex + 1}`)
 					lastStatus = response.status
 					continue

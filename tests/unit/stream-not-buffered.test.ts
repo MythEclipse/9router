@@ -176,4 +176,29 @@ describe("responseBodyNeedsParseRetry does not drain a stream", () => {
 		const response = new Response("", { status: 200, headers: { "content-type": "text/plain" } })
 		expect(await responseBodyNeedsParseRetry(response)).toBe(true)
 	})
+
+	it("leaves the original JSON response readable and accepts multi-chunk JSON", async () => {
+		const encoder = new TextEncoder()
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(encoder.encode('{"id":"chatcmpl-1","choices":'))
+				controller.enqueue(encoder.encode('[{"message":{"content":"ok"}}]}'))
+				controller.close()
+			},
+		})
+		const response = responseOf(body, "application/json")
+
+		expect(await responseBodyNeedsParseRetry(response)).toBe(false)
+		expect(response.bodyUsed).toBe(false)
+		const parsed = await response.json()
+		expect(parsed.choices[0].message.content).toBe("ok")
+	})
+
+	it("flags truncated JSON for a retry", async () => {
+		const response = new Response('{"id":"chatcmpl-1","choices":[', {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		})
+		expect(await responseBodyNeedsParseRetry(response)).toBe(true)
+	})
 })

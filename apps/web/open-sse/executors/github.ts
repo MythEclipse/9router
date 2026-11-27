@@ -239,6 +239,7 @@ export class GithubExecutor extends BaseExecutor {
 				}
 			},
 			flush(controller) {
+				buffer += decoder.decode()
 				if (buffer.trim()) {
 					const parsed = parseSSELine(buffer.trim())
 					if (parsed && !parsed.done) {
@@ -262,12 +263,15 @@ export class GithubExecutor extends BaseExecutor {
 		const convertedStream = safePipeResponseBody(response, transformStream, {
 			context: "GitHub responses transform",
 		})
+		const outHeaders = new Headers(response.headers)
+		outHeaders.delete("content-length")
+		outHeaders.delete("content-encoding")
 
 		return {
 			response: new Response(convertedStream, {
 				status: response.status,
 				statusText: response.statusText,
-				headers: response.headers,
+				headers: outHeaders,
 			}),
 			url,
 			headers,
@@ -364,6 +368,7 @@ export class GithubExecutor extends BaseExecutor {
 				}
 			},
 			flush(controller) {
+				buffer += decoder.decode()
 				if (buffer.trim()) {
 					const parsed = parseSSELine(buffer.trim())
 					if (parsed && !parsed.done) {
@@ -384,12 +389,15 @@ export class GithubExecutor extends BaseExecutor {
 		const convertedStream = safePipeResponseBody(response, transformStream, {
 			context: "GitHub messages transform",
 		})
+		const outHeaders = new Headers(response.headers)
+		outHeaders.delete("content-length")
+		outHeaders.delete("content-encoding")
 
 		return {
 			response: new Response(convertedStream, {
 				status: response.status,
 				statusText: response.statusText,
-				headers: response.headers,
+				headers: outHeaders,
 			}),
 			url,
 			headers,

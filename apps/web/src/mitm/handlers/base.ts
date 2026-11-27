@@ -65,15 +65,35 @@ async function pipeSSE(routerRes, res, dumper) {
 
 	const reader = routerRes.body.getReader()
 	const decoder = new TextDecoder()
-	while (true) {
-		const { done, value } = await reader.read()
-		if (done) {
-			if (dumper) dumper.end()
-			res.end()
-			break
+	let clientClosed = false
+	const onClose = () => {
+		if (res.writableEnded) return
+		clientClosed = true
+		reader.cancel("client_closed").catch(() => {})
+	}
+	res.on?.("close", onClose)
+	try {
+		while (!clientClosed) {
+			const { done, value } = await reader.read()
+			if (done) {
+				const tail = decoder.decode()
+				if (tail && !clientClosed && !res.writableEnded) res.write(tail)
+				if (dumper) dumper.end()
+				if (!res.writableEnded) res.end()
+				break
+			}
+			if (dumper) dumper.writeChunk(value)
+			if (!clientClosed && !res.writableEnded) {
+				res.write(decoder.decode(value, { stream: true }))
+			}
 		}
-		if (dumper) dumper.writeChunk(value)
-		res.write(decoder.decode(value, { stream: true }))
+	} finally {
+		res.off?.("close", onClose)
+		res.removeListener?.("close", onClose)
+		if (clientClosed) {
+			if (dumper) dumper.end()
+		}
+		await reader.cancel().catch(() => {})
 	}
 }
 
@@ -103,59 +123,81 @@ async function _pipeTransformedSSE(routerRes, res, transformFn, state) {
 	const reader = routerRes.body.getReader()
 	const decoder = new TextDecoder("utf-8", { fatal: false })
 	let buffer = ""
+	let clientClosed = false
+	const onClose = () => {
+		if (res.writableEnded) return
+		clientClosed = true
+		reader.cancel("client_closed").catch(() => {})
+	}
+	res.on?.("close", onClose)
 
-	while (true) {
-		const { done, value } = await reader.read()
-		if (done) break
+	const processLine = (line) => {
+		const trimmed = line.trim()
+		if (!trimmed || !trimmed.startsWith("data:")) return
 
-		buffer += decoder.decode(value, { stream: true })
-		const lines = buffer.split("\n")
-		buffer = lines.pop() || ""
+		const data = trimmed.slice(5).trim()
+		if (data === "[DONE]") return
 
-		for (const line of lines) {
-			const trimmed = line.trim()
-			if (!trimmed || !trimmed.startsWith("data:")) continue
+		if (process.env.DEBUG_MITM) {
+			log(`[SSE in] ${data.slice(0, 200)}`)
+		}
 
-			const data = trimmed.slice(5).trim()
-			if (data === "[DONE]") continue
-
-			if (process.env.DEBUG_MITM) {
-				log(`[SSE in] ${data.slice(0, 200)}`)
+		try {
+			const parsed = JSON.parse(data)
+			const result = transformFn(parsed, state)
+			if (result != null && !clientClosed && !res.writableEnded) {
+				const outputs = Array.isArray(result) ? result : [result]
+				for (const output of outputs) {
+					if (process.env.DEBUG_MITM) {
+						const len = output.length || output.byteLength || 0
+						log(`[write binary frame] (${len}B) first 20B: ${Array.from(output.slice(0, 20)).join(",")}`)
+					}
+					res.write(Buffer.from(output))
+				}
 			}
+		} catch {
+			// Skip unparseable lines
+		}
+	}
 
+	try {
+		while (!clientClosed) {
+			const { done, value } = await reader.read()
+			if (done) break
+
+			buffer += decoder.decode(value, { stream: true })
+			const lines = buffer.split("\n")
+			buffer = lines.pop() || ""
+
+			for (const line of lines) {
+				processLine(line)
+			}
+		}
+
+		if (!clientClosed) {
+			buffer += decoder.decode()
+			if (buffer.trim()) processLine(buffer)
+
+			// Flush: pass null to signal stream end
 			try {
-				const parsed = JSON.parse(data)
-				const result = transformFn(parsed, state)
-				if (result != null) {
-					const outputs = Array.isArray(result) ? result : [result]
+				const flushed = transformFn(null, state)
+				if (flushed != null && !res.writableEnded) {
+					const outputs = Array.isArray(flushed) ? flushed : [flushed]
 					for (const output of outputs) {
-						if (process.env.DEBUG_MITM) {
-							const len = output.length || output.byteLength || 0
-							log(`[write binary frame] (${len}B) first 20B: ${Array.from(output.slice(0, 20)).join(",")}`)
-						}
-						res.write(Buffer.from(output))
+						res.write(output)
 					}
 				}
 			} catch {
-				// Skip unparseable lines
+				/* ignore flush errors */
 			}
 		}
-	}
 
-	// Flush: pass null to signal stream end
-	try {
-		const flushed = transformFn(null, state)
-		if (flushed != null) {
-			const outputs = Array.isArray(flushed) ? flushed : [flushed]
-			for (const output of outputs) {
-				res.write(output)
-			}
-		}
-	} catch {
-		/* ignore flush errors */
+		if (!res.writableEnded) res.end()
+	} finally {
+		res.off?.("close", onClose)
+		res.removeListener?.("close", onClose)
+		await reader.cancel().catch(() => {})
 	}
-
-	res.end()
 }
 
 /**
@@ -186,57 +228,79 @@ async function pipeTransformedEventStream(routerRes, res, transformFn, state) {
 	const reader = routerRes.body.getReader()
 	const decoder = new TextDecoder("utf-8", { fatal: false })
 	let buffer = ""
+	let clientClosed = false
+	const onClose = () => {
+		if (res.writableEnded) return
+		clientClosed = true
+		reader.cancel("client_closed").catch(() => {})
+	}
+	res.on?.("close", onClose)
 
-	while (true) {
-		const { done, value } = await reader.read()
-		if (done) break
+	const processLine = (line) => {
+		const trimmed = line.trim()
+		if (!trimmed || !trimmed.startsWith("data:")) return
 
-		buffer += decoder.decode(value, { stream: true })
-		const lines = buffer.split("\n")
-		buffer = lines.pop() || ""
+		const data = trimmed.slice(5).trim()
+		if (data === "[DONE]") return
 
-		for (const line of lines) {
-			const trimmed = line.trim()
-			if (!trimmed || !trimmed.startsWith("data:")) continue
+		if (process.env.DEBUG_MITM) {
+			log(`[SSE in] ${data.slice(0, 200)}`)
+		}
 
-			const data = trimmed.slice(5).trim()
-			if (data === "[DONE]") continue
-
-			if (process.env.DEBUG_MITM) {
-				log(`[SSE in] ${data.slice(0, 200)}`)
+		try {
+			const parsed = JSON.parse(data)
+			const result = transformFn(parsed, state)
+			if (result != null && !clientClosed && !res.writableEnded) {
+				const outputs = Array.isArray(result) ? result : [result]
+				for (const output of outputs) {
+					if (process.env.DEBUG_MITM) {
+						const len = output.length || output.byteLength || 0
+						log(`[write binary frame] (${len}B) first 20B: ${Array.from(output.slice(0, 20)).join(",")}`)
+					}
+					res.write(Buffer.from(output))
+				}
 			}
+		} catch {
+			// Skip unparseable lines
+		}
+	}
 
+	try {
+		while (!clientClosed) {
+			const { done, value } = await reader.read()
+			if (done) break
+
+			buffer += decoder.decode(value, { stream: true })
+			const lines = buffer.split("\n")
+			buffer = lines.pop() || ""
+
+			for (const line of lines) {
+				processLine(line)
+			}
+		}
+
+		if (!clientClosed) {
+			buffer += decoder.decode()
+			if (buffer.trim()) processLine(buffer)
+
+			// Flush: pass null to signal stream end
 			try {
-				const parsed = JSON.parse(data)
-				const result = transformFn(parsed, state)
-				if (result != null) {
-					const outputs = Array.isArray(result) ? result : [result]
+				const flushed = transformFn(null, state)
+				if (flushed != null && !res.writableEnded) {
+					const outputs = Array.isArray(flushed) ? flushed : [flushed]
 					for (const output of outputs) {
-						if (process.env.DEBUG_MITM) {
-							const len = output.length || output.byteLength || 0
-							log(`[write binary frame] (${len}B) first 20B: ${Array.from(output.slice(0, 20)).join(",")}`)
-						}
-						res.write(Buffer.from(output))
+						res.write(output)
 					}
 				}
 			} catch {
-				// Skip unparseable lines
+				/* ignore flush errors */
 			}
 		}
-	}
 
-	// Flush: pass null to signal stream end
-	try {
-		const flushed = transformFn(null, state)
-		if (flushed != null) {
-			const outputs = Array.isArray(flushed) ? flushed : [flushed]
-			for (const output of outputs) {
-				res.write(output)
-			}
-		}
-	} catch {
-		/* ignore flush errors */
+		if (!res.writableEnded) res.end()
+	} finally {
+		res.off?.("close", onClose)
+		res.removeListener?.("close", onClose)
+		await reader.cancel().catch(() => {})
 	}
-
-	res.end()
 }

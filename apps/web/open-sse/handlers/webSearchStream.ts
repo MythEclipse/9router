@@ -196,6 +196,11 @@ export function injectWebSearchIntoStream({ stream, webSearchPlan, log, runSearc
 		cancel(reason) {
 			doneReading = true
 			try {
+				terminate?.()
+			} catch {
+				/* ignore */
+			}
+			try {
 				reader.cancel(reason)
 			} catch {
 				/* ignore */

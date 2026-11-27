@@ -295,16 +295,15 @@ async function fetchCompatibleModelIds(connection) {
 		return []
 	}
 
+	const controller = new AbortController()
+	const timeoutId = setTimeout(() => controller.abort(), 5000)
 	try {
-		const controller = new AbortController()
-		const timeoutId = setTimeout(() => controller.abort(), 5000)
 		const response = await fetch(url, {
 			method: "GET",
 			headers: { ...headers, [INTERNAL_MODELS_FETCH_HEADER]: "1" },
 			cache: "no-store",
 			signal: controller.signal,
 		})
-		clearTimeout(timeoutId)
 
 		if (!response.ok) return []
 
@@ -320,6 +319,8 @@ async function fetchCompatibleModelIds(connection) {
 		)
 	} catch {
 		return []
+	} finally {
+		clearTimeout(timeoutId)
 	}
 }
 

@@ -5,7 +5,7 @@
  */
 
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
-import { labelForRow, resolvedModelOf } from "../helpers/modelLabel.ts"
+import { resolvedModelOf } from "../helpers/modelLabel.ts"
 import type { DbRow, ResolvedDbAdapter } from "../types.ts"
 
 import { accumulate, emptyTotals, keepNewest, type UsageTotals } from "./usageCounters.ts"
@@ -48,9 +48,10 @@ export function loadDaysInRange(
  */
 export function foldPendingRollupRows(adapter: ResolvedDbAdapter): void {
 	const pendingRows =
-		adapter.all<{ dateKey: string; entry: string }>(
-			`SELECT dateKey, entry FROM usagePending ORDER BY id ASC`,
+		adapter.all<{ id: number; dateKey: string; entry: string }>(
+			`SELECT id, dateKey, entry FROM usagePending ORDER BY id ASC`,
 		) || []
+	if (!pendingRows.length) return
 	for (const row of pendingRows) {
 		const parsed = parseJson<UsageEntry | null>(row.entry, null)
 		if (!parsed) continue
@@ -64,7 +65,8 @@ export function foldPendingRollupRows(adapter: ResolvedDbAdapter): void {
 			[row.dateKey, stringifyJson(day)],
 		)
 	}
-	if (pendingRows.length) adapter.run(`DELETE FROM usagePending`)
+	const lastId = pendingRows[pendingRows.length - 1].id
+	adapter.run(`DELETE FROM usagePending WHERE id <= ?`, [lastId])
 }
 
 /**

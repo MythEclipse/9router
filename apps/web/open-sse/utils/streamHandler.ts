@@ -327,6 +327,7 @@ export function createDisconnectAwareStream(
 					"STREAM",
 					`pull skipped | disconnected=true | provider=${providerName} | model=${modelName}`,
 				)
+				releaseStreamEnds(reader, writer)
 				// Once-only terminal; falls through to close when there is no builder.
 				terminateStream(controller, onAbortTerminal, "client disconnected", terminalEmitted)
 				try {
@@ -342,6 +343,11 @@ export function createDisconnectAwareStream(
 
 				if (done) {
 					dbg("STREAM", `transform reader done | provider=${providerName} | model=${modelName}`)
+					try {
+						reader.releaseLock()
+					} catch {
+						/* already released */
+					}
 					streamController.handleComplete()
 					controller.close()
 					return

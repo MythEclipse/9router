@@ -6,7 +6,16 @@
  */
 
 import { describe, expect, it, vi } from "vitest"
-import { GithubExecutor } from "../../apps/web/open-sse/executors/github.js"
+
+const { proxyAwareFetch } = vi.hoisted(() => ({
+	proxyAwareFetch: vi.fn(),
+}))
+
+vi.mock("../../apps/web/open-sse/utils/proxyFetch.js", () => ({
+	proxyAwareFetch,
+}))
+
+const { GithubExecutor } = await import("../../apps/web/open-sse/executors/github.js")
 
 describe("GithubExecutor.supportsResponsesEndpoint", () => {
 	const exec = new GithubExecutor()
@@ -56,5 +65,40 @@ describe("GithubExecutor.execute cached-route guard (#1062)", () => {
 		expect(respSpy).not.toHaveBeenCalled()
 		expect(baseSpy).toHaveBeenCalled()
 		expect(result.via).toBe("chat")
+	})
+
+	it("strips upstream content-length and content-encoding on transformed /responses SSE", async () => {
+		const exec = new GithubExecutor()
+		const enc = new TextEncoder()
+		proxyAwareFetch.mockResolvedValueOnce(
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(
+							enc.encode('data: {"type":"response.completed","response":{"usage":{}}}\n\n'),
+						)
+						controller.close()
+					},
+				}),
+				{
+					status: 200,
+					headers: {
+						"Content-Type": "text/event-stream",
+						"Content-Length": "123",
+						"Content-Encoding": "gzip",
+					},
+				},
+			),
+		)
+
+		const res = await exec.executeWithResponsesEndpoint({
+			model: "gpt-4.1",
+			body: { messages: [] },
+			stream: true,
+			credentials: { apiKey: "tok" },
+		})
+
+		expect(res.response.headers.get("content-length")).toBeNull()
+		expect(res.response.headers.get("content-encoding")).toBeNull()
 	})
 })

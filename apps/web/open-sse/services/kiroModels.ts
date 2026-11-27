@@ -146,9 +146,15 @@ async function fetchKiroCatalogRaw(credentials: Credentials, signal?: AbortSigna
 
 	const controller = new AbortController()
 	const timer = setTimeout(() => controller.abort("timeout"), FETCH_TIMEOUT_MS)
+	let onAbort: (() => void) | null = null
 	// Forward outer cancellation if any.
 	if (signal && typeof signal.addEventListener === "function") {
-		signal.addEventListener("abort", () => controller.abort(signal.reason))
+		if (signal.aborted) {
+			controller.abort(signal.reason)
+		} else {
+			onAbort = () => controller.abort(signal.reason)
+			signal.addEventListener("abort", onAbort, { once: true })
+		}
 	}
 
 	let response: Response
@@ -160,6 +166,9 @@ async function fetchKiroCatalogRaw(credentials: Credentials, signal?: AbortSigna
 		})
 	} finally {
 		clearTimeout(timer)
+		if (signal && onAbort && typeof signal.removeEventListener === "function") {
+			signal.removeEventListener("abort", onAbort)
+		}
 	}
 
 	if (!response.ok) {

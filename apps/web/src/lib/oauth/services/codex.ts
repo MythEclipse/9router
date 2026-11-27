@@ -4,6 +4,7 @@ import { CODEX_CONFIG } from "../constants/oauth.ts"
 import { generatePKCE } from "../utils/pkce.ts"
 import { startLocalServer } from "../utils/server.ts"
 import { spinner as createSpinner } from "../utils/ui.ts"
+import { waitForOAuthCallback } from "../utils/waitForCallback.ts"
 import { OAuthService } from "./oauth.ts"
 
 /**
@@ -100,21 +101,7 @@ export class CodexService extends OAuthService {
 			// Wait for callback
 			spinner.start("Waiting for OpenAI authorization...")
 
-			await new Promise<void>((resolve, reject) => {
-				const timeout = setTimeout(() => {
-					reject(new Error("Authentication timeout (5 minutes)"))
-				}, 300000)
-
-				const checkInterval = setInterval(() => {
-					if (callbackParams) {
-						clearInterval(checkInterval)
-						clearTimeout(timeout)
-						resolve()
-					}
-				}, 100)
-			})
-
-			close()
+			await waitForOAuthCallback(() => callbackParams, close, 300000)
 
 			if (callbackParams.error) {
 				throw new Error(callbackParams.error_description || callbackParams.error)

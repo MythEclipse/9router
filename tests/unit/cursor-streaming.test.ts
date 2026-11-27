@@ -277,4 +277,23 @@ describe("Cursor transport hands back a live body", () => {
 			parked.release()
 		}
 	})
+
+	it("removes abort listener from signal when stream completes normally", async () => {
+		const executor = new CursorExecutor()
+		const buffer = cursorResponseFrame({ text: "done" })
+		const ctrl = new AbortController()
+		const removeSpy = vi.spyOn(ctrl.signal, "removeEventListener")
+
+		const sse = await executor
+			.transformProtobufStreamToSSE(
+				chunkedStream(buffer, [buffer.length]),
+				"gpt-5.3-codex",
+				{ messages: [{ role: "user", content: "hi" }] },
+				ctrl.signal,
+			)
+			.text()
+
+		expect(sse).toContain("data: [DONE]")
+		expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function))
+	})
 })

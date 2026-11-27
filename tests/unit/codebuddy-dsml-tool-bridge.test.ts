@@ -303,6 +303,43 @@ describe("global bridge export", () => {
 			globalThis.setInterval = original
 		}
 	})
+
+	it("cancels the upstream reader and stops keepalive when the client cancels", async () => {
+		const encoder = new TextEncoder()
+		const original = globalThis.setInterval
+		const intervals: Array<() => void> = []
+		globalThis.setInterval = ((fn: () => void) => {
+			intervals.push(fn)
+			return 123 as unknown as ReturnType<typeof setInterval>
+		}) as unknown as typeof setInterval
+
+		let upstreamCancelled = false
+		const upstream = new Response(
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(encoder.encode(deltaFrame(`<${F} calls>\n`)))
+				},
+				cancel() {
+					upstreamCancelled = true
+				},
+			}),
+			{ status: 200, headers: { "Content-Type": "text/event-stream" } },
+		)
+
+		try {
+			const result = await bridgeTextToolCalls(
+				{ response: upstream, url: "u" },
+				{ tools: [BASH_TOOL] },
+				"kiro",
+			)
+			await new Promise((resolve) => setTimeout(resolve, 10))
+			await result.response.body!.cancel("client aborted")
+			expect(upstreamCancelled).toBe(true)
+			expect(() => intervals[0]?.()).not.toThrow()
+		} finally {
+			globalThis.setInterval = original
+		}
+	})
 })
 
 describe("a Claude client of CodeBuddy", () => {

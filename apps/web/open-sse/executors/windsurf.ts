@@ -470,6 +470,8 @@ export class WindsurfExecutor extends BaseExecutor {
 		const responseId = `chatcmpl-ws-${Date.now()}`
 		const created = Math.floor(Date.now() / 1000)
 		const executor = this
+		let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+		let cancelled = false
 
 		const sseStream = new ReadableStream({
 			async start(controller) {
@@ -480,11 +482,14 @@ export class WindsurfExecutor extends BaseExecutor {
 				let completionTokens = 0
 				let hadError = null
 
-				const emit = (data) => controller.enqueue(enc.encode(data))
+				const emit = (data) => {
+					if (cancelled) return
+					controller.enqueue(enc.encode(data))
+				}
 
 				try {
 					let pending = new Uint8Array(0)
-					const reader = upstream.body?.getReader()
+					reader = upstream.body?.getReader()
 
 					const handleFrame = (flag, payload) => {
 						if (flag === 0x80) {
@@ -556,17 +561,22 @@ export class WindsurfExecutor extends BaseExecutor {
 
 					if (reader) {
 						try {
-							while (true) {
+							while (!cancelled) {
 								const { done, value } = await reader.read()
-								if (done) break
+								if (done || cancelled) break
 								if (!value) continue
 								pending = pending.length === 0 ? value : concatBytes([pending, value])
 								drainFrames()
 							}
 						} finally {
-							reader.releaseLock()
+							try {
+								reader.releaseLock()
+							} catch {
+								/* already released */
+							}
 						}
 					}
+					if (cancelled) return
 					drainFrames()
 
 					if (hadError) {
@@ -576,7 +586,7 @@ export class WindsurfExecutor extends BaseExecutor {
 							})}\n\n`,
 						)
 						emit("data: [DONE]\n\n")
-						controller.close()
+						if (!cancelled) controller.close()
 						return
 					}
 
@@ -626,16 +636,28 @@ export class WindsurfExecutor extends BaseExecutor {
 					emit(`data: ${JSON.stringify(finishPayload)}\n\n`)
 					emit("data: [DONE]\n\n")
 				} catch (err) {
-					const msg = err?.message ? String(err.message) : String(err)
-					emit(
-						`data: ${JSON.stringify({
-							error: { message: `Windsurf stream error: ${msg}`, type: "windsurf_error" },
-						})}\n\n`,
-					)
-					emit("data: [DONE]\n\n")
+					if (!cancelled) {
+						const msg = err?.message ? String(err.message) : String(err)
+						emit(
+							`data: ${JSON.stringify({
+								error: { message: `Windsurf stream error: ${msg}`, type: "windsurf_error" },
+							})}\n\n`,
+						)
+						emit("data: [DONE]\n\n")
+					}
 				}
 
-				controller.close()
+				if (!cancelled) {
+					try {
+						controller.close()
+					} catch {
+						/* already closed or cancelled */
+					}
+				}
+			},
+			cancel(reason) {
+				cancelled = true
+				return reader?.cancel(reason).catch(() => {})
 			},
 		})
 

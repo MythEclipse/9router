@@ -546,10 +546,35 @@ async function fetchWithTlsFallback(
 	}
 }
 
+export function buildNodeIncomingResponse(res) {
+	const headers = new Headers()
+	for (const [key, value] of Object.entries(res.headers || {})) {
+		if (Array.isArray(value)) {
+			for (const item of value) headers.append(key, String(item))
+		} else if (value !== undefined) {
+			headers.set(key, String(value))
+		}
+	}
+	const status = res.statusCode || 200
+	const nullBody = status === 204 || status === 205 || status === 304
+	return new Response(nullBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), {
+		status,
+		statusText: res.statusMessage || "",
+		headers,
+	})
+}
+
 /**
  * Create HTTPS request with manual socket connection (bypass DNS)
  */
-async function createBypassRequest(parsedUrl, realIP, options) {
+export async function createBypassRequest(parsedUrl, realIP, options) {
+	const signal = options?.signal
+	if (signal?.aborted) {
+		const err = new Error("The operation was aborted")
+		err.name = "AbortError"
+		throw err
+	}
+
 	const httpsModule = await import("node:https")
 	const netModule = await import("node:net")
 	// CJS modules expose exports via .default in ESM dynamic import context
@@ -558,8 +583,35 @@ async function createBypassRequest(parsedUrl, realIP, options) {
 
 	return new Promise((resolve, reject) => {
 		const socket = new net.Socket()
+		let req: ReturnType<typeof https.request> | null = null
+		let settled = false
+
+		const cleanup = () => {
+			if (signal && onAbort) signal.removeEventListener("abort", onAbort)
+		}
+
+		const fail = (err: unknown) => {
+			if (settled) return
+			settled = true
+			cleanup()
+			try {
+				req?.destroy()
+			} catch {}
+			try {
+				socket.destroy()
+			} catch {}
+			reject(err)
+		}
+
+		const onAbort = () => {
+			const err = new Error("The operation was aborted")
+			err.name = "AbortError"
+			fail(err)
+		}
+		if (signal) signal.addEventListener("abort", onAbort, { once: true })
 
 		socket.connect(HTTPS_PORT, realIP, () => {
+			if (settled) return
 			const reqOptions = {
 				socket,
 				// SNI + cert hostname are validated against the hostname the caller
@@ -577,31 +629,21 @@ async function createBypassRequest(parsedUrl, realIP, options) {
 				},
 			}
 
-			const req = https.request(reqOptions, (res) => {
-				const response = {
-					ok: res.statusCode >= HTTP_SUCCESS_MIN && res.statusCode < HTTP_SUCCESS_MAX,
-					status: res.statusCode,
-					statusText: res.statusMessage,
-					headers: new Map(Object.entries(res.headers)),
-					body: Readable.toWeb(res),
-					text: async () => {
-						const chunks = []
-						for await (const chunk of res) chunks.push(chunk)
-						return Buffer.concat(chunks).toString()
-					},
-					json: async () => JSON.parse(await response.text()),
-				}
-				resolve(response)
+			req = https.request(reqOptions, (res) => {
+				if (settled) return
+				settled = true
+				cleanup()
+				resolve(buildNodeIncomingResponse(res))
 			})
 
-			req.on("error", reject)
+			req.on("error", fail)
 			if (options.body) {
 				req.write(typeof options.body === "string" ? options.body : JSON.stringify(options.body))
 			}
 			req.end()
 		})
 
-		socket.on("error", reject)
+		socket.on("error", fail)
 	})
 }
 

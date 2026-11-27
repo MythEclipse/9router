@@ -240,13 +240,20 @@ export default function TranslatorPage() {
 			}
 
 			// Accumulate streaming response
-			const reader = res.body.getReader()
-			const decoder = new TextDecoder()
 			let full = ""
-			while (true) {
-				const { done, value } = await reader.read()
-				if (done) break
-				full += decoder.decode(value, { stream: true })
+			if (res.body) {
+				const reader = res.body.getReader()
+				const decoder = new TextDecoder()
+				try {
+					while (true) {
+						const { done, value } = await reader.read()
+						if (done) break
+						full += decoder.decode(value, { stream: true })
+					}
+					full += decoder.decode()
+				} finally {
+					await reader.cancel().catch(() => {})
+				}
 			}
 
 			setContent(5, full)

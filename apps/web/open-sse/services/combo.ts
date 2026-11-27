@@ -80,18 +80,22 @@ export async function handleComboChat({
 	let lastStatus = null
 	let requestScopedResult = null
 
-	// Read and discard a response body so the underlying stream is fully released
-	// before we move on to the next combo member. Prevents "ReadableStream is
-	// locked" when a later member reuses the same buffer or the caller retries.
+	// Cancel and release a response body so the underlying stream is immediately
+	// torn down before we move on to the next combo member. Prevents "ReadableStream is
+	// locked" and avoids draining unbounded discarded bytes.
 	async function drainResponse(result) {
 		try {
 			if (result && result.body && !result.body.locked) {
 				const reader = result.body.getReader()
-				while (true) {
-					const { done } = await reader.read()
-					if (done) break
+				try {
+					void reader.cancel().catch(() => {})
+				} finally {
+					try {
+						reader.releaseLock()
+					} catch {
+						/* already released */
+					}
 				}
-				reader.releaseLock()
 			}
 		} catch {
 			// fail open: an undrained body is harmless for fallback

@@ -104,6 +104,7 @@ function ValueCells({ item, viewMode, isSummary = false }: ValueCellsProps) {
  * "everything collapsed" rather than blocking the table.
  */
 function readExpandedGroups(storageKey: string): Set<string> {
+	if (typeof localStorage === "undefined") return new Set()
 	try {
 		const saved = localStorage.getItem(storageKey)
 		if (saved) return new Set(JSON.parse(saved))

@@ -146,16 +146,31 @@ export function bridgeTextToolCalls(result, body, idSeed: string) {
 	let buffering = false
 	let rest = ""
 	let keepAlive: ReturnType<typeof setInterval> | null = null
+	let closed = false
+	const clearKeepAlive = () => {
+		if (keepAlive) {
+			clearInterval(keepAlive)
+			keepAlive = null
+		}
+	}
 
 	const stream = new ReadableStream({
 		async start(controller) {
-			const emit = (text: string) => controller.enqueue(encoder.encode(text))
+			const emit = (text: string) => {
+				if (closed) return
+				try {
+					controller.enqueue(encoder.encode(text))
+				} catch {
+					closed = true
+					clearKeepAlive()
+				}
+			}
 			// Once DSML is detected the response must be buffered until its tool
 			// envelope is complete. Keep the outer stream/watchdog active while the
 			// model is still producing that envelope. SSE comments are invisible to
 			// clients and are ignored by every response translator.
 			keepAlive = setInterval(() => {
-				if (buffering) emit(": 9router-stream-active\n\n")
+				if (buffering && !closed) emit(": 9router-stream-active\n\n")
 			}, 15_000)
 			// A marker arrives one token per frame (`<｜` then `｜DSML｜` …), so by the time the whole
 			// marker is recognisable the frames before it have already been sent — and those
@@ -184,7 +199,10 @@ export function bridgeTextToolCalls(result, body, idSeed: string) {
 			try {
 				for (;;) {
 					const { done, value } = await reader.read()
-					if (done) break
+					if (done) {
+						rest += decoder.decode().replace(/\r\n/g, "\n")
+						break
+					}
 					rest += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
 					let cut = rest.indexOf("\n\n")
 					while (cut !== -1) {
@@ -240,16 +258,19 @@ export function bridgeTextToolCalls(result, body, idSeed: string) {
 					}
 				}
 			} finally {
-				if (keepAlive) {
-					clearInterval(keepAlive)
-					keepAlive = null
-				}
+				closed = true
+				clearKeepAlive()
 				try {
 					controller.close()
 				} catch {
 					// The consumer already cancelled the stream.
 				}
 			}
+		},
+		cancel(reason) {
+			closed = true
+			clearKeepAlive()
+			return reader.cancel(reason).catch(() => {})
 		},
 	})
 

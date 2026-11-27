@@ -309,6 +309,11 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
 		}
 
 		const safeConnection = getSafeGeminiConnectionLabel(credentials)
+		if (request.signal?.aborted) {
+			console.log(`[GEMINI_NATIVE] client aborted model=${modelId} ms=0 conn=${safeConnection}`)
+			return Response.json({ error: { message: "Client closed request" } }, { status: 499 })
+		}
+
 		const startedAt = Date.now()
 		const upstreamUrl = buildGeminiNativeUrl(request.url, modelId, action)
 		const attemptController = new AbortController()
@@ -318,11 +323,6 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
 			attemptController.abort()
 		}, GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS)
 		const abortAttempt = () => attemptController.abort()
-
-		if (request.signal?.aborted) {
-			console.log(`[GEMINI_NATIVE] client aborted model=${modelId} ms=0 conn=${safeConnection}`)
-			return Response.json({ error: { message: "Client closed request" } }, { status: 499 })
-		}
 
 		request.signal?.addEventListener("abort", abortAttempt, { once: true })
 		console.log(

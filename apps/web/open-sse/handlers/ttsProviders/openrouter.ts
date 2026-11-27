@@ -46,25 +46,39 @@ const Openrouter = {
 		}
 
 		// Parse SSE stream, accumulate base64 audio chunks
-		const chunks = []
+		if (!res.body) throw new Error("OpenRouter TTS returned an empty body")
+		const chunks: string[] = []
 		const reader = res.body.getReader()
 		const decoder = new TextDecoder()
 		let buffer = ""
 
-		while (true) {
-			const { done, value } = await reader.read()
-			if (done) break
-			buffer += decoder.decode(value, { stream: true })
-			const lines = buffer.split("\n")
-			buffer = lines.pop()
-			for (const line of lines) {
-				if (!line.startsWith("data: ") || line === "data: [DONE]") continue
-				try {
-					const json = JSON.parse(line.slice(6))
-					const audioData = json.choices?.[0]?.delta?.audio?.data
-					if (audioData) chunks.push(audioData)
-				} catch {}
+		const processLine = (rawLine: string) => {
+			const line = rawLine.trim()
+			if (!line.startsWith("data:")) return
+			const payload = line.slice(5).trim()
+			if (!payload || payload === "[DONE]") return
+			try {
+				const json = JSON.parse(payload)
+				const audioData = json.choices?.[0]?.delta?.audio?.data
+				if (audioData) chunks.push(audioData)
+			} catch {}
+		}
+
+		try {
+			while (true) {
+				const { done, value } = await reader.read()
+				if (done) break
+				buffer += decoder.decode(value, { stream: true })
+				const lines = buffer.split("\n")
+				buffer = lines.pop() || ""
+				for (const line of lines) {
+					processLine(line)
+				}
 			}
+			buffer += decoder.decode()
+			if (buffer.trim()) processLine(buffer)
+		} finally {
+			await reader.cancel().catch(() => {})
 		}
 
 		if (chunks.length === 0) throw new Error("OpenRouter TTS returned no audio data")

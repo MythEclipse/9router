@@ -228,6 +228,28 @@ describe("inspectAndWrapCommandCodeResponse", () => {
 		const text = await res.response.text()
 		expect(text).toContain("Recovered from lost connection")
 	})
+
+	it("strips upstream content-length and content-encoding headers from wrapped SSE response", async () => {
+		const rawResponse = new Response(
+			createNdjsonStream([
+				JSON.stringify({ type: "text-delta", text: "ok" }) + "\n",
+				JSON.stringify({ type: "finish" }) + "\n",
+			]),
+			{
+				status: 200,
+				headers: {
+					"Content-Type": "application/x-ndjson",
+					"Content-Length": "42",
+					"Content-Encoding": "gzip",
+				},
+			},
+		)
+
+		const wrapped = await inspectAndWrapCommandCodeResponse(rawResponse, "poolside/laguna-s-2.1-free")
+		expect(wrapped.headers.get("content-type")).toBe("text/event-stream")
+		expect(wrapped.headers.get("content-length")).toBeNull()
+		expect(wrapped.headers.get("content-encoding")).toBeNull()
+	})
 })
 
 describe("CommandCode in Combo Fallback", () => {

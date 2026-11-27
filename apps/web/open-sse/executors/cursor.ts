@@ -794,7 +794,7 @@ export class CursorExecutor extends BaseExecutor {
 	 * back to the buffered decoder when it handed us a Buffer (the h2 transport
 	 * still returns a Buffer; that path keeps working unchanged).
 	 */
-	async transformProtobufToSSEOrStream(response, model, body, signal = null) {
+	async transformProtobufToSSEOrStream(response, model, body, signal: AbortSignal | null = null) {
 		const source = response?.body
 		if (source && typeof source.getReader === "function") {
 			return this.transformProtobufStreamToSSE(source, model, body, signal)
@@ -833,7 +833,7 @@ export class CursorExecutor extends BaseExecutor {
 	 * constraint, so this returns a live `ReadableStream` and the client sees each
 	 * frame as it is produced instead of waiting for the model to finish.
 	 */
-	transformProtobufStreamToSSE(source, model, body, signal = null) {
+	transformProtobufStreamToSSE(source, model, body, signal: AbortSignal | null = null) {
 		const sink = new CursorSseSink(model, body)
 		const assembler = new CursorFrameAssembler(" STREAM")
 		const encoder = new TextEncoder()
@@ -847,11 +847,19 @@ export class CursorExecutor extends BaseExecutor {
 			}
 		}
 
+		let onAbort: (() => void) | null = null
+		const cleanupSignal = () => {
+			if (signal && onAbort) {
+				signal.removeEventListener("abort", onAbort)
+				onAbort = null
+			}
+		}
+
 		return new Response(
 			new ReadableStream({
 				start(controller) {
 					if (signal) {
-						const onAbort = () => cancelSource(new Error("Request aborted"))
+						onAbort = () => cancelSource(new Error("Request aborted"))
 						if (signal.aborted) onAbort()
 						else signal.addEventListener("abort", onAbort, { once: true })
 					}
@@ -868,11 +876,13 @@ export class CursorExecutor extends BaseExecutor {
 						try {
 							result = await reader.read()
 						} catch (error) {
+							cleanupSignal()
 							controller.error(error)
 							return
 						}
 
 						if (result.done) {
+							cleanupSignal()
 							// A truncated trailing frame is undecodable; drop it rather than
 							// throwing away a whole answer.
 							if (assembler.pendingBytes > 0) {
@@ -896,10 +906,14 @@ export class CursorExecutor extends BaseExecutor {
 							if (sink.error || sink.stopped) break
 						}
 						if (sink.error) {
+							cleanupSignal()
+							cancelSource(sink.error)
 							controller.error(sink.error)
 							return
 						}
 						if (sink.stopped) {
+							cleanupSignal()
+							cancelSource(undefined)
 							sink.finalize()
 							flush()
 							controller.close()

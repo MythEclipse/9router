@@ -198,11 +198,18 @@ function normalizeResponsesUsage(raw) {
 interface CodexStreamCallbacks {
 	onProgress?: (info: { stage: string; bytesReceived: number }) => void
 	onPartialImage?: (info: { b64_json: string; index?: number }) => void
+	signal?: AbortSignal
 }
 
 // Parse Codex SSE stream → final base64 image. Optional callbacks for client streaming.
 async function parseStream(response, log, callbacks: CodexStreamCallbacks = {}) {
+	if (!response.body) throw new Error("Codex returned an empty response body")
 	const reader = response.body.getReader()
+	const onAbort = () => {
+		void reader.cancel().catch(() => {})
+	}
+	callbacks.signal?.addEventListener("abort", onAbort, { once: true })
+	if (callbacks.signal?.aborted) onAbort()
 	const decoder = new TextDecoder()
 	let buffer = ""
 	let imageB64 = null
@@ -213,8 +220,89 @@ async function parseStream(response, log, callbacks: CodexStreamCallbacks = {}) 
 	let lastProgressLogMs = 0
 	let usage = null
 
+	const processBlock = (block: string) => {
+		const lines = block.split("\n")
+		let eventName = null
+		let dataStr = ""
+		for (const line of lines) {
+			const clean = line.replace(/\r$/, "")
+			if (clean.startsWith("event:")) eventName = clean.slice(6).trim()
+			else if (clean.startsWith("data:")) dataStr += clean.slice(5).trim()
+		}
+		if (!eventName) return
+		if (eventName !== lastEvent) {
+			log?.info?.("IMAGE", `codex progress: ${eventName}`)
+			lastEvent = eventName
+		}
+
+		const now = Date.now()
+		if (callbacks.onProgress && now - lastProgressLogMs > 200) {
+			lastProgressLogMs = now
+			callbacks.onProgress({ stage: eventName, bytesReceived })
+		}
+
+		if ((eventName === "error" || eventName === "response.failed") && dataStr) {
+			let data
+			try {
+				data = JSON.parse(dataStr)
+			} catch {}
+			const error = data?.error || data?.response?.error || data
+			const err = new Error(error?.message || `Codex upstream failed (${eventName})`)
+			for (const key of ["code", "type", "param"]) {
+				if (typeof error?.[key] === "string") err[key] = error[key]
+			}
+			throw err
+		}
+
+		if (eventName === "response.image_generation_call.partial_image" && dataStr) {
+			try {
+				const data = JSON.parse(dataStr)
+				if (callbacks.onPartialImage && data?.partial_image_b64) {
+					callbacks.onPartialImage({
+						b64_json: data.partial_image_b64,
+						index: data.partial_image_index,
+					})
+				}
+			} catch {}
+		}
+
+		if (eventName === "response.output_text.delta" && dataStr) {
+			try {
+				assistantText += JSON.parse(dataStr)?.delta || ""
+			} catch {}
+		}
+
+		if (eventName === "response.output_item.done" && dataStr) {
+			try {
+				const data = JSON.parse(dataStr)
+				const item = data?.item
+				if (item?.type === "image_generation_call") {
+					if (item.result) imageB64 = item.result
+					else upstreamError = extractStreamError(item) || upstreamError
+				} else if (item?.type === "message") {
+					assistantText =
+						item.content
+							?.map((part) => (typeof part === "string" ? part : part?.text || part?.output_text))
+							.filter(Boolean)
+							.join(" ") || assistantText
+				}
+			} catch {}
+		}
+
+		if ((eventName === "response.completed" || eventName === "response.done") && dataStr) {
+			try {
+				const data = JSON.parse(dataStr)
+				usage = normalizeResponsesUsage(data?.response?.usage ?? data?.usage) || usage
+				for (const item of data?.response?.output || data?.output || []) {
+					if (item?.type === "image_generation_call" && item.result) imageB64 = item.result
+				}
+			} catch {}
+		}
+	}
+
 	try {
 		while (true) {
+			if (callbacks.signal?.aborted) break
 			const { done, value } = await reader.read()
 			if (done) break
 			bytesReceived += value?.byteLength || 0
@@ -224,84 +312,12 @@ async function parseStream(response, log, callbacks: CodexStreamCallbacks = {}) 
 			while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
 				const block = buffer.slice(0, sepIdx)
 				buffer = buffer.slice(sepIdx + 2)
-
-				const lines = block.split("\n")
-				let eventName = null
-				let dataStr = ""
-				for (const line of lines) {
-					if (line.startsWith("event:")) eventName = line.slice(6).trim()
-					else if (line.startsWith("data:")) dataStr += line.slice(5).trim()
-				}
-				if (!eventName) continue
-				if (eventName !== lastEvent) {
-					log?.info?.("IMAGE", `codex progress: ${eventName}`)
-					lastEvent = eventName
-				}
-
-				const now = Date.now()
-				if (callbacks.onProgress && now - lastProgressLogMs > 200) {
-					lastProgressLogMs = now
-					callbacks.onProgress({ stage: eventName, bytesReceived })
-				}
-
-				if ((eventName === "error" || eventName === "response.failed") && dataStr) {
-					let data
-					try {
-						data = JSON.parse(dataStr)
-					} catch {}
-					const error = data?.error || data?.response?.error || data
-					const err = new Error(error?.message || `Codex upstream failed (${eventName})`)
-					for (const key of ["code", "type", "param"]) {
-						if (typeof error?.[key] === "string") err[key] = error[key]
-					}
-					throw err
-				}
-
-				if (eventName === "response.image_generation_call.partial_image" && dataStr) {
-					try {
-						const data = JSON.parse(dataStr)
-						if (callbacks.onPartialImage && data?.partial_image_b64) {
-							callbacks.onPartialImage({
-								b64_json: data.partial_image_b64,
-								index: data.partial_image_index,
-							})
-						}
-					} catch {}
-				}
-
-				if (eventName === "response.output_text.delta" && dataStr) {
-					try {
-						assistantText += JSON.parse(dataStr)?.delta || ""
-					} catch {}
-				}
-
-				if (eventName === "response.output_item.done" && dataStr) {
-					try {
-						const data = JSON.parse(dataStr)
-						const item = data?.item
-						if (item?.type === "image_generation_call") {
-							if (item.result) imageB64 = item.result
-							else upstreamError = extractStreamError(item) || upstreamError
-						} else if (item?.type === "message") {
-							assistantText =
-								item.content
-									?.map((part) => (typeof part === "string" ? part : part?.text || part?.output_text))
-									.filter(Boolean)
-									.join(" ") || assistantText
-						}
-					} catch {}
-				}
-
-				if ((eventName === "response.completed" || eventName === "response.done") && dataStr) {
-					try {
-						const data = JSON.parse(dataStr)
-						usage = normalizeResponsesUsage(data?.response?.usage ?? data?.usage) || usage
-						for (const item of data?.response?.output || data?.output || []) {
-							if (item?.type === "image_generation_call" && item.result) imageB64 = item.result
-						}
-					} catch {}
-				}
+				processBlock(block)
 			}
+		}
+		buffer += decoder.decode()
+		if (buffer.trim()) {
+			processBlock(buffer)
 		}
 	} catch (error) {
 		try {
@@ -309,6 +325,7 @@ async function parseStream(response, log, callbacks: CodexStreamCallbacks = {}) 
 		} catch {}
 		throw error
 	} finally {
+		callbacks.signal?.removeEventListener("abort", onAbort)
 		reader.releaseLock()
 	}
 	if (!imageB64 && !upstreamError && assistantText) {
@@ -319,10 +336,13 @@ async function parseStream(response, log, callbacks: CodexStreamCallbacks = {}) 
 
 // SSE Response that pipes codex progress + partial + done events to client
 function buildSseResponse(providerResponse, log, onSuccess, onUsage) {
+	let cancelled = false
+	const ctrl = new AbortController()
 	const stream = new ReadableStream({
 		async start(controller) {
 			const enc = new TextEncoder()
 			const send = (event, data) => {
+				if (cancelled) return
 				controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
 			}
 			try {
@@ -331,9 +351,11 @@ function buildSseResponse(providerResponse, log, onSuccess, onUsage) {
 					usage,
 					error: upstreamError,
 				} = await parseStream(providerResponse, log, {
+					signal: ctrl.signal,
 					onProgress: (info) => send("progress", info),
 					onPartialImage: (info) => send("partial_image", info),
 				})
+				if (cancelled) return
 				if (!b64) {
 					send("error", {
 						message:
@@ -345,15 +367,27 @@ function buildSseResponse(providerResponse, log, onSuccess, onUsage) {
 					send("done", { created: nowSec(), data: [{ b64_json: b64 }] })
 				}
 			} catch (err) {
-				send("error", {
-					message: err?.message || "Stream failed",
-					...(err?.code ? { code: err.code } : {}),
-					...(err?.type ? { type: err.type } : {}),
-					...(err?.param ? { param: err.param } : {}),
-				})
+				if (!cancelled) {
+					send("error", {
+						message: err?.message || "Stream failed",
+						...(err?.code ? { code: err.code } : {}),
+						...(err?.type ? { type: err.type } : {}),
+						...(err?.param ? { param: err.param } : {}),
+					})
+				}
 			} finally {
-				controller.close()
+				if (!cancelled) {
+					try {
+						controller.close()
+					} catch {
+						/* already closed */
+					}
+				}
 			}
+		},
+		cancel() {
+			cancelled = true
+			ctrl.abort()
 		},
 	})
 	return new Response(stream, {

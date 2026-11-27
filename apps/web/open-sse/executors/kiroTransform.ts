@@ -458,39 +458,51 @@ export function transformEventStreamToSSE(
 	}
 
 	const reader = response.body.getReader()
+	let cancelled = false
 	const stream = new ReadableStream({
 		start: async (controller) => {
 			try {
-				while (!state.finished) {
+				while (!state.finished && !cancelled) {
 					const { done, value } = await reader.read()
-					if (done) break
+					if (done || cancelled) break
 					const chunksBefore = state.chunkIndex
 					const framesBefore = state.validatedFrames
 					if (!processBytes(value, controller)) {
 						await reader.cancel("invalid Kiro EventStream").catch(() => {})
 						break
 					}
-					if (state.validatedFrames > framesBefore && state.chunkIndex === chunksBefore) {
+					if (!cancelled && state.validatedFrames > framesBefore && state.chunkIndex === chunksBefore) {
 						controller.enqueue(encoder.encode(": kiro-upstream\n\n"))
 					}
 				}
-				finish(controller)
-				controller.close()
-			} catch (error) {
-				if (!state.finished) {
-					fail(
-						controller,
-						"upstream_read_error",
-						"kiro_missing_terminal",
-						error.message || "Kiro EventStream read failed",
-						{ transport_state: "upstream_error" },
-					)
+				if (!cancelled) {
+					finish(controller)
+					controller.close()
 				}
-				controller.close()
+			} catch (error) {
+				if (!cancelled) {
+					if (!state.finished) {
+						fail(
+							controller,
+							"upstream_read_error",
+							"kiro_missing_terminal",
+							error.message || "Kiro EventStream read failed",
+							{ transport_state: "upstream_error" },
+						)
+					}
+					try {
+						controller.close()
+					} catch {
+						/* already closed */
+					}
+				}
+			} finally {
+				await reader.cancel().catch(() => {})
 			}
 		},
 		cancel(reason) {
-			return reader.cancel(reason)
+			cancelled = true
+			return reader.cancel(reason).catch(() => {})
 		},
 	})
 	return new Response(stream, {

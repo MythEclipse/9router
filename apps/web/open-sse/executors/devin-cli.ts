@@ -389,10 +389,27 @@ export class DevinCliExecutor extends BaseExecutor {
 			mcpConfigDir = null
 		}
 
+		let cancelled = false
+		let activeChild: ReturnType<typeof spawn> | null = null
+		let onAbort: (() => void) | null = null
+		const cleanupSignal = () => {
+			if (signal && onAbort) {
+				signal.removeEventListener("abort", onAbort)
+				onAbort = null
+			}
+		}
+
 		const sseStream = new ReadableStream({
 			start(controller) {
 				const enc = new TextEncoder()
-				const emit = (data) => controller.enqueue(enc.encode(data))
+				const emit = (data) => {
+					if (cancelled) return
+					try {
+						controller.enqueue(enc.encode(data))
+					} catch {
+						cancelled = true
+					}
+				}
 
 				// Inherit the parent environment so devin resolves stored CLI credentials
 				// (~/.local/share/devin/credentials.toml from `devin auth login`). Do NOT
@@ -425,12 +442,14 @@ export class DevinCliExecutor extends BaseExecutor {
 					// On Windows, devin.exe may need shell resolution
 					shell: process.platform === "win32",
 				})
+				activeChild = child
 
 				let spawnError = null
 				let stdinClosed = false
 
 				child.on("error", (err) => {
 					spawnError = err
+					cleanupSignal()
 					const msg =
 						err.message.includes("ENOENT") || err.message.includes("not found")
 							? `Devin CLI not found: ${devinBin}. Install via https://cli.devin.ai or set CLI_DEVIN_BIN env var.`
@@ -439,13 +458,22 @@ export class DevinCliExecutor extends BaseExecutor {
 						`data: ${JSON.stringify({ error: { message: msg, type: "devin_cli_error", code: "spawn_failed" } })}\n\n`,
 					)
 					emit("data: [DONE]\n\n")
-					controller.close()
+					if (!cancelled) {
+						try {
+							controller.close()
+						} catch {
+							/* already closed */
+						}
+					}
+					cleanupMcp()
 				})
 
 				if (signal) {
-					signal.addEventListener("abort", () => {
+					onAbort = () => {
 						if (!child.killed) child.kill("SIGTERM")
-					})
+					}
+					if (signal.aborted) onAbort()
+					else signal.addEventListener("abort", onAbort, { once: true })
 				}
 
 				// ── JSON-RPC state machine ──────────────────────────────────────────
@@ -586,7 +614,14 @@ export class DevinCliExecutor extends BaseExecutor {
 					}, 2000)
 					killTimer.unref?.()
 
-					controller.close()
+					cleanupSignal()
+					if (!cancelled) {
+						try {
+							controller.close()
+						} catch {
+							/* already closed */
+						}
+					}
 					cleanupMcp()
 				}
 
@@ -776,6 +811,7 @@ export class DevinCliExecutor extends BaseExecutor {
 				})
 
 				child.on("close", (code) => {
+					cleanupSignal()
 					if (!finished) {
 						if (code !== 0 && !spawnError) {
 							finish(roleEmitted ? undefined : `Devin CLI exited with code ${code}`)
@@ -793,6 +829,28 @@ export class DevinCliExecutor extends BaseExecutor {
 					clientInfo: { name: "9router", version: "1.0" },
 					capabilities: {},
 				})
+			},
+			cancel() {
+				cancelled = true
+				cleanupSignal()
+				if (activeChild && !activeChild.killed) {
+					try {
+						activeChild.kill("SIGTERM")
+					} catch {
+						/* ignore */
+					}
+					const killTimer = setTimeout(() => {
+						if (activeChild && !activeChild.killed) {
+							try {
+								activeChild.kill("SIGKILL")
+							} catch {
+								/* ignore */
+							}
+						}
+					}, 2000)
+					killTimer.unref?.()
+				}
+				cleanupMcp()
 			},
 		})
 

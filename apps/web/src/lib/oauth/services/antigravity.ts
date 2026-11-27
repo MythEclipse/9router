@@ -4,6 +4,7 @@ import { getServerCredentials } from "../config/index.ts"
 import { ANTIGRAVITY_CONFIG, getOAuthClientMetadata } from "../constants/oauth.ts"
 import { startLocalServer } from "../utils/server.ts"
 import { spinner as createSpinner } from "../utils/ui.ts"
+import { waitForOAuthCallback } from "../utils/waitForCallback.ts"
 
 /**
  * Antigravity OAuth Service
@@ -257,21 +258,7 @@ export class AntigravityService {
 			// Wait for callback
 			spinner.start("Waiting for Antigravity authorization...")
 
-			await new Promise((resolve, reject) => {
-				const timeout = setTimeout(() => {
-					reject(new Error("Authentication timeout (5 minutes)"))
-				}, 300000)
-
-				const checkInterval = setInterval(() => {
-					if (callbackParams) {
-						clearInterval(checkInterval)
-						clearTimeout(timeout)
-						resolve(undefined)
-					}
-				}, 100)
-			})
-
-			close()
+			await waitForOAuthCallback(() => callbackParams, close, 300000)
 
 			if (callbackParams.error) {
 				throw new Error(callbackParams.error_description || callbackParams.error)

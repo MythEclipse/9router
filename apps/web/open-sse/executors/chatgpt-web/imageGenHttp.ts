@@ -57,18 +57,29 @@ async function readSse(response, limit, deadlineMs) {
 	if (!reader) return ""
 	const decoder = new TextDecoder()
 	let text = ""
-	const deadline = Date.now() + deadlineMs
+	const remainingMs = Math.max(1, deadlineMs)
+	let timer: ReturnType<typeof setTimeout> | null = null
+	let timedOut = false
+	const deadlinePromise = new Promise<{ done: true; value: undefined }>((resolve) => {
+		timer = setTimeout(() => {
+			timedOut = true
+			resolve({ done: true, value: undefined })
+		}, remainingMs)
+	})
 	try {
-		while (Date.now() < deadline) {
-			const { done, value } = await reader.read()
-			if (done) break
+		while (!timedOut) {
+			const { done, value } = await Promise.race([reader.read(), deadlinePromise])
+			if (done || timedOut) break
 			if (!value) continue
 			text += decoder.decode(value, { stream: true })
 			if (text.length > limit) break
 		}
+		text += decoder.decode()
 	} catch {
 		// A deadline abort lands here — the partial text is what we want.
+		text += decoder.decode()
 	} finally {
+		if (timer) clearTimeout(timer)
 		await reader.cancel().catch(() => {})
 	}
 	return text

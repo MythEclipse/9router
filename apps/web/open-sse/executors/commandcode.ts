@@ -212,6 +212,7 @@ export function parseCommandCodeError(event) {
 }
 
 export async function inspectAndWrapCommandCodeResponse(originalResponse, model, sessionId = null) {
+	if (!originalResponse?.body) return originalResponse
 	const reader = originalResponse.body.getReader()
 	const decoder = new TextDecoder()
 	let buffer = ""
@@ -397,6 +398,7 @@ function wrapNdjsonAsOpenAISse(streamBody, model, originalResponse = null) {
 			}
 		},
 		flush(controller) {
+			buffer += decoder.decode()
 			const trimmed = buffer.trim()
 			if (trimmed) {
 				emitChunks(commandCodeToOpenAIResponse(trimmed, state), controller)
@@ -408,16 +410,16 @@ function wrapNdjsonAsOpenAISse(streamBody, model, originalResponse = null) {
 	const newBody = safePipeResponseBody({ body: streamBody }, transform, {
 		context: "CommandCode stream transform",
 	})
+	const headers = new Headers(originalResponse?.headers || undefined)
+	headers.delete("content-length")
+	headers.delete("content-encoding")
+	headers.set("Content-Type", "text/event-stream")
+	headers.set("Cache-Control", "no-cache")
+	headers.set("Connection", "keep-alive")
 	return new Response(newBody, {
 		status: originalResponse?.status || 200,
 		statusText: originalResponse?.statusText || "OK",
-		headers: {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache",
-			Connection: "keep-alive",
-			...(originalResponse?.headers ? Object.fromEntries(originalResponse.headers.entries()) : {}),
-			"content-type": "text/event-stream",
-		},
+		headers,
 	})
 }
 

@@ -241,29 +241,41 @@ export function GenericExampleCard({ providerId, kind }) {
 				let buf = ""
 				let finalData = null
 				let streamErr = null
-				while (true) {
-					const { done, value } = await reader.read()
-					if (done) break
-					buf += decoder.decode(value, { stream: true })
-					let sep
-					while ((sep = buf.indexOf("\n\n")) !== -1) {
-						const block = buf.slice(0, sep)
-						buf = buf.slice(sep + 2)
-						let evt = null,
-							dataStr = ""
-						for (const line of block.split("\n")) {
-							if (line.startsWith("event:")) evt = line.slice(6).trim()
-							else if (line.startsWith("data:")) dataStr += line.slice(5).trim()
-						}
-						if (!evt) continue
-						try {
-							const payload = dataStr ? JSON.parse(dataStr) : {}
-							if (evt === "progress") setProgress(payload)
-							else if (evt === "partial_image") setPartialImage(payload)
-							else if (evt === "done") finalData = payload
-							else if (evt === "error") streamErr = payload?.message || "Stream error"
-						} catch {}
+				const processBlock = (block) => {
+					let evt = null,
+						dataStr = ""
+					for (const line of block.split("\n")) {
+						const clean = line.replace(/\r$/, "")
+						if (clean.startsWith("event:")) evt = clean.slice(6).trim()
+						else if (clean.startsWith("data:")) dataStr += clean.slice(5).trim()
 					}
+					if (!evt) return
+					try {
+						const payload = dataStr ? JSON.parse(dataStr) : {}
+						if (evt === "progress") setProgress(payload)
+						else if (evt === "partial_image") setPartialImage(payload)
+						else if (evt === "done") finalData = payload
+						else if (evt === "error") streamErr = payload?.message || "Stream error"
+					} catch {}
+				}
+				try {
+					while (true) {
+						const { done, value } = await reader.read()
+						if (done) break
+						buf += decoder.decode(value, { stream: true })
+						let sep
+						while ((sep = buf.indexOf("\n\n")) !== -1) {
+							const block = buf.slice(0, sep)
+							buf = buf.slice(sep + 2)
+							processBlock(block)
+						}
+					}
+					buf += decoder.decode()
+					if (buf.trim()) {
+						processBlock(buf)
+					}
+				} finally {
+					await reader.cancel().catch(() => {})
 				}
 				const latencyMs = Date.now() - start
 				if (streamErr) {

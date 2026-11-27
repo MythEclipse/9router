@@ -4,6 +4,7 @@ import { XAI_CONFIG, XAI_PKCE_VERIFIER_BYTES } from "../constants/xai.ts"
 import { generateCodeChallenge, generateCodeVerifier, generateState } from "../utils/pkce.ts"
 import { startLocalServer } from "../utils/server.ts"
 import { spinner as createSpinner } from "../utils/ui.ts"
+import { waitForOAuthCallback } from "../utils/waitForCallback.ts"
 import { OAuthService } from "./oauth.ts"
 
 /**
@@ -201,20 +202,7 @@ export class XaiService extends OAuthService {
 			await open(authUrl)
 
 			spinner.start("Waiting for xAI authorization...")
-			await new Promise<void>((resolve, reject) => {
-				const timeout = setTimeout(
-					() => reject(new Error("Authentication timeout (5 minutes)")),
-					300000,
-				)
-				const iv = setInterval(() => {
-					if (callbackParams) {
-						clearInterval(iv)
-						clearTimeout(timeout)
-						resolve()
-					}
-				}, 100)
-			})
-			close()
+			await waitForOAuthCallback(() => callbackParams, close, 300000)
 
 			if (callbackParams.error) {
 				throw new Error(callbackParams.error_description || callbackParams.error)

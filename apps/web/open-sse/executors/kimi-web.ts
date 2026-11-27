@@ -436,21 +436,29 @@ export class KimiWebExecutor extends BaseExecutor {
 			// Buffer when tools are in play: the tool_call fence can span chunks and
 			// a live stream would send it as plain content the client cannot execute.
 			// Collect first, parse, then emit content + tool_calls in one pass.
+			let cancelled = false
+			const reader = sourceStream.getReader()
 			const outStream = new ReadableStream({
 				start: async (controller) => {
+					const safeEmit = (delta, finish = null) => {
+						if (cancelled) return
+						emitChunk(controller, delta, finish)
+					}
 					try {
-						const { answer, reasoning } = await collectFrames(sourceStream.getReader())
-						if (reasoning)
-							emitChunk(controller, { role: "assistant", content: "", reasoning_content: reasoning })
-						else emitChunk(controller, { role: "assistant", content: "" })
+						const { answer, reasoning } = await collectFrames(reader)
+						if (cancelled) return
+						if (reasoning) safeEmit({ role: "assistant", content: "", reasoning_content: reasoning })
+						else safeEmit({ role: "assistant", content: "" })
 						const parsed = parseToolCallReply(answer)
-						if (parsed.content) emitChunk(controller, { content: parsed.content })
-						const sent = emitToolCallChunks((delta) => emitChunk(controller, delta), null, parsed.calls)
-						emitChunk(controller, {}, sent ? "tool_calls" : "stop")
-						controller.enqueue(encoder.encode("data: [DONE]\n\n"))
-						controller.close()
+						if (parsed.content) safeEmit({ content: parsed.content })
+						const sent = emitToolCallChunks((delta) => safeEmit(delta), null, parsed.calls)
+						safeEmit({}, sent ? "tool_calls" : "stop")
+						if (!cancelled) {
+							controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+							controller.close()
+						}
 					} catch (err) {
-						if (signal?.aborted) {
+						if (cancelled || signal?.aborted) {
 							try {
 								controller.close()
 							} catch {}
@@ -459,7 +467,13 @@ export class KimiWebExecutor extends BaseExecutor {
 								controller.error(err)
 							} catch {}
 						}
+					} finally {
+						await reader.cancel().catch(() => {})
 					}
+				},
+				cancel(reason) {
+					cancelled = true
+					return reader.cancel(reason).catch(() => {})
 				},
 			})
 			return {
@@ -477,14 +491,19 @@ export class KimiWebExecutor extends BaseExecutor {
 		}
 
 		if (stream) {
+			let cancelled = false
+			const reader = sourceStream.getReader()
 			const outStream = new ReadableStream({
 				start: async (controller) => {
-					const reader = sourceStream.getReader()
 					let emittedRole = false
+					const safeEmit = (delta, finish = null) => {
+						if (cancelled) return
+						emitChunk(controller, delta, finish)
+					}
 					try {
 						let buffer = new Uint8Array(0)
 						let done2 = false
-						while (!done2) {
+						while (!done2 && !cancelled) {
 							const { done, value } = await reader.read()
 							if (done) break
 							if (!value) continue
@@ -493,7 +512,7 @@ export class KimiWebExecutor extends BaseExecutor {
 							merged.set(value, buffer.length)
 							buffer = merged
 							let offset = 0
-							while (offset < buffer.length) {
+							while (offset < buffer.length && !cancelled) {
 								const { consumed, frame } = decodeConnectFrame(buffer, offset)
 								if (consumed === -1) throw new Error("Kimi Connect frame exceeded size limit")
 								if (consumed === 0) break
@@ -510,21 +529,24 @@ export class KimiWebExecutor extends BaseExecutor {
 								if (delta) {
 									if (!emittedRole) {
 										emittedRole = true
-										emitChunk(controller, { role: "assistant", content: "" })
+										safeEmit({ role: "assistant", content: "" })
 									}
-									if (delta.kind === "think") emitChunk(controller, { reasoning_content: delta.text })
-									else emitChunk(controller, { content: delta.text })
+									if (delta.kind === "think") safeEmit({ reasoning_content: delta.text })
+									else safeEmit({ content: delta.text })
 								}
 							}
 							buffer = buffer.subarray(offset)
 						}
+						if (cancelled) return
 						if (!done2) throw new Error("Kimi Connect stream ended without EndStream frame")
-						if (!emittedRole) emitChunk(controller, { role: "assistant", content: "" })
-						emitChunk(controller, {}, "stop")
-						controller.enqueue(encoder.encode("data: [DONE]\n\n"))
-						controller.close()
+						if (!emittedRole) safeEmit({ role: "assistant", content: "" })
+						safeEmit({}, "stop")
+						if (!cancelled) {
+							controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+							controller.close()
+						}
 					} catch (err) {
-						if (signal?.aborted) {
+						if (cancelled || signal?.aborted) {
 							try {
 								controller.close()
 							} catch {}
@@ -533,7 +555,13 @@ export class KimiWebExecutor extends BaseExecutor {
 								controller.error(err)
 							} catch {}
 						}
+					} finally {
+						await reader.cancel().catch(() => {})
 					}
+				},
+				cancel(reason) {
+					cancelled = true
+					return reader.cancel(reason).catch(() => {})
 				},
 			})
 			return {

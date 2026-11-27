@@ -171,8 +171,15 @@ export function continueGeminiStream(
 	nextHop: NextHop,
 	{ log, signal }: { log?: LongDecodeLog | null; signal?: AbortSignal | null } = {},
 ) {
+	if (!firstResponse.body) {
+		return new ReadableStream({
+			start(controller) {
+				controller.close()
+			},
+		})
+	}
 	const encoder = new TextEncoder()
-	let reader = firstResponse.body!.getReader()
+	let reader: ReadableStreamDefaultReader<Uint8Array> | null = firstResponse.body.getReader()
 	let decoder = new TextDecoder()
 	let buffer = ""
 	let pendingToken: string | null = null
@@ -180,6 +187,8 @@ export function continueGeminiStream(
 	let hopUsage: Record<string, unknown> | null = null
 	let wrapped = false
 	let hops = 1
+	let cancelled = false
+	let cancelReason: unknown
 
 	const transformLine = (rawLine: string) => {
 		const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine
@@ -223,7 +232,9 @@ export function continueGeminiStream(
 	return new ReadableStream({
 		async pull(controller) {
 			for (;;) {
+				if (cancelled || !reader) return
 				const { value, done } = await reader.read()
+				if (cancelled) return
 				if (!done) {
 					buffer += decoder.decode(value, { stream: true })
 					const lines = buffer.split("\n")
@@ -249,6 +260,10 @@ export function continueGeminiStream(
 				const token = pendingToken
 				pendingToken = null
 				const next = hops < MAX_HOPS && !signal?.aborted ? await safeNextHop(nextHop, token, log) : null
+				if (cancelled) {
+					await next?.body?.cancel?.(cancelReason).catch(() => {})
+					return
+				}
 				if (!next?.body) {
 					controller.enqueue(encoder.encode(truncatedFinish()))
 					controller.close()
@@ -262,7 +277,9 @@ export function continueGeminiStream(
 			}
 		},
 		cancel(reason) {
-			return reader.cancel(reason).catch(() => {})
+			cancelled = true
+			cancelReason = reason
+			return reader?.cancel(reason).catch(() => {})
 		},
 	})
 }

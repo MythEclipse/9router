@@ -4,6 +4,7 @@ import { OAUTH_TIMEOUT } from "../constants/oauth.ts"
 import { generatePKCE } from "../utils/pkce.ts"
 import { startLocalServer } from "../utils/server.ts"
 import { spinner as createSpinner } from "../utils/ui.ts"
+import { waitForOAuthCallback } from "../utils/waitForCallback.ts"
 
 /** Callback query params handed back by the local loopback server. */
 export interface OAuthCallbackParams {
@@ -95,33 +96,25 @@ export class OAuthService {
 			waitForCallback: async () => {
 				spinner.start(`Waiting for ${providerName} authorization...`)
 
-				await new Promise<void>((resolve, reject) => {
-					const timeout = setTimeout(() => {
-						reject(new Error("Authentication timeout (5 minutes)"))
-					}, OAUTH_TIMEOUT)
+				try {
+					const params = (await waitForOAuthCallback(
+						() => callbackParams,
+						close,
+						OAUTH_TIMEOUT,
+					)) as OAuthCallbackParams
 
-					const checkInterval = setInterval(() => {
-						if (callbackParams) {
-							clearInterval(checkInterval)
-							clearTimeout(timeout)
-							resolve()
-						}
-					}, 100)
-				})
+					if (params.error) {
+						throw new Error(params.error_description || params.error)
+					}
 
-				spinner.stop()
-				close()
+					if (!params.code) {
+						throw new Error("No authorization code received")
+					}
 
-				const params = callbackParams as OAuthCallbackParams
-				if (params.error) {
-					throw new Error(params.error_description || params.error)
+					return params
+				} finally {
+					spinner.stop()
 				}
-
-				if (!params.code) {
-					throw new Error("No authorization code received")
-				}
-
-				return params
 			},
 		}
 	}

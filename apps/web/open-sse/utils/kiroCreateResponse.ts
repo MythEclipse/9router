@@ -259,9 +259,12 @@ export function transformCreateResponseStreamToSSE(
 	let hasToolCalls = false
 	let emittedRole = false
 
+	let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+	let cancelled = false
+
 	return new ReadableStream<Uint8Array>({
 		async start(controller) {
-			const reader = responseStream.getReader()
+			reader = responseStream.getReader()
 			let buffer = ""
 
 			const processEvent = (event: CreateResponseEvent) => {
@@ -371,13 +374,15 @@ export function transformCreateResponseStreamToSSE(
 			}
 
 			try {
-				while (true) {
+				while (!cancelled) {
 					const { value, done } = await reader.read()
+					if (cancelled) break
 					buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
 					const lines = buffer.split("\n")
 					buffer = done ? "" : (lines.pop() ?? "")
 
 					for (const rawLine of lines) {
+						if (cancelled) break
 						const line = rawLine.replace(/\r$/, "").trim()
 						if (!line.startsWith("data:")) continue
 						const dataStr = line.slice(5).trim()
@@ -395,19 +400,28 @@ export function transformCreateResponseStreamToSSE(
 					if (done) break
 				}
 
-				controller.enqueue(encoder.encode("data: [DONE]\n\n"))
-				controller.close()
+				if (!cancelled) {
+					controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+					controller.close()
+				}
 			} catch (err) {
-				try {
-					controller.error(err)
-				} catch {
-					// Controller already closed by the consumer; nothing left to signal.
+				if (!cancelled) {
+					try {
+						controller.error(err)
+					} catch {
+						// Controller already closed by the consumer; nothing left to signal.
+					}
 				}
 			}
 		},
-		cancel() {
+		cancel(reason) {
+			cancelled = true
 			try {
-				responseStream.cancel()
+				if (reader) {
+					void reader.cancel(reason).catch(() => {})
+				} else {
+					void responseStream.cancel(reason).catch(() => {})
+				}
 			} catch {
 				// Upstream already finished.
 			}

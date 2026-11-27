@@ -280,4 +280,25 @@ describe("Gemini native v1beta endpoint", () => {
 		expect(mocks.handleChat).toHaveBeenCalledTimes(1)
 		expect(global.fetch).not.toHaveBeenCalled()
 	})
+
+	it("does not leak a fetch timeout timer when request.signal is already aborted", async () => {
+		vi.useFakeTimers()
+		try {
+			const controller = new AbortController()
+			controller.abort("pre-aborted")
+			const req = makeGeminiRequest(
+				"gemini-3.1-flash-tts-preview:generateContent",
+				audioBody(),
+				{},
+				controller.signal,
+			)
+			const response = await POST(req, {
+				params: Promise.resolve({ path: ["gemini-3.1-flash-tts-preview:generateContent"] }),
+			})
+			expect(response.status).toBe(499)
+			expect(vi.getTimerCount()).toBe(0)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
 })

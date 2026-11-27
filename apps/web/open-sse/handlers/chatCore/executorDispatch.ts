@@ -1,31 +1,68 @@
-import { appendRequestLog, saveRequestDetail, trackPendingRequest } from "@/lib/usageDb"
-import {
-	BODY_SNIFF_DEADLINE_MS,
-	HTTP_STATUS,
-	RESPONSE_PARSE_RETRY_ATTEMPTS,
-} from "../../config/runtimeConfig.ts"
-import { refreshWithRetry } from "../../services/tokenRefresh.ts"
+import { BODY_SNIFF_DEADLINE_MS } from "../../config/runtimeConfig.ts"
 import {
 	collectJsonFrames,
 	isEventStreamResponse,
 	looksLikeSseText,
 	sniffResponseBody,
 } from "../../transformer/jsonToStreamConverter.ts"
-import {
-	degrade as degradeToolPayload,
-	isToolCallRejection,
-	TOOL_FALLBACK_MAX_LEVEL,
-} from "../../translator/concerns/toolCallFallback.ts"
-import { createErrorResult, formatProviderError, parseUpstreamError } from "../../utils/error.ts"
+import { isToolCallRejection } from "../../translator/concerns/toolCallFallback.ts"
+import { parseUpstreamError } from "../../utils/error.ts"
 import { takeRenamedToolNames } from "../../utils/opencodeFingerprint.ts"
-import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.ts"
 import { tryToolFallback } from "./executorDispatchFallback.ts"
 import { recordUpstreamError } from "./executorDispatchRecord.ts"
 import { tryRefreshRetry } from "./executorDispatchRefresh.ts"
 import { retryMalformedResponse } from "./executorDispatchRetry.ts"
 import { executorThrowResult } from "./executorDispatchThrow.ts"
 import type { LogSink } from "./options.ts"
-import { buildRequestDetail, extractRequestConfig, saveFailedUsage } from "./requestDetail.ts"
+
+const MAX_PARSE_RETRY_JSON_BYTES = 5 * 1024 * 1024
+
+async function readRemainingTextBounded(
+	response: Response,
+	maxBytes: number,
+): Promise<{ text: string; tooLarge: boolean } | null> {
+	const reader = response.body?.getReader?.()
+	if (!reader) return null
+	const decoder = new TextDecoder()
+	let totalBytes = 0
+	let text = ""
+	try {
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) {
+				text += decoder.decode()
+				return { text, tooLarge: false }
+			}
+			totalBytes += value?.byteLength || 0
+			if (totalBytes > maxBytes) {
+				await reader.cancel().catch(() => {})
+				return { text: "", tooLarge: true }
+			}
+			text += decoder.decode(value, { stream: true })
+		}
+	} catch {
+		return null
+	}
+}
+
+function isValidJsonOrNdjson(text: string): boolean {
+	try {
+		JSON.parse(text)
+		return true
+	} catch {
+		const lines = text
+			.split("\n")
+			.map((line) => line.trim())
+			.filter(Boolean)
+		if (lines.length <= 1) return false
+		try {
+			for (const line of lines) JSON.parse(line)
+			return true
+		} catch {
+			return false
+		}
+	}
+}
 
 /**
  * Check a successful buffered upstream response before handing it to a parser.
@@ -33,11 +70,8 @@ import { buildRequestDetail, extractRequestConfig, saveFailedUsage } from "./req
  * received a stream yet; once bytes are sent, replaying the request would
  * duplicate a partial answer.
  *
- * The inspection is BOUNDED. This used to read `response.clone().text()` to
- * completion, which buffered the whole upstream body before the request could be
- * returned - the reason a streamed answer arrived in one burst after the model
- * had finished. Only the first `BODY_SNIFF_BYTES` are read now, and a body that
- * already declares `text/event-stream` is not read at all.
+ * The inspection is BOUNDED and operates on a clone so the caller's response
+ * body is never locked or consumed.
  */
 export async function responseBodyNeedsParseRetry(response) {
 	// HTTP failures (including rate limits and upstream 5xx responses) must
@@ -50,27 +84,37 @@ export async function responseBodyNeedsParseRetry(response) {
 		// can still fall back - and doing it here would mean draining the stream.
 		return false
 	}
+	const cloned = response.clone()
+	let sniffed: Awaited<ReturnType<typeof sniffResponseBody>> | null = null
 	let text = ""
 	try {
-		const sniffed = await sniffResponseBody(response, { deadlineMs: BODY_SNIFF_DEADLINE_MS })
+		sniffed = await sniffResponseBody(cloned, { deadlineMs: BODY_SNIFF_DEADLINE_MS })
 		text = sniffed.prefix
 	} catch {
 		return true
 	}
-	if (!text.trim()) return true
-	if (looksLikeSseText(text)) {
-		const frames = collectJsonFrames(text)
-		if (frames.some((frame) => frame?.error || frame?.type === "error")) return false
-		return frames.length === 0
-	}
 	try {
-		const body = JSON.parse(text)
-		// Some gateways incorrectly return an error envelope with HTTP 200.
-		// Preserve it for the regular parser instead of replaying the request.
-		if (body?.error || body?.type === "error" || body?.status === "error") return false
-		return false
-	} catch {
-		return true
+		if (!text.trim()) return true
+		if (looksLikeSseText(text)) {
+			const frames = collectJsonFrames(text)
+			if (frames.some((frame) => frame?.error || frame?.type === "error")) return false
+			return frames.length === 0
+		}
+		try {
+			JSON.parse(text)
+			// Valid JSON (including HTTP 200 error envelopes): preserve for the regular parser.
+			return false
+		} catch {
+			if (sniffed?.kind === "json") {
+				const full = await readRemainingTextBounded(sniffed.response, MAX_PARSE_RETRY_JSON_BYTES)
+				if (full?.tooLarge) return false
+				if (!full) return true
+				return !isValidJsonOrNdjson(full.text)
+			}
+			return true
+		}
+	} finally {
+		await sniffed?.response?.body?.cancel?.().catch(() => {})
 	}
 }
 

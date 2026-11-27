@@ -560,6 +560,12 @@ export class MuseWebExecutor extends BaseExecutor {
 				const encoder = new TextEncoder()
 				const streamPage = page
 				page = null // ownership moves into the stream
+				let cancelled = false
+				const streamCtrl = new AbortController()
+				const onStreamAbort = () => streamCtrl.abort()
+				if (signal?.aborted) streamCtrl.abort()
+				else signal?.addEventListener("abort", onStreamAbort, { once: true })
+
 				const readable = new ReadableStream(
 					{
 						async start(controller) {
@@ -567,30 +573,47 @@ export class MuseWebExecutor extends BaseExecutor {
 								await pollChat({
 									page: streamPage,
 									base,
-									signal,
+									signal: streamCtrl.signal,
 									onDelta: (delta) => {
+										if (cancelled) return
 										controller.enqueue(
 											encoder.encode(`data: ${JSON.stringify(formatStreamChunk(delta, modelId))}\n\n`),
 										)
 									},
 								})
-								controller.enqueue(
-									encoder.encode(`data: ${JSON.stringify(formatStreamChunk("", modelId, "stop"))}\n\n`),
-								)
-								controller.enqueue(encoder.encode(SSE_DONE))
-								controller.close()
+								if (!cancelled) {
+									controller.enqueue(
+										encoder.encode(`data: ${JSON.stringify(formatStreamChunk("", modelId, "stop"))}\n\n`),
+									)
+									controller.enqueue(encoder.encode(SSE_DONE))
+									controller.close()
+								}
 							} catch (error) {
-								controller.enqueue(
-									encoder.encode(
-										`data: ${JSON.stringify({ error: { message: error.message || "muse-web stream failed" } })}\n\n`,
-									),
-								)
-								controller.enqueue(encoder.encode(SSE_DONE))
-								controller.close()
+								if (!cancelled) {
+									try {
+										controller.enqueue(
+											encoder.encode(
+												`data: ${JSON.stringify({ error: { message: error.message || "muse-web stream failed" } })}\n\n`,
+											),
+										)
+										controller.enqueue(encoder.encode(SSE_DONE))
+										controller.close()
+									} catch {
+										/* already closed */
+									}
+								}
 							} finally {
 								signal?.removeEventListener("abort", onAbort)
+								signal?.removeEventListener("abort", onStreamAbort)
 								await streamPage.close().catch(() => {})
 							}
+						},
+						cancel() {
+							cancelled = true
+							streamCtrl.abort()
+							signal?.removeEventListener("abort", onAbort)
+							signal?.removeEventListener("abort", onStreamAbort)
+							return streamPage.close().catch(() => {})
 						},
 					},
 					{ highWaterMark: 16384 },

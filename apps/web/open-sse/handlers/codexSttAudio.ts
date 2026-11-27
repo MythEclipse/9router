@@ -85,7 +85,11 @@ export async function convertAudio(file, signal) {
 					child.kill("SIGKILL")
 				} else chunks.push(chunk)
 			})
-			child.on("error", (error: NodeJS.ErrnoException) =>
+			child.on("error", (error: NodeJS.ErrnoException) => {
+				if (error.name === "AbortError" || error.code === "ABORT_ERR" || signal?.aborted) {
+					reject(error)
+					return
+				}
 				reject(
 					failure(
 						error.code === "ENOENT" ? 503 : 504,
@@ -93,8 +97,8 @@ export async function convertAudio(file, signal) {
 							? "ffmpeg is required for transcription"
 							: "Audio conversion timed out",
 					),
-				),
-			)
+				)
+			})
 			child.on("close", (code) => {
 				if (tooLong) reject(failure(400, `Audio duration exceeds ${MAX_AUDIO_SECONDS} seconds`))
 				else if (code !== 0 || size === 0) reject(failure(400, "Invalid or unsupported audio"))

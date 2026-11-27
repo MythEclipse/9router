@@ -463,12 +463,14 @@ export async function executeAgent({
 	}
 
 	const encoder = new TextEncoder()
+	let cancelled = false
 	const responseStream = new ReadableStream({
 		start(controller) {
 			// Defer terminal SSE until runWithRetry settles. Emitting stop on the
 			// first empty upstream turn wedges Cursor before the tail-only retry
 			// can recover the session.
 			runWithRetry((event) => {
+				if (cancelled) return
 				if (event.type === "text") {
 					controller.enqueue(
 						encoder.encode(
@@ -525,9 +527,17 @@ export async function executeAgent({
 					controller.enqueue(encoder.encode(SSE_DONE))
 					controller.close()
 				}
-			}).catch((error) => controller.error(error))
+			}).catch((error) => {
+				if (cancelled) return
+				try {
+					controller.error(error)
+				} catch {
+					/* already closed */
+				}
+			})
 		},
 		cancel() {
+			cancelled = true
 			requestController.abort()
 		},
 	})

@@ -131,43 +131,67 @@ export async function streamChatCompletion({
 		sink(chunk)
 	}
 
-	while (true) {
-		const { done, value } = await reader.read()
-		if (done) break
-		buffer += decoder.decode(value, { stream: true })
-		let nl = buffer.indexOf("\n")
-		while (nl !== -1) {
-			const line = buffer.slice(0, nl).trim()
-			buffer = buffer.slice(nl + 1)
-			if (line.startsWith("data:")) {
-				const payload = line.slice(5).trim()
-				if (payload === "[DONE]") {
-					nl = -1
+	const processLine = (rawLine: string): boolean => {
+		const line = rawLine.trim()
+		if (!line.startsWith("data:")) return false
+		const payload = line.slice(5).trim()
+		if (payload === "[DONE]") return true
+		let parsed: Record<string, unknown> | null = null
+		try {
+			parsed = JSON.parse(payload)
+		} catch {
+			/* keep-alive and non-JSON frames are ignored */
+			return false
+		}
+		const choices = Array.isArray(parsed?.choices)
+			? (parsed.choices as Array<Record<string, unknown>>)
+			: []
+		const choice0 = choices[0]
+		const delta = (choice0?.delta || choice0 || {}) as Record<string, unknown>
+		const piece = typeof delta.content === "string" ? delta.content : ""
+		const think = typeof delta.reasoning_content === "string" ? delta.reasoning_content : ""
+		if (piece) {
+			text += piece
+			emit(piece, (v) => onDelta && onDelta(v))
+		}
+		if (think) {
+			thinking += think
+			if (ttftMs === null) ttftMs = Date.now() - started
+			if (onThinking) onThinking(think)
+			else if (onDelta) onDelta(think)
+		}
+		if (typeof choice0?.finish_reason === "string" && choice0.finish_reason) {
+			finishReason = choice0.finish_reason
+		}
+		usage = collectUsage(usage, parsed?.usage)
+		return false
+	}
+
+	try {
+		let streamDone = false
+		while (!streamDone) {
+			const { done, value } = await reader.read()
+			if (done) break
+			buffer += decoder.decode(value, { stream: true })
+			let nl = buffer.indexOf("\n")
+			while (nl !== -1) {
+				const line = buffer.slice(0, nl)
+				buffer = buffer.slice(nl + 1)
+				if (processLine(line)) {
+					streamDone = true
 					break
 				}
-				try {
-					const parsed = JSON.parse(payload)
-					const delta = parsed?.choices?.[0]?.delta || parsed?.choices?.[0] || {}
-					const piece = typeof delta.content === "string" ? delta.content : ""
-					const think = typeof delta.reasoning_content === "string" ? delta.reasoning_content : ""
-					if (piece) {
-						text += piece
-						emit(piece, (v) => onDelta && onDelta(v))
-					}
-					if (think) {
-						thinking += think
-						if (ttftMs === null) ttftMs = Date.now() - started
-						if (onThinking) onThinking(think)
-						else if (onDelta) onDelta(think)
-					}
-					if (parsed?.choices?.[0]?.finish_reason) finishReason = parsed.choices[0].finish_reason
-					usage = collectUsage(usage, parsed?.usage)
-				} catch {
-					/* keep-alive and non-JSON frames are ignored */
-				}
+				nl = buffer.indexOf("\n")
 			}
-			nl = buffer.indexOf("\n")
 		}
+		if (!streamDone) {
+			buffer += decoder.decode()
+			if (buffer.trim()) {
+				processLine(buffer)
+			}
+		}
+	} finally {
+		await reader.cancel().catch(() => {})
 	}
 
 	const kind = text.trim() ? "text" : thinking.trim() ? "thinking" : "empty"

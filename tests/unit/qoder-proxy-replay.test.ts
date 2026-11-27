@@ -118,4 +118,27 @@ describe("Qoder signed inference transport", () => {
 		})
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 	})
+
+	it("cancels upstream reader when first peeked frame is an upstream error", async () => {
+		const upstreamCancel = vi.fn().mockResolvedValue(undefined)
+		const enc = new TextEncoder()
+		const fetchMock = vi.fn(async () => {
+			const stream = new ReadableStream({
+				start(controller) {
+					controller.enqueue(
+						enc.encode(`data: ${JSON.stringify({ statusCodeValue: 500, body: "upstream boom" })}\n\n`),
+					)
+				},
+				cancel: upstreamCancel,
+			})
+			return new Response(stream, {
+				status: 200,
+				headers: { "Content-Type": "text/event-stream" },
+			})
+		})
+		const executor = await loadExecutor(fetchMock)
+		const result = await executor.execute({ ...request, signal: undefined })
+		expect(result.response.status).toBe(500)
+		expect(upstreamCancel).toHaveBeenCalled()
+	})
 })

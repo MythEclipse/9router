@@ -147,34 +147,52 @@ export default class TraeExecutor extends BaseExecutor {
 		if (signal) signal.addEventListener("abort", onAbort, { once: true })
 		try {
 			const res = await proxyAwareFetch(url, { method: "GET", headers, signal: ctrl.signal }, null)
-			if (!res.ok || !res.body) throw new Error(`[${res.status}] events stream failed`)
+			if (!res.ok || !res.body) {
+				await res.body?.cancel?.().catch(() => {})
+				throw new Error(`[${res.status}] events stream failed`)
+			}
 			const reader = res.body.getReader()
 			const decoder = new TextDecoder()
 			let buf = ""
 			let ev = null
-			for (;;) {
-				const { done, value } = await reader.read()
-				if (done) break
-				buf += decoder.decode(value, { stream: true })
-				let nl
-				while ((nl = buf.indexOf("\n")) >= 0) {
-					const line = buf.slice(0, nl).replace(/\r$/, "")
-					buf = buf.slice(nl + 1)
-					if (line.startsWith("event:")) ev = line.slice(6).trim()
-					else if (line.startsWith("data:")) {
-						const payload = line.slice(5).trim()
-						let data
-						try {
-							data = JSON.parse(payload)
-						} catch {
-							data = { _raw: payload }
-						}
-						if (onEvent(ev, data)) {
-							await reader.cancel().catch(() => {})
-							return
-						}
-					} else if (line === "") ev = null
+			const onCtrlAbort = () => {
+				void reader.cancel().catch(() => {})
+			}
+			ctrl.signal.addEventListener("abort", onCtrlAbort, { once: true })
+			if (ctrl.signal.aborted) onCtrlAbort()
+			const processLine = (rawLine) => {
+				const line = rawLine.replace(/\r$/, "")
+				if (line.startsWith("event:")) ev = line.slice(6).trim()
+				else if (line.startsWith("data:")) {
+					const payload = line.slice(5).trim()
+					let data
+					try {
+						data = JSON.parse(payload)
+					} catch {
+						data = { _raw: payload }
+					}
+					if (onEvent(ev, data)) return true
+				} else if (line === "") ev = null
+				return false
+			}
+			try {
+				for (;;) {
+					if (ctrl.signal.aborted) break
+					const { done, value } = await reader.read()
+					if (done) break
+					buf += decoder.decode(value, { stream: true })
+					let nl
+					while ((nl = buf.indexOf("\n")) >= 0) {
+						const line = buf.slice(0, nl)
+						buf = buf.slice(nl + 1)
+						if (processLine(line)) return
+					}
 				}
+				buf += decoder.decode()
+				if (buf.trim()) processLine(buf)
+			} finally {
+				ctrl.signal.removeEventListener("abort", onCtrlAbort)
+				await reader.cancel().catch(() => {})
 			}
 		} finally {
 			clearTimeout(timer)
@@ -227,9 +245,18 @@ export default class TraeExecutor extends BaseExecutor {
 
 		if (stream !== false) {
 			const enc = new TextEncoder()
+			let cancelled = false
+			const streamCtrl = new AbortController()
+			const onUpstreamAbort = () => streamCtrl.abort()
+			if (signal?.aborted) streamCtrl.abort()
+			else signal?.addEventListener("abort", onUpstreamAbort, { once: true })
+
 			const sse = new ReadableStream({
 				start: async (controller) => {
-					const emit = (obj) => controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`))
+					const emit = (obj) => {
+						if (cancelled) return
+						controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`))
+					}
 					emit({
 						id: responseId,
 						object: "chat.completion.chunk",
@@ -243,6 +270,7 @@ export default class TraeExecutor extends BaseExecutor {
 							session.sessionId,
 							session.messageId,
 							(ev, data) => {
+								if (cancelled) return true
 								if (ev === "error") {
 									errorEvent = data
 									return true
@@ -262,8 +290,9 @@ export default class TraeExecutor extends BaseExecutor {
 								}
 								return ev === "done"
 							},
-							signal,
+							streamCtrl.signal,
 						)
+						if (cancelled) return
 						if (errorEvent) {
 							emit({
 								id: responseId,
@@ -299,11 +328,26 @@ export default class TraeExecutor extends BaseExecutor {
 								})
 							}
 						}
-						controller.enqueue(enc.encode("data: [DONE]\n\n"))
-						controller.close()
+						if (!cancelled) {
+							controller.enqueue(enc.encode("data: [DONE]\n\n"))
+							controller.close()
+						}
 					} catch (err) {
-						controller.error(err)
+						if (!cancelled) {
+							try {
+								controller.error(err)
+							} catch {
+								/* already closed or cancelled */
+							}
+						}
+					} finally {
+						signal?.removeEventListener("abort", onUpstreamAbort)
 					}
+				},
+				cancel() {
+					cancelled = true
+					streamCtrl.abort()
+					signal?.removeEventListener("abort", onUpstreamAbort)
 				},
 			})
 			return {
