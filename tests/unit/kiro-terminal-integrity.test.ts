@@ -892,4 +892,78 @@ describe("Kiro terminal integrity recovery", () => {
 		expect(body).toContain("kiro_integrity_buffer_exceeded")
 		expect(body).not.toContain('"name":"read_file"')
 	})
+
+	it("streams normal responses live once past the short-prefix validation window", async () => {
+		const prefix = "Here is a detailed explanation that easily clears the initial validation gate. "
+		const upstream = controlledResponse()
+		upstream.enqueue(frame("assistantResponseEvent", { content: prefix }))
+		fetchMock.mockResolvedValueOnce(upstream.value)
+
+		const result = await execute()
+		const reader = result.response.body!.getReader()
+		const dec = new TextDecoder()
+
+		// First chunk arrives before upstream.close()!
+		let firstText = ""
+		while (!firstText.includes("initial validation gate")) {
+			const { done, value } = await reader.read()
+			if (done) break
+			firstText += dec.decode(value, { stream: true })
+		}
+		expect(firstText).toContain("initial validation gate")
+
+		// Subsequent chunk also arrives live before upstream.close()!
+		upstream.enqueue(frame("assistantResponseEvent", { content: "Live follow-up delta." }))
+		const nextRead = await reader.read()
+		expect(dec.decode(nextRead.value)).toContain("Live follow-up delta.")
+
+		upstream.close()
+		let rest = ""
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) break
+			rest += dec.decode(value, { stream: true })
+		}
+		expect(rest).toContain('"finish_reason":"stop"')
+		expect(rest).toContain("[DONE]")
+	})
+
+	it("streams prefix text live and appends trailing tool calls at turn end", async () => {
+		const prefix = "Here are the configuration details requested, opening the file to read it now. "
+		const upstream = controlledResponse()
+		upstream.enqueue(frame("assistantResponseEvent", { content: prefix }))
+		fetchMock.mockResolvedValueOnce(upstream.value)
+
+		const result = await execute()
+		const reader = result.response.body!.getReader()
+		const dec = new TextDecoder()
+
+		let streamed = ""
+		while (!streamed.includes("configuration details")) {
+			const { done, value } = await reader.read()
+			if (done) break
+			streamed += dec.decode(value, { stream: true })
+		}
+		expect(streamed).toContain("configuration details")
+
+		upstream.enqueue(
+			frame("toolUseEvent", {
+				toolUseId: "tool-after-stream",
+				name: "read_file",
+				input: { path: "README.md" },
+				stop: true,
+			}),
+		)
+		upstream.close()
+
+		let rest = ""
+		while (true) {
+			const { done, value } = await reader.read()
+			if (done) break
+			rest += dec.decode(value, { stream: true })
+		}
+		expect(rest).toContain('"name":"read_file"')
+		expect(rest).toContain('"finish_reason":"tool_calls"')
+		expect(rest).toContain("[DONE]")
+	})
 })

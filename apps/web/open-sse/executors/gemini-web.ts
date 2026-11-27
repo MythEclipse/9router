@@ -23,6 +23,7 @@ import { createHash } from "node:crypto"
 import type { ProxyOptions } from "../types.ts"
 import { formatProviderError } from "../utils/error.ts"
 import { proxyAwareFetch } from "../utils/proxyFetch.ts"
+import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.ts"
 import { BaseExecutor } from "./base.ts"
 import {
 	buildToolInstructions,
@@ -302,6 +303,29 @@ export function cleanGeminiText(text) {
 	return cleaned
 }
 
+function extractGeminiFrameParts(rawLine: string): { text: string; reasoning: string } | null {
+	const line = String(rawLine || "").trim()
+	if (!line || line === ")]}'" || /^\d+$/.test(line)) return null
+	if (!line.includes("wrb.fr")) return null
+	try {
+		const arr = JSON.parse(line)
+		const first = Array.isArray(arr) ? arr[0] : null
+		if (!Array.isArray(first) || first[0] !== "wrb.fr") return null
+		const payload = first[2]
+		if (typeof payload !== "string") return null
+		const inner = JSON.parse(payload)
+		const responseArray = inner?.[4]?.[0]?.[1]
+		const text = Array.isArray(responseArray)
+			? responseArray.filter((c) => typeof c === "string").join("")
+			: ""
+		const rawReasoning = inner?.[4]?.[0]?.[37]?.[0]?.[0]
+		const reasoning = typeof rawReasoning === "string" ? rawReasoning : ""
+		return { text, reasoning }
+	} catch {
+		return null
+	}
+}
+
 export function parseStreamResponse(raw) {
 	const lines = String(raw || "").split("\n")
 	let lastText = ""
@@ -493,6 +517,176 @@ export async function readGeminiStream(res: Response, externalSignal?: AbortSign
 	return buf
 }
 
+async function streamGeminiResponse(
+	res: Response,
+	modelId: string,
+	externalSignal?: AbortSignal,
+): Promise<{ ok: true; response: Response } | { ok: false; bytesReceived: number }> {
+	if (!res.body) return { ok: false, bytesReceived: 0 }
+
+	const reader = res.body.getReader()
+	const decoder = new TextDecoder()
+	const encoder = new TextEncoder()
+	const id = `chatcmpl-gwe-${Date.now()}`
+	const created = Math.floor(Date.now() / 1000)
+	const HARD_MS = 150000
+	const IDLE_MS = 30000
+	const t0 = Date.now()
+	let lastData = t0
+	let gotFirst = false
+	let bytesReceived = 0
+	let lineBuf = ""
+	let sentText = ""
+	let sentReasoning = ""
+	let sawEnd = false
+	let eof = false
+
+	const formatChunk = (delta: Record<string, unknown>, finishReason?: string) =>
+		encoder.encode(
+			`data: ${JSON.stringify({
+				id,
+				object: "chat.completion.chunk",
+				created,
+				model: modelId,
+				choices: [{ index: 0, delta, ...(finishReason ? { finish_reason: finishReason } : {}) }],
+			})}\n\n`,
+		)
+
+	const processText = (chunkText: string): Uint8Array[] => {
+		const out: Uint8Array[] = []
+		lineBuf += chunkText
+		let nl: number
+		while ((nl = lineBuf.indexOf("\n")) >= 0) {
+			const line = lineBuf.slice(0, nl)
+			lineBuf = lineBuf.slice(nl + 1)
+			if (END_FRAME_RE.test(line)) {
+				sawEnd = true
+				break
+			}
+			const parts = extractGeminiFrameParts(line)
+			if (!parts) continue
+			if (parts.reasoning && parts.reasoning.length > sentReasoning.length) {
+				const rDelta = parts.reasoning.startsWith(sentReasoning)
+					? parts.reasoning.slice(sentReasoning.length)
+					: parts.reasoning
+				if (rDelta) {
+					sentReasoning = parts.reasoning
+					out.push(formatChunk({ reasoning_content: rDelta }))
+				}
+			}
+			if (parts.text && parts.text.length > sentText.length) {
+				const tDelta = parts.text.startsWith(sentText) ? parts.text.slice(sentText.length) : parts.text
+				if (tDelta) {
+					sentText = parts.text
+					out.push(formatChunk({ content: tDelta }))
+				}
+			}
+		}
+		if (!sawEnd && END_FRAME_RE.test(lineBuf)) {
+			sawEnd = true
+		}
+		return out
+	}
+
+	const initialFrames: Uint8Array[] = []
+	try {
+		while (!sawEnd && initialFrames.length === 0) {
+			if (externalSignal?.aborted) break
+			if (Date.now() - t0 > HARD_MS) break
+			if (gotFirst && Date.now() - lastData > IDLE_MS) break
+			const r = await reader.read()
+			if (r.done) {
+				eof = true
+				const tail = decoder.decode()
+				if (tail) {
+					bytesReceived += tail.length
+					initialFrames.push(...processText(tail + "\n"))
+				} else if (lineBuf) {
+					initialFrames.push(...processText("\n"))
+				}
+				break
+			}
+			gotFirst = true
+			lastData = Date.now()
+			const decoded = decoder.decode(r.value, { stream: true })
+			bytesReceived += decoded.length
+			initialFrames.push(...processText(decoded))
+		}
+	} catch {
+		eof = true
+	}
+
+	if (initialFrames.length === 0) {
+		await reader.cancel().catch(() => {})
+		return { ok: false, bytesReceived }
+	}
+
+	let initialIndex = 0
+	let closed = false
+	const finish = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+		if (closed) return
+		closed = true
+		controller.enqueue(formatChunk({}, "stop"))
+		controller.enqueue(encoder.encode(SSE_DONE))
+		controller.close()
+		reader.cancel().catch(() => {})
+	}
+
+	const readable = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			if (initialIndex < initialFrames.length) {
+				while (initialIndex < initialFrames.length) {
+					controller.enqueue(initialFrames[initialIndex++])
+				}
+				if (sawEnd || eof) finish(controller)
+				return
+			}
+			if (sawEnd || eof) {
+				finish(controller)
+				return
+			}
+			try {
+				while (!sawEnd) {
+					if (externalSignal?.aborted || Date.now() - t0 > HARD_MS || Date.now() - lastData > IDLE_MS) {
+						eof = true
+						break
+					}
+					const r = await reader.read()
+					if (r.done) {
+						eof = true
+						const tail = decoder.decode()
+						const tailFrames = tail ? processText(tail + "\n") : lineBuf ? processText("\n") : []
+						for (const f of tailFrames) controller.enqueue(f)
+						break
+					}
+					lastData = Date.now()
+					const frames = processText(decoder.decode(r.value, { stream: true }))
+					if (frames.length > 0) {
+						for (const f of frames) controller.enqueue(f)
+						if (sawEnd) finish(controller)
+						return
+					}
+				}
+			} catch {
+				eof = true
+			}
+			finish(controller)
+		},
+		cancel() {
+			closed = true
+			reader.cancel().catch(() => {})
+		},
+	})
+
+	return {
+		ok: true,
+		response: new Response(readable, {
+			status: 200,
+			headers: { ...SSE_HEADERS_NO_BUFFER },
+		}),
+	}
+}
+
 export class GeminiWebExecutor extends BaseExecutor {
 	constructor() {
 		super("gemini-web", { baseUrl: GEMINI_URL })
@@ -642,6 +836,29 @@ export class GeminiWebExecutor extends BaseExecutor {
 			log?.error?.("GEMINI-WEB", `Upstream HTTP ${upstream.status}`)
 			return {
 				response: errorResponse(upstream.status, `Gemini error: ${errText.slice(0, 300)}`),
+				url: GEMINI_URL,
+				headers: {},
+				transformedBody: body,
+			}
+		}
+
+		if (stream && !toolMode) {
+			const streamed = await streamGeminiResponse(upstream, modelId, signal)
+			if (streamed.ok === false) {
+				const bytes = streamed.bytesReceived
+				log?.error?.("GEMINI-WEB", `Empty upstream body (${bytes} bytes) for ${modelId}`)
+				return {
+					response: errorResponse(
+						502,
+						`Gemini returned no content for ${modelId} (${bytes} bytes received). The web endpoint is slow from here - retry, or use a model with a shorter queue.`,
+					),
+					url: GEMINI_URL,
+					headers: {},
+					transformedBody: body,
+				}
+			}
+			return {
+				response: streamed.response,
 				url: GEMINI_URL,
 				headers: {},
 				transformedBody: body,

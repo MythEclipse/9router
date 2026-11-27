@@ -9,6 +9,7 @@ export const KIRO_SERVICE_REGIONS = {
 }
 export const KIRO_REPAIR_HEARTBEAT_MS = 10_000
 export const KIRO_SHORT_FINAL_MAX_CHARS = 800
+export const KIRO_STREAM_HOLD_MIN_CHARS = 48
 export const EVENTSTREAM_MAX_MESSAGE_BYTES = AWS_EVENTSTREAM.maxMessageBytes
 export const EVENTSTREAM_MAX_HEADERS_BYTES = AWS_EVENTSTREAM.maxHeadersBytes
 export const KIRO_EVENT_TYPES = new Set([
@@ -286,6 +287,100 @@ export function inspectSSEChunk(chunk, state) {
 			/* a malformed SSE line is diagnosed by the transformer */
 		}
 	}
+}
+
+function isPotentialShortFutureAction(text: string): boolean {
+	const trimmed = text.trim().replaceAll("’", "'")
+	if (!trimmed) return false
+	if (trimmed.length > KIRO_SHORT_FINAL_MAX_CHARS) return false
+	if (trimmed.startsWith("目前證據顯示")) return true
+	if (trimmed.length < 24) return true
+	return SHORT_FUTURE_ACTION.test(trimmed)
+}
+
+export function canCommitKiroStreamPrefix(output: {
+	content: string
+	reasoning: string
+	hasToolCalls: boolean
+	error: unknown
+}): boolean {
+	if (output.error) return false
+	const content = output.content.trim()
+	const reasoning = output.reasoning.trim()
+	if (content.length > 0) {
+		if (isEllipsisOnly(content)) return false
+		if (isPotentialShortFutureAction(content)) return false
+		return content.length >= KIRO_STREAM_HOLD_MIN_CHARS
+	}
+	if (reasoning.length > 0) {
+		if (isEllipsisOnly(reasoning)) return false
+		return reasoning.length >= KIRO_STREAM_HOLD_MIN_CHARS
+	}
+	return false
+}
+
+export function isTerminalOrToolSSEFrame(frameText: string): boolean {
+	const lines = frameText.split("\n")
+	for (const rawLine of lines) {
+		const line = rawLine.trim()
+		if (!line.startsWith("data:")) continue
+		const data = line.slice(5).trim()
+		if (!data) continue
+		if (data === "[DONE]") return true
+		try {
+			const event = JSON.parse(data)
+			if (event.error || event.usage) return true
+			for (const choice of event.choices || []) {
+				if (choice.finish_reason != null) return true
+				if (choice.delta?.tool_calls?.length) return true
+			}
+		} catch {
+			return true
+		}
+	}
+	return false
+}
+
+export function partitionKiroSSEText(
+	incomingText: string,
+	pendingTail = "",
+): { contentText: string; terminalChunks: Uint8Array[]; tail: string } {
+	const combined = pendingTail + incomingText
+	const parts = combined.split("\n\n")
+	const tail = parts.pop() ?? ""
+	let contentText = ""
+	const terminalChunks: Uint8Array[] = []
+	for (const part of parts) {
+		if (!part) continue
+		const frameText = `${part}\n\n`
+		if (isTerminalOrToolSSEFrame(frameText)) {
+			terminalChunks.push(encoder.encode(frameText))
+		} else {
+			contentText += frameText
+		}
+	}
+	return { contentText, terminalChunks, tail }
+}
+
+export function extractTerminalAndToolSSE(bytes: Uint8Array): Uint8Array {
+	const text = decoder.decode(bytes)
+	const { terminalChunks, tail } = partitionKiroSSEText(text, "")
+	if (tail.trim()) {
+		const frameText = tail.endsWith("\n\n") ? tail : `${tail}\n\n`
+		if (isTerminalOrToolSSEFrame(frameText)) {
+			terminalChunks.push(encoder.encode(frameText))
+		}
+	}
+	const total = terminalChunks.reduce((sum, c) => sum + c.byteLength, 0)
+	if (total > 0) return concatChunks(terminalChunks, total)
+	return encoder.encode(
+		`data: ${JSON.stringify({
+			id: `chatcmpl-kiro-${Date.now()}`,
+			object: "chat.completion.chunk",
+			created: Math.floor(Date.now() / 1000),
+			choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+		})}\n\ndata: [DONE]\n\n`,
+	)
 }
 
 /**

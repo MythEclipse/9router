@@ -24,14 +24,17 @@ import { BaseExecutor } from "./base.ts"
 
 import {
 	appendRepairInstruction,
+	canCommitKiroStreamPrefix,
 	concatChunks,
 	encoder,
 	encodeSSEError,
 	envPositiveInt,
+	extractTerminalAndToolSSE,
 	inspectSSEChunk,
 	isEllipsisOnly,
 	isShortFutureAction,
 	makeAbortError,
+	partitionKiroSSEText,
 	readResponsePrefix,
 	readWithTimeout,
 } from "./kiroStream.ts"
@@ -351,9 +354,14 @@ export class KiroExecutor extends BaseExecutor {
 						stallTimeoutMs,
 						repairEnabled,
 						requestBody: args.body,
+						onCommitChunk: (chunk) => {
+							if (!open || !chunk?.byteLength) return
+							clearInterval(heartbeatTimer)
+							controller.enqueue(chunk)
+						},
 					})
 					if (abortController.signal.aborted) throw makeAbortError(abortController.signal.reason)
-					controller.enqueue(bytes)
+					if (bytes?.byteLength) controller.enqueue(bytes)
 					controller.close()
 				} catch (error) {
 					if (open && error.name === "AbortError") {
@@ -401,6 +409,9 @@ export class KiroExecutor extends BaseExecutor {
 		if (first.kind === "invalid_tool" && !options.repairEnabled) {
 			return encodeSSEError("invalid_kiro_tool_call", first.message, first.diagnostics)
 		}
+		if (first.committed && first.kind !== "invalid_tool") {
+			return this.integrityFailureSSE(first)
+		}
 
 		const repairKind = ["ellipsis", "short_final", "invalid_tool"].includes(first.kind)
 			? first.kind
@@ -436,10 +447,12 @@ export class KiroExecutor extends BaseExecutor {
 		const second = await this.readRecoverableIntegrityAttempt(
 			retry.response,
 			args.model,
-			{ ...options, requestBody: args.body },
+			{ ...options, onCommitChunk: undefined, requestBody: args.body },
 			"retry",
 		)
-		if (second.kind === "complete") return second.bytes
+		if (second.kind === "complete") {
+			return first.committed ? extractTerminalAndToolSSE(second.bytes) : second.bytes
+		}
 		if (second.kind === "terminal_stop" || second.kind === "upstream_error") {
 			return this.integrityFailureSSE(second)
 		}
@@ -484,6 +497,7 @@ export class KiroExecutor extends BaseExecutor {
 			if (error.name === "AbortError") throw error
 			return {
 				kind: "missing_terminal",
+				committed: false,
 				message: error.message || "Kiro transport read failed",
 				diagnostics: {
 					attempt,
@@ -510,8 +524,12 @@ export class KiroExecutor extends BaseExecutor {
 		})
 		const reader = transformed.body.getReader()
 		const chunks = []
+		const heldTerminalChunks = []
 		let totalBytes = 0
 		let sawChunk = false
+		let committed = false
+		let sseTail = ""
+		const sseDecoder = new TextDecoder()
 		const output = { content: "", reasoning: "", hasToolCalls: false, error: null }
 
 		try {
@@ -531,16 +549,47 @@ export class KiroExecutor extends BaseExecutor {
 					await reader.cancel("kiro_integrity_buffer_exceeded").catch(() => {})
 					return {
 						kind: "terminal_stop",
+						committed,
 						message: `Kiro integrity buffer exceeded ${options.maxBytes} bytes`,
 						diagnostics: { terminal_provenance: "integrity_buffer_exceeded" },
 					}
 				}
-				chunks.push(value)
 				inspectSSEChunk(value, output)
+				if (!committed) {
+					chunks.push(value)
+					if (typeof options.onCommitChunk === "function" && canCommitKiroStreamPrefix(output)) {
+						committed = true
+						const bufferedText = sseDecoder.decode(concatChunks(chunks, totalBytes), {
+							stream: true,
+						})
+						chunks.length = 0
+						const { contentText, terminalChunks, tail } = partitionKiroSSEText(bufferedText, sseTail)
+						sseTail = tail
+						if (contentText) options.onCommitChunk(encoder.encode(contentText))
+						if (terminalChunks.length) heldTerminalChunks.push(...terminalChunks)
+					}
+				} else {
+					const decoded = sseDecoder.decode(value, { stream: true })
+					const { contentText, terminalChunks, tail } = partitionKiroSSEText(decoded, sseTail)
+					sseTail = tail
+					if (contentText) options.onCommitChunk(encoder.encode(contentText))
+					if (terminalChunks.length) heldTerminalChunks.push(...terminalChunks)
+				}
 			}
 		} catch (error) {
 			await reader.cancel(error.message).catch(() => {})
 			throw error
+		}
+
+		if (committed) {
+			const remaining = sseTail + sseDecoder.decode()
+			if (remaining.trim()) {
+				const normalized = remaining.endsWith("\n\n") ? remaining : `${remaining}\n\n`
+				const { contentText, terminalChunks, tail } = partitionKiroSSEText(normalized, "")
+				if (contentText) options.onCommitChunk(encoder.encode(contentText))
+				if (terminalChunks.length) heldTerminalChunks.push(...terminalChunks)
+				if (tail.trim()) heldTerminalChunks.push(encoder.encode(tail))
+			}
 		}
 
 		const safeDiagnostics = {
@@ -556,7 +605,7 @@ export class KiroExecutor extends BaseExecutor {
 		if (safeDiagnostics.stop_disposition === "retryable_protocol_failure") {
 			const kind =
 				safeDiagnostics.terminal_provenance === "invalid_tool_call" ? "invalid_tool" : "retryable_stop"
-			return { kind, message: output.error?.message, diagnostics: safeDiagnostics }
+			return { kind, committed, message: output.error?.message, diagnostics: safeDiagnostics }
 		}
 		if (
 			safeDiagnostics.stop_disposition === "terminal_incomplete" ||
@@ -571,23 +620,42 @@ export class KiroExecutor extends BaseExecutor {
 						: ["metadata_stop_reason", "message_stop_event"].includes(safeDiagnostics.terminal_provenance)
 							? "terminal_stop"
 							: "missing_terminal"
-			return { kind, message: output.error?.message, diagnostics: safeDiagnostics }
+			return { kind, committed, message: output.error?.message, diagnostics: safeDiagnostics }
 		}
 		if (output.error) {
-			return { kind: "missing_terminal", message: output.error.message, diagnostics: safeDiagnostics }
+			return {
+				kind: "missing_terminal",
+				committed,
+				message: output.error.message,
+				diagnostics: safeDiagnostics,
+			}
 		}
-		if (!output.hasToolCalls) {
+		if (!committed && !output.hasToolCalls) {
 			if (
 				isEllipsisOnly(output.content) ||
 				(!output.content.trim() && isEllipsisOnly(output.reasoning))
 			) {
-				return { kind: "ellipsis", diagnostics: safeDiagnostics }
+				return { kind: "ellipsis", committed: false, diagnostics: safeDiagnostics }
 			}
 			if (isShortFutureAction(output.content)) {
-				return { kind: "short_final", diagnostics: safeDiagnostics }
+				return { kind: "short_final", committed: false, diagnostics: safeDiagnostics }
 			}
 		}
-		return { kind: "complete", bytes: concatChunks(chunks, totalBytes), diagnostics: safeDiagnostics }
+		if (committed) {
+			const terminalTotal = heldTerminalChunks.reduce((sum, c) => sum + c.byteLength, 0)
+			return {
+				kind: "complete",
+				committed: true,
+				bytes: concatChunks(heldTerminalChunks, terminalTotal),
+				diagnostics: safeDiagnostics,
+			}
+		}
+		return {
+			kind: "complete",
+			committed: false,
+			bytes: concatChunks(chunks, totalBytes),
+			diagnostics: safeDiagnostics,
+		}
 	}
 
 	transformEventStreamToSSE(response, model, options) {
