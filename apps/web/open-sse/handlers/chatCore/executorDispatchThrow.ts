@@ -42,7 +42,7 @@ export async function executorThrowResult(
 			model: trackedModel,
 			provider,
 			connectionId,
-			status: `FAILED ${effectiveStatus}`,
+			status: isClientError ? `SKIPPED ${effectiveStatus}` : `FAILED ${effectiveStatus}`,
 			requestedModel: model,
 		}).catch(() => {})
 		saveRequestDetail(
@@ -61,18 +61,20 @@ export async function executorThrowResult(
 					thinking: null,
 				},
 				pxpipe: pxpipeSummary,
-				status: "error",
+				status: isClientError ? "skipped" : "error",
 			}),
 		).catch(() => {})
-		saveFailedUsage({
-			provider,
-			model,
-			requestedModel,
-			connectionId,
-			apiKey,
-			endpoint: clientRawRequest?.endpoint,
-			statusCode: effectiveStatus,
-		})
+		if (!isClientError) {
+			saveFailedUsage({
+				provider,
+				model,
+				requestedModel,
+				connectionId,
+				apiKey,
+				endpoint: clientRawRequest?.endpoint,
+				statusCode: effectiveStatus,
+			})
+		}
 
 		if (error.name === "AbortError") {
 			streamController.handleError(error)
@@ -82,26 +84,35 @@ export async function executorThrowResult(
 			} as ExecutorDispatchResult
 		}
 		const errMsg = formatProviderError(error, provider, model, effectiveStatus)
-		if (log?.errorLine) {
-			log.errorLine(
-				reqTag,
-				"✗",
-				`ERROR ${effectiveStatus} · ${provider}/${model} · ${Date.now() - requestStartTime}ms\n    ${errMsg}${error.stack ? `\n    ${error.stack}` : ""}`,
-			)
-		}
-		try {
-			const { recordErrorLog } = await import("@/lib/localDb")
-			recordErrorLog({
-				provider,
-				model,
-				endpoint: clientRawRequest?.endpoint || "chat",
-				statusCode: effectiveStatus,
-				errorMessage: errMsg,
-				errorType: "executor_error",
-				stack: error.stack || "",
-			})
-		} catch {
-			/* fail open */
+		if (isClientError) {
+			const skipMsg = `SKIPPED ${effectiveStatus} · ${provider}/${model} · ${Date.now() - requestStartTime}ms · ${error.message || errMsg}`
+			if (log?.line) {
+				log.line(reqTag, "⏭️", skipMsg)
+			} else if (log?.errorLine) {
+				log.errorLine(reqTag, "⏭️", skipMsg)
+			}
+		} else {
+			if (log?.errorLine) {
+				log.errorLine(
+					reqTag,
+					"✗",
+					`ERROR ${effectiveStatus} · ${provider}/${model} · ${Date.now() - requestStartTime}ms\n    ${errMsg}${error.stack ? `\n    ${error.stack}` : ""}`,
+				)
+			}
+			try {
+				const { recordErrorLog } = await import("@/lib/localDb")
+				recordErrorLog({
+					provider,
+					model,
+					endpoint: clientRawRequest?.endpoint || "chat",
+					statusCode: effectiveStatus,
+					errorMessage: errMsg,
+					errorType: "executor_error",
+					stack: error.stack || "",
+				})
+			} catch {
+				/* fail open */
+			}
 		}
 		const isHideError = Boolean(hideError)
 		if (isClientError) {

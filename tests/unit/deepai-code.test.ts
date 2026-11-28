@@ -8,7 +8,7 @@
  *    `instructions`, are answered 400 "This request is not one DeepAI Code sends."
  */
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { DefaultExecutor } from "../../apps/web/open-sse/executors/default.js"
 import { PROVIDER_CAPABILITIES } from "../../apps/web/open-sse/providers/capabilities.js"
 import DeepaiCode from "../../apps/web/open-sse/providers/registry/deepai-code.js"
@@ -367,5 +367,51 @@ describe("executor wiring", () => {
 		expect(headers["X-DeepAI-Code-Machine"]).toMatch(HEX64)
 		expect(headers.Authorization).toBeUndefined()
 		expect(headers["Content-Type"]).toBe("application/json")
+	})
+
+	it("logs a clean SKIPPED 400 line without stack trace or errorLine on DeepAiCodeContextError", async () => {
+		const { executorThrowResult } = await import(
+			"../../apps/web/open-sse/handlers/chatCore/executorDispatchThrow.js"
+		)
+		const line = vi.fn()
+		const errorLine = vi.fn()
+		const err = new DeepAiCodeContextError(
+			"Prompt is ~51333 tokens, but DeepAI Code only answers up to 50000.",
+		)
+
+		const outcome = await executorThrowResult(
+			{
+				executor: null,
+				provider: "deepai-code",
+				model: "gpt-6-luna",
+				trackedModel: "deepai-code/gpt-6-luna",
+				translatedBody: {},
+				stream: true,
+				credentials: {},
+				sessionSeed: "s1",
+				clientTool: null,
+				proxyOptions: {},
+				providerOverrides: null,
+				targetFormat: "openai",
+				reqLogger: { logError: vi.fn() },
+				reqTag: "🔵",
+				log: { line, errorLine },
+				requestStartTime: Date.now(),
+				body: {},
+				pxpipeSummary: null,
+				clientRequestedStreaming: true,
+				streamController: { signal: new AbortController().signal, handleError: vi.fn() },
+			} as any,
+			err,
+		)
+
+		expect(outcome.kind).toBe("return")
+		expect((outcome as any).result.status).toBe(400)
+		expect(errorLine).not.toHaveBeenCalled()
+		expect(line).toHaveBeenCalledTimes(1)
+		expect(line.mock.calls[0][1]).toBe("⏭️")
+		expect(line.mock.calls[0][2]).toMatch(/^SKIPPED 400 · deepai-code\/gpt-6-luna · \d+ms · Prompt/)
+		expect(line.mock.calls[0][2]).not.toContain("DeepAiCodeContextError:")
+		expect(line.mock.calls[0][2]).not.toContain("\n    at ")
 	})
 })
