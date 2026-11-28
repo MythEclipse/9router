@@ -282,6 +282,41 @@ export function findConnectionQuotaBlock(
 	return findExhaustedQuotaWindow(observation.quotas, model, now)
 }
 
+/**
+ * Effective remaining quota percentage (0–100) for `connectionId` on `model`, or `null` when
+ * no usable reading is cached.
+ *
+ * Pooled rows (interchangeable credit pools) contribute the highest remaining pool; hard rows
+ * contribute the tightest constraint. The overall score is the minimum of the two so an account
+ * about to hit a 5h or weekly cap ranks behind one with headroom.
+ */
+export function getConnectionRemainingQuotaPct(
+	connectionId: string | null | undefined,
+	model: string | null | undefined,
+): number | null {
+	const observation = getQuotaObservation(connectionId)
+	if (!observation) return null
+
+	let pooledMax: number | null = null
+	let hardMin: number | null = null
+
+	for (const [key, row] of Object.entries(observation.quotas)) {
+		if (!row || typeof row !== "object" || row.unlimited === true) continue
+		if (model && !rowAppliesToModel(rowText(key, row), model)) continue
+		const pct = rowRemainingPercentage(row)
+		if (pct === null) continue
+		const clamped = Math.max(0, Math.min(100, pct))
+		if (row.pooled === true) {
+			if (pooledMax === null || clamped > pooledMax) pooledMax = clamped
+		} else {
+			if (hardMin === null || clamped < hardMin) hardMin = clamped
+		}
+	}
+
+	if (pooledMax !== null && hardMin !== null) return Math.min(pooledMax, hardMin)
+	return hardMin ?? pooledMax
+}
+
 /** Drop a connection's observation (tests, and a connection that was re-authorized). */
 export function forgetQuotaObservation(connectionId: string | null | undefined): void {
 	if (connectionId) observations.delete(connectionId)

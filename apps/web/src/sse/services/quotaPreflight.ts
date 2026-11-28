@@ -28,6 +28,8 @@ import { primeAntigravityQuotaCache } from "./antigravityQuota.ts"
 const REFRESH_TTL_MS = 5 * 60_000
 /** A quota read may not delay a request for longer than this. */
 const FETCH_TIMEOUT_MS = 2_500
+/** Max simultaneous cold quota reads so many-account providers do not burst upstream. */
+const COLD_PREFLIGHT_CONCURRENCY = 8
 
 const lastAttemptAt = new Map<string, number>()
 const inflight = new Map<string, Promise<void>>()
@@ -52,7 +54,16 @@ function proxyOptionsOf(config: Record<string, unknown>): Record<string, unknown
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-	return Promise.race([promise, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))])
+	let timer: ReturnType<typeof setTimeout> | undefined
+	return Promise.race([
+		promise.finally(() => {
+			if (timer !== undefined) clearTimeout(timer)
+		}),
+		new Promise<null>((resolve) => {
+			timer = setTimeout(() => resolve(null), ms)
+			if (typeof timer === "object" && typeof timer.unref === "function") timer.unref()
+		}),
+	])
 }
 
 /**
@@ -120,27 +131,40 @@ export async function observeConnectionQuota(
 /**
  * Make sure every candidate connection has a quota observation.
  *
- * Connections that have never been observed are read and awaited — selection is blind without
- * them. Connections with a stale observation are refreshed in the background, so the request
- * uses what we already know instead of waiting for a fresh number.
+ * Connections that have never been observed are read and awaited (bounded by
+ * `COLD_PREFLIGHT_CONCURRENCY` so many-account providers never stampede upstream) — selection is
+ * blind without them. Connections with a stale observation are refreshed in the background, so
+ * the request uses what we already know instead of waiting for a fresh number.
  */
 export async function ensureQuotaObservations(
 	connections: readonly QuotaConnection[],
+	options: { skipConnectionIds?: ReadonlySet<string> } = {},
 ): Promise<void> {
 	if (!connections?.length) return
 
-	const cold: Promise<void>[] = []
+	const skipIds = options.skipConnectionIds
+	const cold: QuotaConnection[] = []
 	for (const connection of connections) {
 		if (!connection?.id || !connection.provider || !supportsUsage(connection.provider)) continue
+		if (skipIds?.has(connection.id)) continue
 		if (getQuotaObservation(connection.id)) {
 			// Warm: refresh without holding up the request.
 			void observeConnectionQuota(connection)
 			continue
 		}
-		cold.push(observeConnectionQuota(connection))
+		cold.push(connection)
 	}
 	if (cold.length === 0) return
-	await Promise.all(cold)
+
+	const limit = Math.min(COLD_PREFLIGHT_CONCURRENCY, cold.length)
+	let cursor = 0
+	const workers = Array.from({ length: limit }, async () => {
+		while (cursor < cold.length) {
+			const idx = cursor++
+			await observeConnectionQuota(cold[idx])
+		}
+	})
+	await Promise.all(workers)
 }
 
 /** Forget the throttle state for a connection (tests, and after re-authorization). */

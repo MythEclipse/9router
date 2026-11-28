@@ -69,6 +69,22 @@ export function getRotatedModels(models, comboName, strategy, stickyLimit = 1) {
 }
 
 /**
+ * Advance round-robin rotation past a dead head model so stickyLimit > 1 does
+ * not keep pinning an exhausted/unavailable model on subsequent requests.
+ */
+export function advanceComboRotation(comboName, modelCount) {
+	if (!comboName || !Number.isFinite(modelCount) || modelCount <= 1) return
+	const existing = comboRotationState.get(comboName)
+	if (!existing || typeof existing !== "object") return
+	// If consecutiveUseCount === 0, getRotatedModels already advanced index for the next call.
+	if (existing.consecutiveUseCount === 0) return
+	comboRotationState.set(comboName, {
+		index: (existing.index + 1) % modelCount,
+		consecutiveUseCount: 0,
+	})
+}
+
+/**
  * Reset in-memory rotation state when combo/settings change
  * @param {string} [comboName] - Combo name to reset; omit to clear all
  */

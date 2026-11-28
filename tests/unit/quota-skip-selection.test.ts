@@ -177,4 +177,27 @@ describe("account rotation skips a quota-exhausted account", () => {
 			vi.useRealTimers()
 		}
 	})
+
+	it("prefers an account with higher remaining quota within the same priority tier", async () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(NOW)
+		try {
+			mocks.getProviderConnections.mockResolvedValue([
+				{ id: "cb-low", email: "low@example.com", isActive: true, priority: 1 },
+				{ id: "cb-high", email: "high@example.com", isActive: true, priority: 1 },
+			])
+			primeQuotaObservation("cb-low", "codebuddy-cn", {
+				"5h": { used: 38, total: 40, remainingPercentage: 5, resetAt: IN_AN_HOUR },
+			})
+			primeQuotaObservation("cb-high", "codebuddy-cn", {
+				"5h": { used: 4, total: 40, remainingPercentage: 90, resetAt: IN_AN_HOUR },
+			})
+
+			await expect(
+				getProviderCredentials("codebuddy-cn", null, "claude-sonnet-5-5"),
+			).resolves.toMatchObject({ connectionId: "cb-high" })
+		} finally {
+			vi.useRealTimers()
+		}
+	})
 })

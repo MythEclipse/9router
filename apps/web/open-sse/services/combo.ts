@@ -14,7 +14,7 @@ import {
 	reportEmptyResponse,
 	sleepAbortable,
 } from "./combo-response.ts"
-import { getRotatedModels, resetComboRotation } from "./combo-rotation.ts"
+import { advanceComboRotation, getRotatedModels, resetComboRotation } from "./combo-rotation.ts"
 import { resolveSmartRotation } from "./combo-smart.ts"
 import { isNoRetryFinish, peekStreamForContent, reconstructStream } from "./emptyFailover.ts"
 import { parseModel } from "./model.ts"
@@ -220,12 +220,24 @@ export async function handleComboChat({
 				continue
 			}
 
+			// Skip cooldown sleep when all accounts for this member were already skipped
+			// locally (noCredentialsOutcome returns 503 with retryAfter) or had no credentials.
+			const isLocalExhaustion =
+				Boolean(retryAfter) || /no credentials|all accounts unavailable/i.test(errorText)
+
+			// If round-robin head failed at the account/provider level (not request-scoped),
+			// advance the cursor so stickyLimit > 1 does not pin a dead model on the next request.
+			if (comboStrategy === "round-robin" && i === 0) {
+				advanceComboRotation(comboName, rotatedModels.length)
+			}
+
 			// For transient errors (503/502/504), wait for cooldown before falling through
 			// so a briefly-overloaded provider gets a chance to recover rather than being
 			// skipped immediately (fixes: combo falls through on transient 503).
 			// The wait is abortable: a client that hangs up mid-cooldown should not keep
 			// this loop parked for the full delay.
 			const isTransient =
+				!isLocalExhaustion &&
 				cooldownMs > 0 &&
 				cooldownMs <= 5000 &&
 				(result.status === 503 || result.status === 502 || result.status === 504)

@@ -111,6 +111,42 @@ describe("ensureQuotaObservations", () => {
 		// The second read is in flight, not awaited — the call is still made.
 		expect(mocks.getUsageForProvider).toHaveBeenCalledTimes(2)
 	})
+
+	it("bounds cold preflight concurrency when a provider has many accounts", async () => {
+		let active = 0
+		let peak = 0
+		mocks.getUsageForProvider.mockImplementation(async () => {
+			active += 1
+			peak = Math.max(peak, active)
+			await new Promise((r) => setTimeout(r, 10))
+			active -= 1
+			return { quotas: SPENT }
+		})
+
+		const connections = Array.from({ length: 20 }, (_, i) => ({
+			id: `cb-${i}`,
+			provider: "codebuddy-cn",
+			accessToken: "t",
+		}))
+		await ensureQuotaObservations(connections)
+
+		expect(mocks.getUsageForProvider).toHaveBeenCalledTimes(20)
+		expect(peak).toBeLessThanOrEqual(8)
+	})
+
+	it("skips excluded connections during cold preflight", async () => {
+		await ensureQuotaObservations(
+			[
+				{ id: "cb-skip", provider: "codebuddy-cn", accessToken: "t" },
+				{ id: "cb-keep", provider: "codebuddy-cn", accessToken: "t" },
+			],
+			{ skipConnectionIds: new Set(["cb-skip"]) },
+		)
+
+		expect(mocks.getUsageForProvider).toHaveBeenCalledTimes(1)
+		expect(findConnectionQuotaBlock("cb-skip", "claude-sonnet-5-5")).toBeNull()
+		expect(findConnectionQuotaBlock("cb-keep", "claude-sonnet-5-5")).not.toBeNull()
+	})
 })
 
 describe("observeConnectionQuota", () => {

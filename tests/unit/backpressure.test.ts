@@ -198,4 +198,30 @@ describe("makeAdmissionGate", () => {
 		releaseB()
 		expect(gate.snapshot().inFlight).toBe(0)
 	})
+
+	it("evicts an aborted waiter from the queue so live callers are not refused", async () => {
+		const gate = makeAdmissionGate({ concurrency: 1, queueCap: 1 })
+		const releaseFirst = await gate.acquire()
+
+		const ac = new AbortController()
+		const abortedWaiter = gate.acquire(ac.signal)
+		expect(gate.snapshot().waiting).toBe(1)
+
+		ac.abort()
+		await expect(abortedWaiter).rejects.toMatchObject({ name: "AbortError" })
+		expect(gate.snapshot().waiting).toBe(0)
+
+		// The queue slot is free again for a live caller.
+		let secondEntered = false
+		const liveWaiter = gate.acquire().then((releaseSecond) => {
+			secondEntered = true
+			releaseSecond()
+		})
+		expect(gate.snapshot().waiting).toBe(1)
+
+		releaseFirst()
+		await liveWaiter
+		expect(secondEntered).toBe(true)
+		expect(gate.snapshot().inFlight).toBe(0)
+	})
 })

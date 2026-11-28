@@ -117,6 +117,10 @@ export async function withAdmission(
 	handler: () => Promise<Response>,
 	signal?: AbortSignal,
 ): Promise<Response> {
+	if (signal?.aborted) {
+		return new Response(null, { status: HTTP_STATUS.CLIENT_CLOSED_REQUEST })
+	}
+
 	// Imported here, not at module scope: this wrapper is loaded by every `/v1` route, and a
 	// static import would drag the whole use-case graph (and the database handle) into any
 	// module that merely mentions the route — a test harness included.
@@ -125,8 +129,11 @@ export async function withAdmission(
 
 	let releaseSlot: () => void
 	try {
-		releaseSlot = await gate.acquire()
+		releaseSlot = await gate.acquire(signal)
 	} catch (error) {
+		if (error instanceof Error && error.name === "AbortError") {
+			return new Response(null, { status: HTTP_STATUS.CLIENT_CLOSED_REQUEST })
+		}
 		if (error instanceof AppError) {
 			const data = (error.data ?? {}) as { retryAfterSeconds?: number }
 			return tooBusy(data.retryAfterSeconds ?? 1, error.message)

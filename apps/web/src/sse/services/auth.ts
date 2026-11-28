@@ -12,7 +12,11 @@ import {
 } from "open-sse/services/accountFallback"
 import { rankConnectionsByHealth } from "open-sse/services/connectionHealth"
 import { modelIdSpellings } from "open-sse/services/model"
-import { findConnectionQuotaBlock } from "open-sse/services/quotaExhaustion"
+import {
+	findConnectionQuotaBlock,
+	getConnectionRemainingQuotaPct,
+} from "open-sse/services/quotaExhaustion"
+import { supportsUsage } from "open-sse/services/usage"
 import {
 	getProviderConnections,
 	getProxyPools,
@@ -154,22 +158,35 @@ export async function getProviderCredentials(
 	} = {},
 ): Promise<ProviderCredentials | null> {
 	// Normalize to Set for consistent handling
-	const excludeSet =
+	const excludeSet: Set<string> =
 		excludeConnectionIds instanceof Set
 			? excludeConnectionIds
 			: excludeConnectionIds
-				? new Set([excludeConnectionIds])
-				: new Set()
+				? new Set<string>([excludeConnectionIds])
+				: new Set<string>()
 	const preferredConnectionId = options?.preferredConnectionId || null
 	const requestedModel = options?.requestedModel || model
+	const providerId = resolveProviderId(provider)
+
+	// Run cold quota preflight OUTSIDE the per-provider selection mutex so concurrent
+	// requests share `inflight` dedup instead of blocking each other during network I/O.
+	if (!FREE_PROVIDERS[providerId]?.noAuth && supportsUsage(providerId)) {
+		const preflightConnections = await getProviderConnections({
+			provider: providerId,
+			isActive: true,
+		})
+		if (preflightConnections.length === 0) {
+			log.warn("AUTH", `No credentials for ${provider}`)
+			return null
+		}
+		await ensureQuotaObservations(preflightConnections, { skipConnectionIds: excludeSet })
+	}
+
 	// Serialize round-robin selection against concurrent requests for this provider.
 	const mutex = acquireSelectionMutex(resolveProviderId(provider))
 
 	try {
 		await mutex.wait
-
-		// Resolve alias to provider ID (e.g., "kc" -> "kilocode")
-		const providerId = resolveProviderId(provider)
 
 		// Inject a virtual connection for no-auth free providers (with optional proxy pool from settings)
 		if (FREE_PROVIDERS[providerId]?.noAuth) {
@@ -254,14 +271,10 @@ export async function getProviderCredentials(
 			return null
 		}
 
-		// Antigravity quota cache is lazy: only populated after that account returns 409/429.
+		// Antigravity quota cache is lazy: only populated after that account returns 409/429
+		// (or primed by the pre-flight read above).
 		const isAntigravity = providerId === "antigravity"
 		const antigravityQuotaCache = isAntigravity && model ? getAntigravityQuotaCache() : null
-
-		// Read the quota endpoint the usage panel reads, so a window the dashboard shows at 0%
-		// parks the account before we spend a request finding out. Cold connections are awaited;
-		// warm ones refresh in the background. Fail-open by construction — see quotaPreflight.ts.
-		await ensureQuotaObservations(connections)
 
 		// Filter out model-locked, excluded, and Antigravity quota-exhausted connections.
 		const eligibleConnections = connections.filter((c) => {
@@ -431,8 +444,25 @@ export async function getProviderCredentials(
 				})
 			}
 		} else {
-			// Default: fill-first (already sorted by priority in getProviderConnections)
-			connection = selectionConnections[0]
+			// Default: fill-first (priority tiers keep their order; within a tier prefer
+			// accounts with more remaining quota when quota readings are available).
+			const priorityOf = (c: { priority?: unknown }) =>
+				typeof c.priority === "number" ? c.priority : 999
+			const quotaRanked =
+				selectionConnections.length < 2
+					? selectionConnections
+					: [...selectionConnections].sort((a, b) => {
+							const pa = priorityOf(a)
+							const pb = priorityOf(b)
+							if (pa !== pb) return pa - pb
+							const qa = getConnectionRemainingQuotaPct(a.id, model)
+							const qb = getConnectionRemainingQuotaPct(b.id, model)
+							if (qa === null && qb === null) return 0
+							if (qa === null) return 1
+							if (qb === null) return -1
+							return qb - qa
+						})
+			connection = quotaRanked[0]
 		}
 
 		const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {})

@@ -32,9 +32,21 @@ export interface AdmissionGate {
 	 * flushed. A caller holding a stream therefore acquires, returns the response, and releases
 	 * from the stream's own `flush`/`cancel` hooks. Releasing twice is safe — the slot is only
 	 * handed on once — because a cancelled stream can fire both hooks.
+	 *
+	 * When `signal` aborts while queued, the waiter is evicted from `waiting` immediately so
+	 * disconnected clients do not occupy queue capacity.
 	 */
-	readonly acquire: () => Promise<() => void>
+	readonly acquire: (signal?: AbortSignal) => Promise<() => void>
 	readonly snapshot: () => GateSnapshot
+}
+
+function makeAbortError(): Error {
+	if (typeof DOMException === "function") {
+		return new DOMException("The operation was aborted", "AbortError")
+	}
+	const err = new Error("The operation was aborted")
+	err.name = "AbortError"
+	return err
 }
 
 export function makeAdmissionGate(limits: GateLimits): AdmissionGate {
@@ -66,8 +78,12 @@ export function makeAdmissionGate(limits: GateLimits): AdmissionGate {
 		inFlight -= 1
 	}
 
-	/** Take a slot, or throw when the queue is full. */
-	async function acquire(): Promise<() => void> {
+	/** Take a slot, or throw when the queue is full or the caller aborted. */
+	async function acquire(signal?: AbortSignal): Promise<() => void> {
+		if (signal?.aborted) {
+			throw makeAbortError()
+		}
+
 		const verdict = admissionOf({ concurrency, queueCap }, { inFlight, waiting: waiting.length })
 
 		if (verdict === "refuse") {
@@ -78,7 +94,19 @@ export function makeAdmissionGate(limits: GateLimits): AdmissionGate {
 		}
 
 		if (verdict === "queue") {
-			await new Promise<void>((resolve) => waiting.push(resolve))
+			await new Promise<void>((resolve, reject) => {
+				const onGrant = () => {
+					signal?.removeEventListener("abort", onAbort)
+					resolve()
+				}
+				const onAbort = () => {
+					const idx = waiting.indexOf(onGrant)
+					if (idx !== -1) waiting.splice(idx, 1)
+					reject(makeAbortError())
+				}
+				waiting.push(onGrant)
+				signal?.addEventListener("abort", onAbort, { once: true })
+			})
 		} else {
 			inFlight += 1
 		}
