@@ -157,7 +157,7 @@ Hermes: Hermes uses `"shared"`, which is safe in a bank with a single writer and
 
 - **Retain = one extraction LLM call per turn**, billed by the Hindsight deployment.
   `async: true` keeps it off the response path.
-- **Recall = one retrieval call per turn**, bounded by `timeoutMs` (default 800 ms)
+- **Recall = one retrieval call per turn**, bounded by `timeoutMs` (default 10 s)
   and `recallMaxTokens`.
 - `reflect` is **not** per-turn. It is an agentic loop with its own multi-round tool
   calls and its own LLM; it lives on `POST /api/memory` (`action: "reflect"`) only.
@@ -167,6 +167,18 @@ Hermes: Hermes uses `"shared"`, which is safe in a bank with a single writer and
 Every call has a deadline and a circuit breaker (3 consecutive failures → open for
 30 s). A timeout, a non-2xx, a network error or an open breaker yields "no memory"
 and the chat request continues. Nothing in this stage can fail a request.
+
+The deadline is a bound on a *healthy* call, not a latency target, so it sits above
+the backend's own p99 — a reranked bank answers a recall in seconds, and a
+sub-second bound times out on every call against a working service. The breaker
+counts only evidence about the service: 5xx, 429, a timeout, a refused connection.
+A 4xx is the caller's request being wrong and the service being up, and a caller
+disconnect says nothing about the service at all, so neither counts.
+
+`GET /api/memory` probes `/health` with `skipBreaker`, so its `reachable` field is
+what the wire just answered rather than the chat path's stale verdict. The two
+facts are reported separately on purpose: an open breaker means "recall is paused",
+not "the service is down".
 
 ## Admin
 
