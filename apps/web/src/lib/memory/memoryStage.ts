@@ -23,7 +23,7 @@ import { injectSystemPrompt } from "open-sse/rtk/systemInject"
 import { resolveSessionIdentity } from "open-sse/utils/sessionManager"
 import { bankPath, DEFAULT_RETAIN_LABELS, type MemoryConfig, type RetainLabels } from "./config"
 import { postHindsight } from "./hindsightClient"
-import { memoryDocumentId, principalTag } from "./principal"
+import { chatTag, hostTag, legacyPrincipalTags, memoryDocumentId, principalTag } from "./principal"
 import { isConversational, type PlainMessage, plainMessages } from "./transcript"
 
 /** One recalled fact, as the recall endpoint returns it. */
@@ -76,8 +76,7 @@ export async function recallForRequest(input: {
 			budget: config.recallBudget,
 			max_tokens: config.recallMaxTokens,
 			prefer_observations: true,
-			tags: [principalTag(apiKey), ...config.sharedTags],
-			tags_match: config.includeShared ? "any" : "any_strict",
+			...recallTagFilter(config, apiKey),
 			// `include` takes an object-or-null per field, not a boolean: `null`
 			// disables, `{}` enables with defaults. Sending `false` is a 422, which
 			// fails open as "no memory" — the stage looks healthy and silently never
@@ -97,6 +96,46 @@ export async function recallForRequest(input: {
 	if (results.length === 0) return { block: null, facts: 0, ms, reason: "no memories" }
 
 	return { block: renderMemoryBlock(results), facts: results.length, ms }
+}
+
+/**
+ * The tag filter one recall runs under.
+ *
+ * Built from strict leaves, never `tags` + `tags_match: "any"`. That combination
+ * is an OR that *includes untagged memories*, so on a shared bank it hands the
+ * caller every fact the other writers left untagged — probed against a live 6k-fact
+ * bank, a request scoped to one key returned the other agent's memories. Strict
+ * leaves make "unreachable unless tagged for you" a property of the filter instead
+ * of a promise.
+ *
+ * The shape is one group of OR-ed alternatives, all of which are the caller's own:
+ *
+ *   key:<hash>          this caller's memories
+ *   principal:<32 hex>  the same caller's memories from before the tag rename
+ *   <sharedTags>        the bank's curated corpus, one leaf per tag
+ *
+ * A caller with no key gets only the anonymous leaf, so "no key" cannot widen into
+ * "no filter". `includeShared: false` drops the shared leaves and nothing else —
+ * it never falls back to an unfiltered query.
+ */
+export function recallTagFilter(
+	config: Pick<MemoryConfig, "sharedTags" | "includeShared">,
+	apiKey: string | null | undefined,
+): { tag_groups: Array<{ or: TagLeaf[] }> } {
+	const own: TagLeaf[] = [
+		{ tags: [principalTag(apiKey)], match: "any_strict" },
+		...legacyPrincipalTags(apiKey).map((tag) => ({ tags: [tag], match: "any_strict" as const })),
+	]
+	const shared: TagLeaf[] = config.includeShared
+		? config.sharedTags.map((tag) => ({ tags: [tag], match: "any_strict" as const }))
+		: []
+	return { tag_groups: [{ or: [...own, ...shared] }] }
+}
+
+/** One leaf of a Hindsight `tag_groups` filter. */
+export interface TagLeaf {
+	tags: string[]
+	match: "any" | "all" | "any_strict" | "all_strict" | "exact"
 }
 
 /**
@@ -289,9 +328,13 @@ export async function retainDelta(input: {
 					context: config.retainContext,
 					timestamp: now.toISOString(),
 					metadata,
-					// The principal tag is the isolation boundary and the caller never
-					// chooses it. `retainTags` is empty unless an operator opted in.
-					tags: [principalTag(apiKey), sessionTag(sessionId), ...config.retainTags],
+					// The key tag is the isolation boundary and the caller never
+					// chooses it; `app:` marks the writer so an operator can tell this
+					// gateway's documents from another agent's in one glance, and
+					// `chat:` is a short handle for one conversation (the raw session id
+					// stays in the metadata). `retainTags` is empty unless an operator
+					// opted in.
+					tags: [hostTag(), principalTag(apiKey), chatTag(sessionId), ...config.retainTags],
 					// Consolidation scope. Left at the server default (`combined`) every
 					// observation is scoped to its exact tag set — which includes
 					// `session:<id>` — so nothing ever merges across conversations and
@@ -330,9 +373,4 @@ export function retainOperationId(documentId: string, fromIndex: number): string
 		`${variant}${hex.slice(17, 20)}`,
 		hex.slice(20, 32),
 	].join("-")
-}
-
-/** The tag a session's documents carry, so an operator can list one conversation. */
-export function sessionTag(sessionId: string): string {
-	return `session:${sessionId}`
 }

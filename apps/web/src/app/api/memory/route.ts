@@ -29,14 +29,31 @@ import {
 	deleteHindsight,
 	getHindsight,
 	hindsightBreakerState,
+	patchHindsight,
 	postHindsight,
 } from "@/lib/memory/hindsightClient"
-import { principalHash } from "@/lib/memory/principal"
+import {
+	chatTag,
+	legacyPrincipalTags,
+	principalHash,
+	principalTag,
+	TAG_CHAT_PREFIX,
+	TAG_HOST,
+	TAG_KEY_PREFIX,
+	TAG_LEGACY_CHAT_PREFIX,
+	TAG_LEGACY_KEY_PREFIX,
+} from "@/lib/memory/principal"
 
 export const dynamic = "force-dynamic"
 
 interface DocumentListResponse {
-	items?: Array<{ id?: string; document_id?: string; memory_unit_count?: number }>
+	items?: Array<{
+		id?: string
+		document_id?: string
+		memory_unit_count?: number
+		tags?: string[] | null
+		document_metadata?: Record<string, unknown> | null
+	}>
 }
 
 /** Health + effective config, with the bearer token withheld. */
@@ -247,20 +264,28 @@ export async function POST(request: Request) {
 
 	if (action === "purge") {
 		const principal = principalHash(typeof body.apiKey === "string" ? body.apiKey : "")
-		const tag = `principal:${principal}`
+		const tags = [
+			principalTag(typeof body.apiKey === "string" ? body.apiKey : ""),
+			...legacyPrincipalTags(typeof body.apiKey === "string" ? body.apiKey : ""),
+		]
 		// Filtered by tag server-side rather than by matching a prefix on the ids we
 		// happen to see: the tag is the same boundary recall uses, so what this
-		// deletes is exactly what that principal could read.
-		const listed = await getHindsight<DocumentListResponse>(
-			endpoint,
-			bankPath(config.bankId, `/documents?limit=200&tags=${encodeURIComponent(tag)}`),
-			{ timeoutMs: 10_000, operation: "documents" },
-		)
-		const documents = listed?.items ?? []
+		// deletes is exactly what that principal could read. The legacy tag is
+		// included so a purge also reaches documents written before the rename.
+		const documents = new Map<string, number>()
+		for (const tag of tags) {
+			const listed = await getHindsight<DocumentListResponse>(
+				endpoint,
+				bankPath(config.bankId, `/documents?limit=200&tags=${encodeURIComponent(tag)}`),
+				{ timeoutMs: 10_000, operation: "documents" },
+			)
+			for (const entry of listed?.items ?? []) {
+				const documentId = entry.id ?? entry.document_id ?? ""
+				if (documentId) documents.set(documentId, entry.memory_unit_count ?? 0)
+			}
+		}
 		let deleted = 0
-		for (const entry of documents) {
-			const documentId = entry.id ?? entry.document_id ?? ""
-			if (!documentId) continue
+		for (const documentId of documents.keys()) {
 			const response = await deleteHindsight(
 				endpoint,
 				bankPath(config.bankId, `/documents/${encodeURIComponent(documentId)}`),
@@ -268,7 +293,91 @@ export async function POST(request: Request) {
 			)
 			if (response) deleted += 1
 		}
-		return NextResponse.json({ purged: deleted, matched: documents.length, tag })
+		return NextResponse.json({ purged: deleted, matched: documents.size, tag: tags[0], principal })
+	}
+
+	/**
+	 * Rewrite existing documents onto the current tag vocabulary.
+	 *
+	 * The rename from `principal:<32 hex>` / `session:<raw id>` to `key:<12 hex>` /
+	 * `chat:<8 hex>` does not change what a caller can reach — recall ORs the legacy
+	 * tag in — but it leaves an operator reading the bank by hand with two
+	 * vocabularies and a raw session id in every tag. `PATCH` with
+	 * `add_tags`/`remove_tags` does the swap without re-extracting anything, and
+	 * `observation_scopes` is resent so the scope glob (`key:*`) matches the new tag.
+	 *
+	 * No secret is needed: both tags are prefixes of the same `sha256(key)` hex, so
+	 * `key:<12>` is literally the first 12 characters of `principal:<32>`. The
+	 * migration therefore derives the new tag from the document's own legacy tag,
+	 * which is also why it can retag the whole bank in one pass. A document with no
+	 * legacy tag is left alone — there is nothing to derive from, and inventing a
+	 * key tag would move it into a scope no caller can reach.
+	 *
+	 * Bounded by `limit` so a large bank cannot turn one click into an unbounded
+	 * loop.
+	 */
+	if (action === "migrate-tags") {
+		const limit = Math.min(Number(body.limit) || 200, 500)
+		const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : ""
+		// With a key, migrate that caller only; without one, every document this
+		// gateway wrote — which is what an operator wants after a rename.
+		const scoped = apiKey ? legacyPrincipalTags(apiKey)[0] : TAG_HOST
+		const listed = await getHindsight<DocumentListResponse>(
+			endpoint,
+			bankPath(config.bankId, `/documents?limit=${limit}&tags=${encodeURIComponent(scoped)}`),
+			{ timeoutMs: 15_000, operation: "documents" },
+		)
+		const documents = listed?.items ?? []
+		const report = { scanned: documents.length, migrated: 0, skipped: 0, failed: 0 }
+		for (const entry of documents) {
+			const documentId = entry.id ?? entry.document_id ?? ""
+			if (!documentId) continue
+			const current = entry.tags ?? []
+			const legacyKeyTag = current.find((tag) => tag.startsWith(TAG_LEGACY_KEY_PREFIX))
+			// A document whose key tag cannot be derived is not migrated: dropping its
+			// legacy tag without a replacement would make it unreachable for everyone.
+			if (!legacyKeyTag) {
+				report.skipped += 1
+				continue
+			}
+			const keyTag = `${TAG_KEY_PREFIX}${legacyKeyTag.slice(TAG_LEGACY_KEY_PREFIX.length).slice(0, 12)}`
+			const remove = current.filter(
+				(tag) => tag.startsWith(TAG_LEGACY_KEY_PREFIX) || tag.startsWith(TAG_LEGACY_CHAT_PREFIX),
+			)
+			// The chat handle comes from the document's own `session_id` metadata, which
+			// is where the raw id lives anyway — so the tag can be rebuilt exactly,
+			// without keeping the raw id in the tag list.
+			const sessionId = entry.document_metadata?.session_id
+			const add: string[] = []
+			if (!current.includes(TAG_HOST)) add.push(TAG_HOST)
+			if (!current.includes(keyTag)) add.push(keyTag)
+			if (typeof sessionId === "string" && sessionId.trim()) {
+				const chat = chatTag(sessionId)
+				if (!current.includes(chat)) add.push(chat)
+			}
+			if (remove.length === 0 && add.length === 0) {
+				report.skipped += 1
+				continue
+			}
+			const response = await patchHindsight(
+				endpoint,
+				bankPath(config.bankId, `/documents/${encodeURIComponent(documentId)}`),
+				{
+					...(remove.length > 0 ? { remove_tags: remove } : {}),
+					...(add.length > 0 ? { add_tags: add } : {}),
+					observation_scopes: config.observationScopes,
+				},
+				{ timeoutMs: 15_000, operation: "migrate-tags" },
+			)
+			if (response) report.migrated += 1
+			else report.failed += 1
+		}
+		return NextResponse.json({
+			...report,
+			scoped,
+			chatPrefix: TAG_CHAT_PREFIX,
+			keyPrefix: TAG_KEY_PREFIX,
+		})
 	}
 
 	if (action === "reflect") {

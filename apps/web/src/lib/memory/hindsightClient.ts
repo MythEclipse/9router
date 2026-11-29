@@ -109,6 +109,26 @@ export async function getHindsight<T = unknown>(
 	return result.ok ? result.data : null
 }
 
+/**
+ * PATCH one Hindsight endpoint, same fail-open contract.
+ *
+ * Used to rewrite a document's tags in place (`add_tags`/`remove_tags`) and its
+ * consolidation scope, which is the only way to move an existing document onto a
+ * new tag vocabulary without re-extracting its text.
+ */
+export async function patchHindsight<T = unknown>(
+	endpoint: HindsightEndpoint,
+	path: string,
+	payload: unknown,
+	options: HindsightRequestOptions,
+): Promise<T | null> {
+	const result = await requestHindsight<T>(endpoint, path, options, {
+		method: "PATCH",
+		body: JSON.stringify(payload),
+	})
+	return result.ok ? result.data : null
+}
+
 /** DELETE one Hindsight endpoint, same fail-open contract. */
 export async function deleteHindsight(
 	endpoint: HindsightEndpoint,

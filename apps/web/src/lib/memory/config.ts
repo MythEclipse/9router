@@ -24,6 +24,8 @@
 
 export type RecallBudget = "low" | "mid" | "high"
 
+import { TAG_HOST } from "./principal"
+
 export interface MemoryConfig {
 	enabled: boolean
 	baseUrl: string
@@ -34,24 +36,31 @@ export interface MemoryConfig {
 	recall: boolean
 	retain: boolean
 	/**
-	 * Whether recall also returns the bank's untagged memories — the shared
-	 * knowledge an admin or a scheduled consolidation job wrote.
+	 * Whether recall also reaches the bank's shared corpus — the curated knowledge
+	 * an admin or a scheduled job wrote, tagged with `sharedTags`.
 	 *
-	 * `true` means recall uses `tags_match: "any"` (this principal's memories plus
-	 * untagged ones); `false` means `any_strict` (only this principal's). Off is the
-	 * correct choice for a public combo with no curated shared corpus, because with
-	 * it on, anything ever written untagged is readable by every caller.
+	 * This is NOT "include untagged memories". Untagged is not a curated corpus in a
+	 * shared bank: it is whatever another writer (a personal agent, a scheduled job)
+	 * left behind, and including it hands one tenant's memory to another. Probed
+	 * against the deployment: `tags_match: "any"` returned every untagged fact in a
+	 * 6k-fact bank that a 9router caller had no business reading. The filter is now
+	 * built from strict tag leaves (`tag_groups`), so untagged facts are never
+	 * reachable — not by a flag, by construction.
 	 */
 	includeShared: boolean
 	/**
-	 * Extra tags OR'd into every recall, for a bank whose shared corpus is tagged
-	 * (`host:omarchy`, `knowledge:decision`) rather than left untagged. Read-side
-	 * only: the gateway never writes these, so a caller cannot reach another
-	 * principal's write scope by naming one.
+	 * Extra tags OR'd into every recall, each as its own strict leaf, for a bank
+	 * whose shared corpus is tagged (`host:omarchy`, `knowledge:decision`).
+	 *
+	 * Read-side only: the gateway never writes these, so a caller cannot reach
+	 * another principal's write scope by naming one. A tag that also appears in
+	 * `retainTags` is different — that publishes this gateway's own chats to every
+	 * reader of the tag, which the `retainTags` note below covers.
 	 */
 	sharedTags: string[]
 	/**
-	 * Tags stamped on every retain, in addition to the principal tag.
+	 * Tags stamped on every retain, in addition to the app tag, the key tag and the
+	 * chat tag.
 	 *
 	 * Empty by default, and it should stay empty for a bank that serves a public
 	 * combo. These tags are readable by every caller that lists them in
@@ -78,17 +87,19 @@ export interface MemoryConfig {
 	 * How Hindsight consolidates observations across documents.
 	 *
 	 * The server default (`combined`) scopes each observation to its exact tag
-	 * set — which, once every retain carries a `session:` tag, means nothing ever
-	 * merges and recall returns the same fact ten times. A principal glob keeps
-	 * one caller's sessions consolidating together while still keeping principals
-	 * apart. `shared` is offered for a bank whose only writer is trusted; it
-	 * writes untagged observations that every reader sees, so it is never the
+	 * set — which, once every retain carries a `chat:` tag, means nothing ever
+	 * merges and recall returns the same fact ten times. The default here is a
+	 * `key:*` glob: one caller's sessions consolidate together, and no other
+	 * caller's do. Verified against the deployment — two sessions of one key merged
+	 * into a single `key:`-tagged observation while a second key's identical fact
+	 * stayed separate. `shared` is offered for a bank whose only writer is trusted;
+	 * it writes untagged observations that every reader sees, so it is never the
 	 * default.
 	 */
 	observationScopes: ObservationScopes
 }
 
-/** A named scope keyword, or the glob list form (`[["principal:*"]]`). */
+/** A named scope keyword, or the glob list form (`[["key:*"]]`). */
 export type ObservationScopes = "combined" | "per_tag" | "shared" | string[][]
 
 export interface RetainLabels {
@@ -105,15 +116,16 @@ export const DEFAULT_RETAIN_LABELS: RetainLabels = {
 }
 
 /**
- * Scoped by principal rather than by the whole tag set.
+ * Scoped by caller rather than by the whole tag set.
  *
- * `[["principal:*"]]` is a glob over the memory's own tags: every one of this
- * principal's sessions consolidates into the same observation scope, and no
- * other principal's does. Verified against the deployment — with `shared`, one
- * caller's observations came back untagged to every reader; with this, they stay
- * tagged and stay separated.
+ * `[["key:*"]]` is a glob over the memory's own tags: every one of this caller's
+ * sessions consolidates into the same observation scope, and no other caller's
+ * does. Verified against the deployment — with `shared`, one caller's observations
+ * came back untagged to every reader; with this, they stay tagged and stay
+ * separated. The glob names the `key:` namespace, so it keeps working whatever the
+ * hash behind it is.
  */
-export const DEFAULT_OBSERVATION_SCOPES: ObservationScopes = [["principal:*"]]
+export const DEFAULT_OBSERVATION_SCOPES: ObservationScopes = [["key:*"]]
 
 export const DEFAULT_RETAIN_CONTEXT =
 	"conversation between a caller of the 9router gateway and the model the gateway routed to"
@@ -126,7 +138,12 @@ const DEFAULTS: MemoryConfig = {
 	recall: true,
 	retain: true,
 	includeShared: true,
-	sharedTags: [],
+	// The bank this gateway shares with the rest of the fleet is tagged by host, so
+	// the default corpus is its own host tag rather than empty: an empty default
+	// means "read nothing shared", which silently hides the curated knowledge an
+	// operator seeded. It stays read-side only — `retainTags` is what would publish
+	// this gateway's chats, and that stays empty.
+	sharedTags: [TAG_HOST],
 	retainTags: [],
 	recallBudget: "mid",
 	recallMaxTokens: 1200,

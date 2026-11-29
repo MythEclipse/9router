@@ -5,7 +5,12 @@ import {
 	renderMemoryBlock,
 	retainDelta,
 } from "../../apps/web/src/lib/memory/memoryStage"
-import { principalTag } from "../../apps/web/src/lib/memory/principal"
+import {
+	chatTag,
+	hostTag,
+	legacyPrincipalTags,
+	principalTag,
+} from "../../apps/web/src/lib/memory/principal"
 
 /**
  * The retain/recall stage against a stubbed `fetch` and a stubbed bookmark store.
@@ -87,7 +92,7 @@ describe("retainDelta", () => {
 		expect(calls).toHaveLength(1)
 		const item = (calls[0].body.items as Array<Record<string, unknown>>)[0]
 		expect(item.update_mode).toBe("append")
-		expect(item.tags).toEqual([principalTag("key-a"), "session:session-a"])
+		expect(item.tags).toEqual([hostTag(), principalTag("key-a"), chatTag("session-a")])
 		// A JSON message array, not "role (time): text" lines: the boundary and the
 		// per-message timestamp survive into the document Hindsight chunks.
 		const stored = JSON.parse(String(item.content)) as Array<Record<string, string>>
@@ -155,7 +160,7 @@ describe("retainDelta", () => {
 		// Left at the server default (`combined`), every observation is scoped to its
 		// exact tag set — which now includes `session:<id>` — so nothing would ever
 		// merge across one caller's own conversations.
-		expect(item.observation_scopes).toEqual([["principal:*"]])
+		expect(item.observation_scopes).toEqual([["key:*"]])
 	})
 
 	it("sends a descriptive context and document metadata, not a bare label", async () => {
@@ -206,9 +211,9 @@ describe("retainDelta", () => {
 		expect(content).toContain("q1")
 	})
 
-	it("stamps operator-chosen retain tags on top of the principal tag", async () => {
+	it("stamps operator-chosen retain tags on top of the gateway tags", async () => {
 		const sharing = resolveMemoryConfig({
-			settings: { memory: { sharedTags: ["host:omarchy"], retainTags: ["host:omarchy"] } },
+			settings: { memory: { sharedTags: ["shared:9router"], retainTags: ["shared:9router"] } },
 			trustedCaller: true,
 		})
 		stubFetch(() => new Response("{}", { status: 202 }))
@@ -227,13 +232,14 @@ describe("retainDelta", () => {
 		// Opting into a shared tag is what makes one bank readable by another
 		// writer (a personal coding agent); it is off by default for that reason.
 		expect((calls[0].body.items as Array<Record<string, unknown>>)[0].tags).toEqual([
+			hostTag(),
 			principalTag("k"),
-			"session:s",
-			"host:omarchy",
+			chatTag("s"),
+			"shared:9router",
 		])
 	})
 
-	it("stamps only the principal and session tags by default", async () => {
+	it("stamps only the app, key and chat tags by default", async () => {
 		stubFetch(() => new Response("{}", { status: 202 }))
 		await retainDelta({
 			config: CONFIG,
@@ -248,8 +254,9 @@ describe("retainDelta", () => {
 			apiKey: "k",
 		})
 		expect((calls[0].body.items as Array<Record<string, unknown>>)[0].tags).toEqual([
+			hostTag(),
 			principalTag("k"),
-			"session:s",
+			chatTag("s"),
 		])
 	})
 
@@ -331,7 +338,7 @@ describe("retainDelta", () => {
 })
 
 describe("recallForRequest", () => {
-	it("filters recall by the principal tag and asks for untagged shared facts", async () => {
+	it("filters recall to this caller's key, never to untagged memories", async () => {
 		stubFetch(
 			() =>
 				new Response(
@@ -346,9 +353,30 @@ describe("recallForRequest", () => {
 		})
 
 		expect(result.facts).toBe(1)
-		expect(calls[0].body.tags).toEqual([principalTag("key-a")])
-		expect(calls[0].body.tags_match).toBe("any")
 		expect(calls[0].url).toContain("/banks/shared-bank/memories/recall")
+		// The filter is a strict tag group, not `tags` + `tags_match: "any"`.
+		// `any` includes untagged memories, which on a shared bank means every other
+		// writer's leftovers — probed against a live 6k-fact bank, a request scoped
+		// to one key came back with the other agent's memories.
+		const groups = calls[0].body.tag_groups as Array<{ or: Array<{ tags: string[]; match: string }> }>
+		expect(calls[0].body.tags).toBeUndefined()
+		expect(calls[0].body.tags_match).toBeUndefined()
+		expect(groups).toHaveLength(1)
+		for (const leaf of groups[0].or) {
+			// Every leaf is strict: an untagged memory matches none of them.
+			expect(leaf.match).toBe("any_strict")
+		}
+		expect(groups[0].or[0].tags).toEqual([principalTag("key-a")])
+	})
+
+	it("still reaches a caller's pre-rename documents", async () => {
+		stubFetch(() => new Response(JSON.stringify({ results: [] }), { status: 200 }))
+		await recallForRequest({ config: CONFIG, query: "q", apiKey: "key-a" })
+		const groups = calls[0].body.tag_groups as Array<{ or: Array<{ tags: string[] }> }>
+		const tags = groups[0].or.flatMap((leaf) => leaf.tags)
+		// Dropping the legacy leaf would orphan every document retained before the
+		// rename, silently — recall would simply stop returning them.
+		expect(tags).toContain(legacyPrincipalTags("key-a")[0])
 	})
 
 	it("disables the optional include sections with null, never a boolean", async () => {
@@ -364,28 +392,46 @@ describe("recallForRequest", () => {
 		}
 	})
 
-	it("carries the shared tags of a bank whose knowledge is tagged, not untagged", async () => {
+	it("adds each shared tag as its own strict leaf, so a tagged corpus is reachable", async () => {
 		const tagged = resolveMemoryConfig({
-			settings: { memory: { sharedTags: ["host:omarchy", "knowledge:decision"] } },
+			settings: { memory: { sharedTags: ["shared:9router", "knowledge:decision"] } },
 			trustedCaller: true,
 		})
 		stubFetch(() => new Response(JSON.stringify({ results: [] }), { status: 200 }))
 		await recallForRequest({ config: tagged, query: "q", apiKey: "key-a" })
-		// Without these the 7.8k facts seeded by the other tool would never be
-		// reachable: recall filtered to the principal tag alone sees none of them.
-		expect(calls[0].body.tags).toEqual([principalTag("key-a"), "host:omarchy", "knowledge:decision"])
+		// Without these the curated facts seeded by the other tool would never be
+		// reachable: recall filtered to the key tag alone sees none of them.
+		const groups = calls[0].body.tag_groups as Array<{ or: Array<{ tags: string[]; match: string }> }>
+		const shared = groups[0].or.filter(
+			(leaf) => !leaf.tags[0].startsWith("key:") && !leaf.tags[0].startsWith("principal:"),
+		)
+		expect(shared.map((leaf) => leaf.tags[0])).toEqual(["shared:9router", "knowledge:decision"])
+		for (const leaf of shared) expect(leaf.match).toBe("any_strict")
 	})
 
-	it("excludes the shared corpus when the config says so", async () => {
+	it("drops the shared corpus when the config says so, without widening the filter", async () => {
 		const isolated = resolveMemoryConfig({
-			settings: { memory: { includeShared: false } },
+			settings: { memory: { includeShared: false, sharedTags: ["shared:9router"] } },
 			trustedCaller: true,
 		})
 		stubFetch(() => new Response(JSON.stringify({ results: [] }), { status: 200 }))
 		await recallForRequest({ config: isolated, query: "q", apiKey: "key-a" })
-		// `any_strict` drops untagged memories: with it, one bank behaves like one
-		// bank per caller.
-		expect(calls[0].body.tags_match).toBe("any_strict")
+		const groups = calls[0].body.tag_groups as Array<{ or: Array<{ tags: string[] }> }>
+		const tags = groups[0].or.flatMap((leaf) => leaf.tags)
+		// One bank behaves like one bank per caller: no shared leaf survives, and
+		// the filter never collapses into "no filter at all".
+		expect(tags).not.toContain("shared:9router")
+		expect(tags).toContain(principalTag("key-a"))
+		expect(groups[0].or.length).toBeGreaterThan(0)
+	})
+
+	it("keeps a keyless caller inside the anonymous scope", async () => {
+		stubFetch(() => new Response(JSON.stringify({ results: [] }), { status: 200 }))
+		await recallForRequest({ config: CONFIG, query: "q", apiKey: null })
+		const groups = calls[0].body.tag_groups as Array<{ or: Array<{ tags: string[] }> }>
+		// "No key" must not widen into "no filter": the anonymous scope is a tag
+		// like any other, so it matches only documents written without a key.
+		expect(groups[0].or[0].tags).toEqual(["key:anonymous"])
 	})
 
 	it("injects nothing when the service is down", async () => {

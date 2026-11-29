@@ -60,14 +60,14 @@ const BUDGETS = ["low", "mid", "high"] as const
 /**
  * Consolidation scopes an operator can pick, in the order the form shows them.
  *
- * `principal` is the default and the only one that is both useful and safe in a
- * shared bank: it consolidates one caller's sessions together without letting one
+ * `key` is the default and the only one that is both useful and safe in a shared
+ * bank: it consolidates one caller's sessions together without letting one
  * caller's observations reach another. `shared` is offered because a bank with a
  * single trusted writer (a personal agent) genuinely wants it, and it is spelled
  * out with its consequence rather than hidden.
  */
 const SCOPES = [
-	{ value: "principal", label: "Per principal (own sessions merge, principals stay apart)" },
+	{ value: "key", label: "Per API key (own sessions merge, keys stay apart)" },
 	{ value: "combined", label: "Combined (per exact tag set — nothing merges across sessions)" },
 	{ value: "per_tag", label: "Per tag" },
 	{ value: "shared", label: "Shared (untagged — every reader of the bank sees it)" },
@@ -78,7 +78,7 @@ type ScopeChoice = (typeof SCOPES)[number]["value"]
 /** The scope the form is showing, from the stored value. */
 function scopeChoice(value: string | string[][] | undefined): ScopeChoice {
 	if (value === "combined" || value === "per_tag" || value === "shared") return value
-	return "principal"
+	return "key"
 }
 
 export default function MemoryClient() {
@@ -105,7 +105,7 @@ export default function MemoryClient() {
 	const [labelUser, setLabelUser] = useState("User")
 	const [labelAssistant, setLabelAssistant] = useState("Assistant")
 	const [labelOther, setLabelOther] = useState("Tool")
-	const [scope, setScope] = useState<ScopeChoice>("principal")
+	const [scope, setScope] = useState<ScopeChoice>("key")
 
 	const load = useCallback(async () => {
 		try {
@@ -210,9 +210,9 @@ export default function MemoryClient() {
 					retainContext,
 					retainLabels: { user: labelUser, assistant: labelAssistant, other: labelOther },
 					// The form speaks in choices; the API takes a keyword or the glob
-					// list form. "principal" is this build's default glob, spelled out
-					// here so the stored row is explicit rather than an absence.
-					observationScopes: scope === "principal" ? [["principal:*"]] : scope,
+					// list form. "key" is this build's default glob, spelled out here so
+					// the stored row is explicit rather than an absence.
+					observationScopes: scope === "key" ? [["key:*"]] : scope,
 				},
 			},
 			"config",
@@ -243,7 +243,11 @@ export default function MemoryClient() {
 					</h1>
 					<p className="text-xs text-text-muted mt-1">
 						Recall from and retain to a shared Hindsight bank. Off by default — enable it per API key or
-						per combo, never globally.
+						per combo, never globally. Every document is tagged{" "}
+						<code className="text-text-main">host:9router</code>,{" "}
+						<code className="text-text-main">key:&lt;hash&gt;</code> and{" "}
+						<code className="text-text-main">chat:&lt;hash&gt;</code>; recall only ever matches those tags
+						or the shared corpus below.
 					</p>
 				</div>
 
@@ -418,20 +422,20 @@ export default function MemoryClient() {
 									inputMode="numeric"
 								/>
 							</label>
-							<label className="flex flex-col gap-1" htmlFor="memory-timeout">
+							<label className="flex flex-col gap-1" htmlFor="memory-shared-tags">
 								<span className="text-xs text-text-muted">
-									Shared tags (comma separated) — extra tags OR&apos;d into recall
+									Shared tags — one strict tag per shared corpus this gateway may read
 								</span>
 								<Input
 									id="memory-shared-tags"
 									value={sharedTags}
 									onChange={(e) => setSharedTags(e.target.value)}
-									placeholder="host:omarchy"
+									placeholder="shared:9router"
 								/>
 							</label>
 							<label className="flex flex-col gap-1 sm:col-span-2" htmlFor="memory-retain-tags">
 								<span className="text-xs text-text-muted">
-									Retain tags — leave empty for a public bank; these publish chats to every reader
+									Retain tags — leave empty for a shared bank; these publish chats to every reader of the tag
 								</span>
 								<Input
 									id="memory-retain-tags"
@@ -527,7 +531,7 @@ export default function MemoryClient() {
 								checked={includeShared}
 								onChange={setIncludeShared}
 								label="Include shared corpus"
-								description="Also return the bank's untagged/shared memories. Turn off for a public combo."
+								description="Also return memories tagged with one of the shared tags above. Untagged memories are never returned."
 							/>
 						</div>
 

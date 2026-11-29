@@ -8,6 +8,8 @@ import {
 	resetHindsightBreakers,
 } from "../../apps/web/src/lib/memory/hindsightClient"
 import {
+	chatTag,
+	legacyPrincipalTags,
 	memoryDocumentId,
 	principalHash,
 	principalTag,
@@ -29,11 +31,12 @@ afterEach(() => {
 
 describe("principal isolation", () => {
 	it("derives the tag from a hash, never from the key itself", () => {
-		const tag = principalTag("sk-live-secret-value")
-		expect(tag).toBe(`principal:${principalHash("sk-live-secret-value")}`)
-		expect(tag).not.toContain("sk-live-secret-value")
-		// 32 hex chars: enough to separate callers, short enough for a log line.
-		expect(principalHash("sk-live-secret-value")).toMatch(/^[0-9a-f]{32}$/)
+		const tag = principalTag("caller-key-alpha")
+		expect(tag).toBe(`key:${principalHash("caller-key-alpha")}`)
+		expect(tag).not.toContain("caller-key-alpha")
+		// 12 hex chars: enough to separate callers, short enough to read in a
+		// document view — the tag is what an operator browses the bank by.
+		expect(principalHash("caller-key-alpha")).toMatch(/^[0-9a-f]{12}$/)
 	})
 
 	it("gives different keys different scopes and the same key a stable one", () => {
@@ -49,10 +52,27 @@ describe("principal isolation", () => {
 
 	it("scopes a document id by principal as well as session", () => {
 		const shared = memoryDocumentId("session-1", "key-a")
-		expect(shared).toMatch(/^chat-[0-9a-f]{32}-[0-9a-f]{24}$/)
+		expect(shared).toMatch(/^chat-[0-9a-f]{12}-[0-9a-f]{24}$/)
 		// Two callers presenting the same session id must not share a document:
 		// append-mode retain would otherwise write into each other's transcript.
 		expect(memoryDocumentId("session-1", "key-a")).not.toBe(memoryDocumentId("session-1", "key-b"))
+	})
+
+	it("keeps the raw session id out of the tag list", () => {
+		const tag = chatTag("df92584d-49f4-42b3-8f33-3f411a6db5611795930657463")
+		expect(tag).toMatch(/^chat:[0-9a-f]{8}$/)
+		expect(tag).not.toContain("df92584d")
+		// Two conversations must not collide, and one must be stable across turns.
+		expect(chatTag("a")).not.toBe(chatTag("b"))
+		expect(chatTag("a")).toBe(chatTag("a"))
+	})
+
+	it("still accepts the legacy tag so pre-rename history stays reachable", () => {
+		// 32 hex, because that is what the previous build wrote; recall ORs it in
+		// so a rename does not silently orphan a caller's older documents.
+		expect(legacyPrincipalTags("key-a")[0]).toMatch(/^principal:[0-9a-f]{32}$/)
+		expect(legacyPrincipalTags("")).toEqual([])
+		expect(legacyPrincipalTags(null)).toEqual([])
 	})
 })
 
@@ -197,12 +217,12 @@ describe("retain shaping defaults", () => {
 		expect(config.retainContext).toContain("conversation")
 	})
 
-	it("consolidates a principal's own sessions without merging principals", () => {
+	it("consolidates a key's own sessions without merging keys", () => {
 		const config = resolveMemoryConfig({ settings: {}, trustedCaller: true })
 		// `shared` would write untagged observations that every reader sees, and the
 		// server default `combined` would scope each observation to its exact tag set
-		// — which includes `session:<id>`, so nothing would ever merge.
-		expect(config.observationScopes).toEqual([["principal:*"]])
+		// — which includes `chat:<hash>`, so nothing would ever merge.
+		expect(config.observationScopes).toEqual([["key:*"]])
 	})
 
 	it("accepts a keyword scope and the glob form", () => {
@@ -214,10 +234,10 @@ describe("retain shaping defaults", () => {
 		).toBe("shared")
 		expect(
 			resolveMemoryConfig({
-				settings: { memory: { observationScopes: [["principal:*", "topic:*"]] } },
+				settings: { memory: { observationScopes: [["key:*", "topic:*"]] } },
 				trustedCaller: true,
 			}).observationScopes,
-		).toEqual([["principal:*", "topic:*"]])
+		).toEqual([["key:*", "topic:*"]])
 	})
 
 	it("drops a malformed scope instead of forwarding it", () => {
@@ -227,7 +247,7 @@ describe("retain shaping defaults", () => {
 			settings: { memory: { observationScopes: "nonsense" } },
 			trustedCaller: true,
 		})
-		expect(config.observationScopes).toEqual([["principal:*"]])
+		expect(config.observationScopes).toEqual([["key:*"]])
 	})
 
 	it("falls back when the stored context is blank", () => {
