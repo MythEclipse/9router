@@ -83,11 +83,12 @@ describe("native Codex passthrough thinking suffixes", () => {
 		})
 	})
 
-	it("forwards Ultra for Sol", async () => {
-		const body = await runNativeCodexRequest("gpt-5.6-sol(ultra)")
+	it("clamps Luna's unsupported Ultra to Max before the executor runs", async () => {
+		// gpt-6-luna does not offer "ultra", so the thinking layer clamps it here.
+		const body = await runNativeCodexRequest("gpt-6-luna(ultra)")
 
-		expect(body.model).toBe("gpt-5.6-sol")
-		expect(body.reasoning).toEqual({ effort: "ultra" })
+		expect(body.model).toBe("gpt-6-luna")
+		expect(body.reasoning).toEqual({ effort: "max" })
 	})
 
 	it("converts unsupported Luna Ultra to Max without dropping reasoning metadata", async () => {
@@ -100,7 +101,9 @@ describe("native Codex passthrough thinking suffixes", () => {
 		expect(body.reasoning).toEqual({ effort: "max", summary: "detailed" })
 	})
 
-	it("forwards Ultra through a Terra review alias", async () => {
+	it("keeps Ultra through a Terra review alias, leaving the wire translation to the executor", async () => {
+		// gpt-5.6-terra is the one served model that offers "ultra"; the executor
+		// rewrites it to "max" because the backend 400s on the literal string.
 		const body = await runNativeCodexRequest("gpt-5.6-terra-review(ultra)", {
 			effort: "low",
 		})

@@ -96,8 +96,10 @@ describe("getCapabilitiesForModel", () => {
 		)
 	})
 
-	it("reports Codex GPT 6.0 Astra as a vision and thinking capable model", () => {
-		expect(getCapabilitiesForModel("codex", "gpt-6-astra")).toMatchObject({
+	// Every id the live ChatGPT catalogue serves reports the same window, so the
+	// check is on a served id rather than one the backend has dropped.
+	it("reports Codex GPT-6-Luna as a vision and thinking capable model", () => {
+		expect(getCapabilitiesForModel("codex", "gpt-6-luna")).toMatchObject({
 			vision: true,
 			reasoning: true,
 			search: true,

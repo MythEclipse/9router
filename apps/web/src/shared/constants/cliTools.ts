@@ -710,7 +710,7 @@ amp --model "{{model}}"
 				alias: "sonnet",
 				defaultValue: "cc/claude-sonnet-4-6",
 			},
-			{ id: "gpt-6.1-sol", name: "GPT 6.1 Sol", alias: "gpt6", defaultValue: "cx/gpt-6.1-sol" },
+			{ id: "gpt-6-luna", name: "GPT-6-Luna", alias: "gpt6", defaultValue: "cx/gpt-6-luna" },
 			{
 				id: "gemini-3.1-pro",
 				name: "Gemini 3.1 Pro",

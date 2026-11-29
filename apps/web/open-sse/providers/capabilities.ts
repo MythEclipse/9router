@@ -940,16 +940,8 @@ const KIRO_GPT_5_6_CAPABILITIES = {
 	maxOutput: 128000,
 }
 
-// Codex OAuth (ChatGPT backend) — per-model context window reported by upstream
-// (lower than OpenAI API's 1.05M). Sol differs from Terra/Luna. #2720
-const CODEX_GPT_56_SOL_CAPS = {
-	vision: true,
-	reasoning: true,
-	search: true,
-	thinkingFormat: "openai",
-	contextWindow: 372000,
-	maxOutput: 128000,
-}
+// Codex OAuth (ChatGPT backend). Every id the backend serves reports the same
+// window (272000, ceiling 872000), so one shape covers all of them.
 const CODEX_GPT_56_DEFAULT_CAPS = {
 	vision: true,
 	reasoning: true,
@@ -1153,52 +1145,22 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 		},
 	},
 	codex: {
-		"gpt-6-astra": {
-			vision: true,
-			reasoning: true,
-			search: true,
-			thinkingFormat: "openai",
-			contextWindow: 272000,
-			maxOutput: 128000,
-		},
-		"gpt-6-sol": {
-			vision: true,
-			reasoning: true,
-			search: true,
-			thinkingFormat: "openai",
-			contextWindow: 272000,
-			maxOutput: 128000,
-		},
-		// codex-rs/models-manager/models.json: gpt-6.1-terra has context_window 500000 on Codex
-		// (the API model is 1.05M; Codex caps the default window like its siblings).
-		"gpt-6.1-terra": {
-			vision: true,
-			reasoning: true,
-			search: true,
-			thinkingFormat: "openai",
-			contextWindow: 500000,
-			maxOutput: 128000,
-		},
-		"gpt-6-luna": {
-			vision: true,
-			reasoning: true,
-			search: true,
-			thinkingFormat: "openai",
-			contextWindow: 272000,
-			maxOutput: 128000,
-		},
-		"gpt-6-astra[1m]": CODEX_EXTENDED_CAPS,
-		"gpt-6-sol[1m]": CODEX_EXTENDED_CAPS,
+		// Every id the ChatGPT backend serves reports context_window 272000 and
+		// max_context_window 872000 (backend-api/codex/models), and all of them
+		// accept images. The [1m] aliases publish the 872k ceiling so a client can
+		// ask for the extended window explicitly.
+		"gpt-6-luna": CODEX_GPT_56_DEFAULT_CAPS,
 		"gpt-6-luna[1m]": CODEX_EXTENDED_CAPS,
-		"gpt-5.6-sol[1m]": CODEX_EXTENDED_CAPS,
-		"gpt-5.6-terra[1m]": CODEX_EXTENDED_CAPS,
-		"gpt-5.6-luna[1m]": CODEX_EXTENDED_CAPS,
-		"gpt-5.6-sol": CODEX_GPT_56_SOL_CAPS,
-		"gpt-5.6-sol-review": CODEX_GPT_56_SOL_CAPS,
 		"gpt-5.6-terra": CODEX_GPT_56_DEFAULT_CAPS,
+		"gpt-5.6-terra[1m]": CODEX_EXTENDED_CAPS,
 		"gpt-5.6-terra-review": CODEX_GPT_56_DEFAULT_CAPS,
 		"gpt-5.6-luna": CODEX_GPT_56_DEFAULT_CAPS,
+		"gpt-5.6-luna[1m]": CODEX_EXTENDED_CAPS,
 		"gpt-5.6-luna-review": CODEX_GPT_56_DEFAULT_CAPS,
+		// visibility=hide upstream, but served: same window and modalities.
+		"gpt-reserve": CODEX_GPT_56_DEFAULT_CAPS,
+		"gpt-reserve[1m]": CODEX_EXTENDED_CAPS,
+		"codex-auto-review": CODEX_GPT_56_DEFAULT_CAPS,
 	},
 	kiro: {
 		"gpt-5.6-sol": KIRO_GPT_5_6_CAPABILITIES,
@@ -1916,6 +1878,11 @@ export const PATTERN_CAPABILITIES = [
 	{ pattern: "*gpt-5.5*", caps: GPT5_LONG_1M },
 	{ pattern: "*gpt-5.6*", caps: GPT5_LONG_1M },
 	{ pattern: "*gpt-5*", caps: GPT5_FULL },
+	// Codex's reserve lane and its auto-review model carry no version number, so
+	// they need their own patterns: the provider table above only matches the
+	// exact id, and the dashboard renders these as `gpt-reserve(high)`.
+	{ pattern: "*gpt-reserve*", caps: GPT5_FULL },
+	{ pattern: "*codex-auto-review*", caps: GPT5_FULL },
 	{
 		pattern: "*gpt-4o*",
 		caps: { vision: true, search: true, contextWindow: 128000, maxOutput: 16384 },

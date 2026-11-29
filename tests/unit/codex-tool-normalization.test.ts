@@ -2,16 +2,21 @@ import { describe, expect, it } from "vitest"
 
 import { CodexExecutor } from "../../apps/web/open-sse/executors/codex.js"
 
+// Every model the ChatGPT backend serves is Responses-Lite, and the Lite shape
+// moves tools into an `additional_tools` input item. Tool normalization is not
+// Lite-specific, so exercise it on a legacy slug that keeps `body.tools` in place.
+const LEGACY_MODEL = "gpt-5.3-codex"
+
 function normalizeTools(tools) {
 	const executor = new CodexExecutor()
 	const body = {
-		model: "gpt-5.6-terra",
+		model: LEGACY_MODEL,
 		input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "probe" }] }],
 		tools,
 		stream: true,
 	}
 
-	executor.transformRequest("gpt-5.6-terra", body, true, {
+	executor.transformRequest(LEGACY_MODEL, body, true, {
 		connectionId: "test-codex-tools",
 		providerSpecificData: {},
 	})

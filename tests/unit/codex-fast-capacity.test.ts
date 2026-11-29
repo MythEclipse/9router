@@ -12,7 +12,7 @@ function streamFromText(text) {
 }
 
 describe("Codex fast tier and capacity handling", () => {
-	it("maps Codex fast tier to priority and max reasoning to xhigh", () => {
+	it("maps Codex fast tier to priority and passes max through", () => {
 		const executor = new CodexExecutor()
 		const body = executor.transformRequest(
 			"gpt-reserve",
@@ -27,7 +27,9 @@ describe("Codex fast tier and capacity handling", () => {
 		)
 
 		expect(body.service_tier).toBe("priority")
-		expect(body.reasoning.effort).toBe("xhigh")
+		// The live wire accepts "max" for every served model, so it is no longer
+		// downgraded to xhigh.
+		expect(body.reasoning.effort).toBe("max")
 	})
 
 	it("uses ChatGPT workspace header fallback", () => {
@@ -81,13 +83,19 @@ describe("Codex fast tier and capacity handling", () => {
 })
 
 describe("Codex reasoning normalization", () => {
+	// "ultra" is a client-side level only: the backend 400s on the literal
+	// string, so it is always translated. "minimal" is likewise a hard 400 and
+	// collapses to the floor.
 	it.each([
-		["gpt-5.6-sol", "max", "max"],
-		["gpt-5.6-sol", "ultra", "ultra"],
+		["gpt-6-luna", "max", "max"],
+		["gpt-6-luna", "ultra", "max"],
+		["gpt-6-luna", "minimal", "low"],
 		["gpt-5.6-terra", "max", "max"],
-		["gpt-5.6-terra", "ultra", "ultra"],
+		["gpt-5.6-terra", "ultra", "max"],
+		["gpt-5.6-terra", "minimal", "low"],
 		["gpt-5.6-luna", "max", "max"],
 		["gpt-5.6-luna", "ultra", "max"],
+		["gpt-reserve", "ultra", "max"],
 	])("normalizes %s effort %s to %s", (model, effort, expected) => {
 		const body = new CodexExecutor().transformRequest(
 			model,
@@ -116,6 +124,6 @@ describe("Codex reasoning normalization", () => {
 		)
 
 		expect(body.model).toBe("gpt-5.6-terra")
-		expect(body.reasoning.effort).toBe("ultra")
+		expect(body.reasoning.effort).toBe("max")
 	})
 })

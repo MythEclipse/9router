@@ -37,8 +37,8 @@ describe("gpt-6 / gpt-5.4+ context windows", () => {
 			272000,
 		)
 		expect(getCapabilitiesForModel("codex", "gpt-5.6-luna").contextWindow).toBe(272000)
-		expect(getCapabilitiesForModel("codex", "gpt-5.6-sol").contextWindow).toBe(372000)
-		expect(getCapabilitiesForModel("codex", "gpt-6-astra").contextWindow).toBe(272000)
+		expect(getCapabilitiesForModel("codex", "gpt-5.6-terra").contextWindow).toBe(272000)
+		expect(getCapabilitiesForModel("codex", "gpt-6-luna").contextWindow).toBe(272000)
 	})
 
 	it("keeps Devin CLI's seven GPT-5.4/5.5 variants at the gateway's 200k limit", () => {

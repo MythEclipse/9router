@@ -191,10 +191,17 @@ function resolveCacheSessionId(body, credentials) {
 
 function normalizeReasoningEffort(model, value) {
 	const supportedLevels = getThinkingLevels("codex", model)
+	// "ultra" is a client-side level, not a wire value: the CLI picker offers it
+	// for gpt-5.6-terra but sends `effort: "max"`, and the backend 400s on the
+	// literal string ("Invalid value: 'ultra'. Supported values are: ...").
+	// Translate it before the passthrough check below, which would otherwise
+	// forward it verbatim now that the registry advertises the level.
+	if (value === "ultra") return supportedLevels?.includes("max") ? "max" : "xhigh"
 	if (supportedLevels?.includes(value)) return value
+	// "minimal" is a hard 400 on every live model; "none" is accepted but the
+	// catalogue and the CLI picker both omit it. Both become the lowest level.
 	if (isCodexResponsesLiteModel(model) && (value === "none" || value === "minimal")) return "low"
-	if (value === "ultra" && supportedLevels?.includes("max")) return "max"
-	if (value === "max" || value === "ultra") return "xhigh"
+	if (value === "max") return "xhigh"
 	return value
 }
 
@@ -274,7 +281,20 @@ export class CodexExecutor extends BaseExecutor {
 	 * Override headers to add codex-specific identity headers.
 	 * transformRequest runs BEFORE buildHeaders, sets this._currentSessionId.
 	 */
-	buildHeaders(credentials, stream = true, _url = null, model = null, body = null) {
+	buildHeaders(
+		credentials: {
+			connectionId?: string
+			providerSpecificData?: {
+				workspaceId?: string
+				chatgptAccountId?: string
+				accountId?: string
+			} | null
+		} | null = null,
+		stream = true,
+		_url: string | null = null,
+		model: string | null = null,
+		body: { tools?: { type?: string }[] | null } | null = null,
+	) {
 		const headers = super.buildHeaders(credentials, stream)
 		if (
 			isCodexResponsesLiteModel(model && getModelUpstreamId("cx", model)) &&

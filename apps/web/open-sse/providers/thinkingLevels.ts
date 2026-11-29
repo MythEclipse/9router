@@ -36,6 +36,12 @@ const FORMAT_LEVELS = {
 }
 
 const CODEX_GPT_5_6_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+// Codex (ChatGPT backend) live wire set. "minimal" is a hard 400 on every model
+// the backend serves, and "none" is accepted but absent from both the catalogue
+// and the CLI picker, so neither is offered. "ultra" is a client-side level the
+// CLI turns into `effort: "max"` before sending; the executor does the same.
+const CODEX_LIVE_LEVELS = ["low", "medium", "high", "xhigh", "max"]
+const CODEX_LIVE_ULTRA_LEVELS = [...CODEX_LIVE_LEVELS, "ultra"]
 const OPENAI_MAX_EFFORT_MODEL = /(?:^|\/)gpt-(?:5\.6|6)(?:[.-]|$)/i
 const isOpenAICompatibleNode = (provider) => String(provider || "").startsWith("openai-compatible-")
 
@@ -66,10 +72,15 @@ const PATTERN_THINKING = [
 	{ provider: "antigravity", pattern: "*claude*opus-5.5*", levels: AG_CLAUDE_5_5_LEVELS },
 	{ pattern: "*claude*4.6*", levels: CLAUDE_NO_XHIGH },
 	{ pattern: "*claude*4-6*", levels: CLAUDE_NO_XHIGH },
-	{ provider: "codex", pattern: "*gpt-6*", levels: CODEX_GPT_5_6_LEVELS },
-	{ provider: "codex", pattern: "*gpt-5.6-sol*", levels: [...CODEX_GPT_5_6_LEVELS, "ultra"] },
-	{ provider: "codex", pattern: "*gpt-5.6-terra*", levels: [...CODEX_GPT_5_6_LEVELS, "ultra"] },
-	{ provider: "codex", pattern: "*gpt-5.6-luna*", levels: CODEX_GPT_5_6_LEVELS },
+	// Codex serves only the ids in backend-api/codex/models, and all of them share
+	// one wire enum: low..max, no "minimal", no "none". gpt-5.6-terra additionally
+	// offers the client-side "ultra" level. The registry entries win for the ids
+	// it declares; these patterns cover a bare slug sent straight through.
+	{ provider: "codex", pattern: "*gpt-6*", levels: CODEX_LIVE_LEVELS },
+	{ provider: "codex", pattern: "*gpt-5.6-terra*", levels: CODEX_LIVE_ULTRA_LEVELS },
+	{ provider: "codex", pattern: "*gpt-5.6*", levels: CODEX_LIVE_LEVELS },
+	{ provider: "codex", pattern: "*gpt-reserve*", levels: CODEX_LIVE_LEVELS },
+	{ provider: "codex", pattern: "*codex-auto-review*", levels: CODEX_LIVE_LEVELS },
 	{ pattern: "*codex*", levels: ["low", "medium", "high", "xhigh"] }, // codex cannot disable thinking
 	// OpenCode Free (oc) MiMo rides the same OpenRouter-backed route as the rest of
 	// that lane and takes the full OpenAI effort enum verbatim (probed live: all

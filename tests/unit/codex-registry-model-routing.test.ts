@@ -1,9 +1,11 @@
 /**
  * Tests for #4202 and #4405
  *
- * #4202 — Codex registry has ghost models (always HTTP 400) and is missing
- *   gpt-daybreak-blue-latest / gpt-reserve.
- *   Fix: remove gpt-5.4/mini/spark entries + gpt-5.4-image; add gpt-daybreak-blue-latest and gpt-reserve.
+ * #4202 — Codex registry must match GET backend-api/codex/models, which is the
+ *   only catalogue the ChatGPT backend will serve. Any id outside it answers 400
+ *   "The '<id>' model is not supported when using Codex with a ChatGPT account"
+ *   and the error rules turn that into a 30-minute model lock shared by every
+ *   connection, so a stale entry is worse than a missing one.
  *
  * #4405 — Bare Codex model slugs (e.g. gpt-5.6-terra from the CLI /model picker)
  *   routed to provider "openai" instead of "codex", causing 404 for users without
@@ -54,28 +56,35 @@ describe("Codex registry — ghost models removed (#4202)", () => {
 	})
 })
 
-describe("Codex registry — new models added (#4202)", () => {
-	it("gpt-daybreak-blue-latest is present", () => {
-		expect(codexSrc).toContain('"gpt-daybreak-blue-latest"')
-	})
+describe("Codex registry — matches the live ChatGPT catalogue (#4202)", () => {
+	// The five slugs GET backend-api/codex/models returns for a ChatGPT account.
+	for (const slug of [
+		"gpt-reserve",
+		"gpt-6-luna",
+		"gpt-5.6-terra",
+		"gpt-5.6-luna",
+		"codex-auto-review",
+	]) {
+		it(`${slug} is present`, () => {
+			expect(codexSrc).toContain(`"${slug}"`)
+		})
+	}
 
-	it("gpt-reserve is present", () => {
-		expect(codexSrc).toContain('"gpt-reserve"')
-	})
-})
-
-describe("Codex registry — still-live models kept (#4202 regression guard)", () => {
-	it("gpt-5.6-sol still present", () => {
-		expect(codexSrc).toContain('"gpt-5.6-sol"')
-	})
-
-	it("gpt-5.6-terra still present", () => {
-		expect(codexSrc).toContain('"gpt-5.6-terra"')
-	})
-
-	it("gpt-6-astra still present", () => {
-		expect(codexSrc).toContain('"gpt-6-astra"')
-	})
+	// Every one of these answers 400 model_not_in_accessible_catalog upstream.
+	for (const slug of [
+		"gpt-6.2-sol",
+		"gpt-6.2-astra",
+		"gpt-6.1-sol",
+		"gpt-6.1-terra",
+		"gpt-6-astra",
+		"gpt-6-sol",
+		"gpt-5.6-sol",
+		"gpt-daybreak-blue-latest",
+	]) {
+		it(`${slug} is not advertised`, () => {
+			expect(codexSrc).not.toContain(`"${slug}"`)
+		})
+	}
 })
 
 // ── #4405 Model prefix routing ───────────────────────────────────────────────

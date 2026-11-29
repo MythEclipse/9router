@@ -7,8 +7,8 @@ import {
 import { handleImageGenerationCore } from "../../apps/web/open-sse/handlers/imageGenerationCore"
 import { getModelInfoCore } from "../../apps/web/open-sse/services/model"
 
-// GPT-6 is the current Codex generation; the gpt-5.6-sol/luna/terra image aliases
-// were retired with their base models. Only gpt-6-sol exposes an image variant.
+// gpt-6-sol-image is an image-only entry: its base chat model is no longer in the
+// ChatGPT catalogue, so there is no chat twin to pair it with.
 const models = ["gpt-6-sol"]
 
 afterEach(() => vi.unstubAllGlobals())
@@ -24,7 +24,8 @@ describe("Codex GPT-6 image models", () => {
 		})
 		expect(isValidModel("cx", `${model}-image`)).toBe(true)
 		expect(getModelType("cx", `${model}-image`)).toBe("image")
-		expect(catalog.find((entry) => entry.id === model)).toBeDefined()
+		// The base chat model is not served by the ChatGPT backend any more, so the
+		// image entry stands alone rather than shadowing a chat model.
 		expect(getModelType("cx", model)).not.toBe("image")
 	})
 

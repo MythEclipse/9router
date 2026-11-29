@@ -24,10 +24,15 @@ import { fileURLToPath } from "node:url"
 /** How far above the module to look. src/infrastructure/db and dist/ both fit. */
 const MAX_ASCENT = 5
 
-/** A directory qualifies only if it holds at least one `.sql` file. */
+/**
+ * A directory qualifies only if it holds a real migration journal: at least one
+ * `.sql` file named like `NNNN-name.sql`. Matching a bare `.sql` suffix let an
+ * unrelated script anywhere up the tree (a scratch `pg.sql` under TMPDIR) be
+ * mistaken for the journal, which then applied nothing and reported success.
+ */
 function holdsSql(dir: string): boolean {
 	if (!existsSync(dir)) return false
-	return readdirSync(dir).some((f) => f.endsWith(".sql"))
+	return readdirSync(dir).some((f) => /^\d{4}-.+\.sql$/.test(f))
 }
 
 /**
@@ -93,7 +98,7 @@ export function runMigrations(
 	)
 
 	const files = readdirSync(dir)
-		.filter((f) => f.endsWith(".sql"))
+		.filter((f) => /^\d{4}-.+\.sql$/.test(f))
 		.sort()
 
 	for (const file of files) {
