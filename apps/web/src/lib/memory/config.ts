@@ -72,6 +72,16 @@ export interface MemoryConfig {
 	retainTags: string[]
 	recallBudget: RecallBudget
 	recallMaxTokens: number
+	/**
+	 * Per-call deadline for recall and retain, in milliseconds.
+	 *
+	 * This is a *bound on a healthy call*, not a latency target — it exists so a
+	 * wedged backend cannot hold a chat request open, and it must therefore sit
+	 * above the backend's own p99. A bank with a cross-encoder reranker answers a
+	 * recall in ~2.5 s at p50 and ~14 s at eight-way concurrency, so anything
+	 * sub-second times out on every call against a working service and opens the
+	 * breaker on it. See `DEFAULT_TIMEOUT_MS` in `hindsightClient.ts`.
+	 */
 	timeoutMs: number
 	/**
 	 * The frame Hindsight's extraction model reads the transcript in.
@@ -147,7 +157,7 @@ const DEFAULTS: MemoryConfig = {
 	retainTags: [],
 	recallBudget: "mid",
 	recallMaxTokens: 1200,
-	timeoutMs: 800,
+	timeoutMs: 10_000,
 	retainContext: DEFAULT_RETAIN_CONTEXT,
 	retainLabels: DEFAULT_RETAIN_LABELS,
 	observationScopes: DEFAULT_OBSERVATION_SCOPES,

@@ -441,3 +441,133 @@ describe("hindsight client fail-open contract", () => {
 		expect(hindsightBreakerState(ENDPOINT.baseUrl).open).toBe(false)
 	})
 })
+
+/**
+ * The breaker must describe the *service*, not this caller's request, and it must
+ * not be able to see the data path's verdict when asked about reachability.
+ *
+ * These four cases pin the incident where an 800 ms deadline against a ~2.5 s bank
+ * opened the breaker and the dashboard then reported `Unreachable` for a service
+ * answering `/health` in 3 ms.
+ */
+describe("breaker counts service failures only", () => {
+	it("does not open on a 4xx — the service answered, the request was wrong", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response("bad tag filter", { status: 400 })),
+		)
+		for (let attempt = 0; attempt < 5; attempt += 1) {
+			await postHindsight(ENDPOINT, "/v1/x", {}, { operation: "recall" })
+		}
+		// Five malformed requests say nothing about the service being up, so the
+		// breaker stays closed and the next caller still gets a real attempt.
+		const state = hindsightBreakerState(ENDPOINT.baseUrl)
+		expect(state.open).toBe(false)
+		expect(state.failures).toBe(0)
+	})
+
+	it("does not open when the caller disconnects mid-flight", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				(_url: string, init: { signal?: AbortSignal }) =>
+					new Promise((_resolve, reject) => {
+						init.signal?.addEventListener("abort", () => reject(new Error("aborted")))
+					}),
+			),
+		)
+		// A browser tab closing is not the bank being down. Three of them used to
+		// open the breaker for every other caller.
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			const controller = new AbortController()
+			const pending = postHindsight(
+				ENDPOINT,
+				"/v1/x",
+				{},
+				{
+					operation: "recall",
+					signal: controller.signal,
+				},
+			)
+			controller.abort()
+			expect(await pending).toBeNull()
+		}
+		expect(hindsightBreakerState(ENDPOINT.baseUrl).open).toBe(false)
+	})
+
+	it("records why it opened, so the badge can name a cause", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response("down", { status: 503 })),
+		)
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			await postHindsight(ENDPOINT, "/v1/x", {}, { operation: "recall" })
+		}
+		const state = hindsightBreakerState(ENDPOINT.baseUrl)
+		expect(state.open).toBe(true)
+		expect(state.lastReason).toBe("HTTP 503")
+		expect(state.lastFailureAt).toBeGreaterThan(0)
+	})
+
+	it("a skipBreaker probe still dials while the breaker is open", async () => {
+		const fetchSpy = vi.fn(async () => new Response("down", { status: 503 }))
+		vi.stubGlobal("fetch", fetchSpy)
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			await postHindsight(ENDPOINT, "/v1/x", {}, { operation: "recall" })
+		}
+		expect(hindsightBreakerState(ENDPOINT.baseUrl).open).toBe(true)
+
+		// The admin health probe. It must reach the wire — a reachability check
+		// that short-circuits on a latency verdict cannot observe reachability,
+		// which is exactly how the dashboard came to say `Unreachable` for a bank
+		// that was answering normally.
+		const callsBefore = fetchSpy.mock.calls.length
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(JSON.stringify({ status: "ok" }), { status: 200 })),
+		)
+		const health = await getHindsight<{ status: string }>(ENDPOINT, "/health", {
+			operation: "health",
+			timeoutMs: 2000,
+			skipBreaker: true,
+		})
+		expect(health).toEqual({ status: "ok" })
+		expect(fetchSpy.mock.calls.length).toBe(callsBefore)
+	})
+
+	it("a skipBreaker probe does not open the breaker for the chat path", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response("down", { status: 503 })),
+		)
+		// Three admin page loads against a dead service must not be what stops
+		// user traffic from trying.
+		for (let attempt = 0; attempt < 4; attempt += 1) {
+			await getHindsight(ENDPOINT, "/health", { operation: "health", skipBreaker: true })
+		}
+		expect(hindsightBreakerState(ENDPOINT.baseUrl).open).toBe(false)
+	})
+})
+
+describe("the default deadline is a bound, not a latency target", () => {
+	it("defaults to a value above a real bank's recall p99", () => {
+		// A recall against a cross-encoder-reranked bank measures ~2.5 s at p50 and
+		// ~14 s at eight-way concurrency. A sub-second default timed out on every
+		// call against a healthy service; this pins the floor.
+		const config = resolveMemoryConfig({
+			settings: { memory: { baseUrl: "http://h:8888", bankId: "shared" } },
+			keyOptedIn: true,
+		})
+		expect(config.timeoutMs).toBeGreaterThanOrEqual(10_000)
+	})
+
+	it("still honours an explicit operator override", () => {
+		// The fix must not hard-code the value: an operator with a slow bank has to
+		// be able to raise it, and one with a fast local bank to lower it.
+		const config = resolveMemoryConfig({
+			settings: { memory: { baseUrl: "http://h:8888", timeoutMs: 3000 } },
+			keyOptedIn: true,
+		})
+		expect(config.timeoutMs).toBe(3000)
+	})
+})

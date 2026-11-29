@@ -17,18 +17,46 @@
  * 3. **Nothing here throws.** Fail-open is the contract: `recall` and `retain` answer
  *    with a value or `null`, never with an exception, because the caller is a chat
  *    request that must not fail because a side service did.
+ *
+ * The deadline and the breaker are separate concerns and must stay separate: a
+ * deadline that is too tight manufactures failures that look like an outage, and a
+ * health probe sharing the data-path breaker reports an outage that does not exist.
+ * Both are handled below — see `DEFAULT_TIMEOUT_MS` and `skipBreaker`.
  */
 
-/** Consecutive failures before the breaker opens. */
+/**
+ * Consecutive failures before the breaker opens.
+ *
+ * Only failures that say something about the *service* count: a 5xx, a refused
+ * connection, a timeout. A 4xx is this caller's request being wrong and is not
+ * evidence the service is down, so it neither opens the breaker nor resets it.
+ */
 const BREAKER_THRESHOLD = 3
 /** How long the breaker stays open before one probe is allowed through. */
 const BREAKER_COOLDOWN_MS = 30_000
-/** Default per-call deadline: a recall must fit inside a chat turn's first byte. */
-const DEFAULT_TIMEOUT_MS = 800
+/**
+ * Default per-call deadline, in milliseconds.
+ *
+ * Deliberately NOT sub-second. A recall against a real bank with a cross-encoder
+ * reranker measures ~2.5 s at p50 and ~14 s under eight-way concurrency (measured
+ * against `hermes-gemini`, 80 reranker candidates); a chat turn's first byte is not
+ * the binding constraint, the backend's own latency is. An 800 ms deadline — the
+ * previous value — timed out on *every* call against a perfectly healthy service,
+ * opened the breaker after three, and made the dashboard report `Unreachable` for a
+ * bank answering `/health` in 3 ms.
+ *
+ * Callers that genuinely need a tighter bound (the admin health probe) pass
+ * `timeoutMs` explicitly.
+ */
+const DEFAULT_TIMEOUT_MS = 10_000
 
 interface BreakerState {
 	failures: number
 	openUntil: number
+	/** The instant the last failure was recorded, for the status route's age. */
+	lastFailureAt: number
+	/** The last reason the breaker counted, so an operator reads a cause not a count. */
+	lastReason: string
 }
 
 /** Keyed by base URL: two configured Hindsight instances fail independently. */
@@ -41,6 +69,20 @@ export interface HindsightRequestOptions {
 	signal?: AbortSignal | null
 	/** Label for the failure path, so a log line names the operation. */
 	operation: string
+	/**
+	 * Do not consult or update the breaker.
+	 *
+	 * For probes that must answer "is the service reachable?" rather than "may the
+	 * chat path spend latency on it?". The admin health check is the case this
+	 * exists for: reading it through the data-path breaker made the dashboard
+	 * report `Unreachable` whenever recall was slow, because a probe that never
+	 * dials cannot observe reachability — it only replays a stale verdict.
+	 *
+	 * Such a probe also must not *count*: a health check is not user traffic, and
+	 * three admin page loads against a genuinely dead service should not be what
+	 * opens the breaker for the chat path.
+	 */
+	skipBreaker?: boolean
 }
 
 export interface HindsightEndpoint {
@@ -49,28 +91,50 @@ export interface HindsightEndpoint {
 	apiKey?: string | null
 }
 
-/** The state of the breaker for one endpoint — for the admin status route. */
+/**
+ * The state of the breaker for one endpoint — for the admin status route.
+ *
+ * `open` is the breaker's own verdict, not a reachability measurement. Callers
+ * that render it must say so, because an open breaker is also what makes the
+ * reachability probe return nothing unless it opts out via `skipBreaker`.
+ */
 export function hindsightBreakerState(baseUrl: string): {
 	open: boolean
 	failures: number
 	retryInMs: number
+	lastFailureAt: number | null
+	lastReason: string | null
 } {
 	const state = breakers.get(baseUrl)
-	if (!state) return { open: false, failures: 0, retryInMs: 0 }
+	if (!state)
+		return { open: false, failures: 0, retryInMs: 0, lastFailureAt: null, lastReason: null }
 	const retryInMs = Math.max(0, state.openUntil - Date.now())
-	return { open: retryInMs > 0, failures: state.failures, retryInMs }
+	return {
+		open: retryInMs > 0,
+		failures: state.failures,
+		retryInMs,
+		lastFailureAt: state.lastFailureAt || null,
+		lastReason: state.lastReason || null,
+	}
 }
 
 function recordSuccess(baseUrl: string) {
-	breakers.set(baseUrl, { failures: 0, openUntil: 0 })
+	breakers.set(baseUrl, { failures: 0, openUntil: 0, lastFailureAt: 0, lastReason: "" })
 }
 
-function recordFailure(baseUrl: string) {
-	const previous = breakers.get(baseUrl) ?? { failures: 0, openUntil: 0 }
+function recordFailure(baseUrl: string, reason: string) {
+	const previous = breakers.get(baseUrl) ?? {
+		failures: 0,
+		openUntil: 0,
+		lastFailureAt: 0,
+		lastReason: "",
+	}
 	const failures = previous.failures + 1
 	breakers.set(baseUrl, {
 		failures,
 		openUntil: failures >= BREAKER_THRESHOLD ? Date.now() + BREAKER_COOLDOWN_MS : 0,
+		lastFailureAt: Date.now(),
+		lastReason: reason,
 	})
 }
 
@@ -155,7 +219,8 @@ async function requestHindsight<T>(
 ): Promise<{ ok: boolean; data: T | null }> {
 	const { baseUrl, apiKey } = endpoint
 	if (!baseUrl) return { ok: false, data: null }
-	if (hindsightBreakerState(baseUrl).open) return { ok: false, data: null }
+	const tracksBreaker = options.skipBreaker !== true
+	if (tracksBreaker && hindsightBreakerState(baseUrl).open) return { ok: false, data: null }
 
 	const timeoutMs =
 		typeof options.timeoutMs === "number" && options.timeoutMs > 0
@@ -180,18 +245,50 @@ async function requestHindsight<T>(
 			signal: controller.signal,
 		})
 		if (!response.ok) {
-			recordFailure(baseUrl)
+			// A 4xx is this caller's request being wrong — a bad tag filter, an
+			// unknown bank, a rejected body. The service answered, so it is up:
+			// counting it would open the breaker on a healthy dependency and then
+			// refuse every *other* caller's request for 30 s because of one
+			// malformed one. 5xx and 429 are the service saying "not now".
+			if (response.status >= 500 || response.status === 429) {
+				if (tracksBreaker) recordFailure(baseUrl, `HTTP ${response.status}`)
+			}
 			return { ok: false, data: null }
 		}
-		recordSuccess(baseUrl)
+		if (tracksBreaker) recordSuccess(baseUrl)
 		// A retain answered with 202/204 has no body to parse.
 		const text = await response.text()
 		return { ok: true, data: text ? (JSON.parse(text) as T) : null }
-	} catch {
-		recordFailure(baseUrl)
+	} catch (error) {
+		// Abort has two causes and they must not be conflated: the deadline firing
+		// is the service being too slow (a real failure), while the caller
+		// disconnecting says nothing about the service at all. Counting a
+		// client-side abort would let a browser tab closing three times open the
+		// breaker for everyone.
+		const callerGone = options.signal?.aborted === true
+		if (tracksBreaker && !callerGone) {
+			recordFailure(baseUrl, describeFetchFailure(error, timeoutMs))
+		}
 		return { ok: false, data: null }
 	} finally {
 		clearTimeout(timer)
 		if (options.signal) options.signal.removeEventListener("abort", onCallerAbort)
 	}
+}
+
+/**
+ * One phrase for why a request failed, for the breaker's status row.
+ *
+ * A timeout and a refused connection both arrive as a thrown `AbortError` or
+ * `TypeError`, and "3 failures" tells an operator nothing. Naming the class is what
+ * turns the dashboard badge into a diagnosis: `timeout after 800ms` and
+ * `connect ECONNREFUSED` have completely different fixes.
+ */
+function describeFetchFailure(error: unknown, timeoutMs: number): string {
+	const name = (error as { name?: string } | null)?.name
+	if (name === "AbortError" || name === "TimeoutError") return `timeout after ${timeoutMs}ms`
+	const cause = (error as { cause?: { code?: string } } | null)?.cause?.code
+	if (cause) return cause
+	const message = (error as { message?: string } | null)?.message
+	return message ? message.slice(0, 120) : "request failed"
 }

@@ -52,7 +52,13 @@ interface MemoryStatus {
 	observationScopes: string | string[][]
 	apiKeyConfigured: boolean
 	reachable: boolean
-	breaker?: { open?: boolean; failures?: number }
+	breaker?: {
+		open?: boolean
+		failures?: number
+		retryInMs?: number
+		lastFailureAt?: number | null
+		lastReason?: string | null
+	}
 }
 
 const BUDGETS = ["low", "mid", "high"] as const
@@ -231,7 +237,26 @@ export default function MemoryClient() {
 
 	const optedIn = new Set(status?.optedInKeys ?? [])
 	const reachable = status?.reachable ?? false
+	// Two independent facts, and the page must not conflate them. `reachable` is
+	// what the server just observed on the wire; `breakerOpen` is the chat path's
+	// circuit state. An open breaker used to force `Unreachable` because the health
+	// probe read through that same breaker, so a slow recall rendered as a dead
+	// service. The probe now bypasses it, and the two badges say what they mean.
 	const breakerOpen = status?.breaker?.open ?? false
+	const breakerFailures = status?.breaker?.failures ?? 0
+	const breakerReason = status?.breaker?.lastReason
+	const breakerRetryInMs = status?.breaker?.retryInMs ?? 0
+	// The badges say what each fact means, and the breaker's own line names the
+	// cause. "Circuit breaker open" on its own sent the last reader hunting a dead
+	// service that was answering in 3 ms; "recall is paused (timeout after 800ms)"
+	// names the fix instead.
+	const breakerDetail = [
+		breakerFailures > 0 ? `${breakerFailures} consecutive failures` : null,
+		breakerReason ?? null,
+		breakerOpen && breakerRetryInMs > 0 ? `retrying in ${Math.ceil(breakerRetryInMs / 1000)}s` : null,
+	]
+		.filter(Boolean)
+		.join(" · ")
 
 	return (
 		<PageShell width="full" className="min-w-0">
@@ -258,7 +283,7 @@ export default function MemoryClient() {
 						<Badge variant={reachable ? "success" : "error"}>
 							{reachable ? "Reachable" : "Unreachable"}
 						</Badge>
-						{breakerOpen ? <Badge variant="warning">Circuit breaker open</Badge> : null}
+						{breakerOpen ? <Badge variant="warning">Recall paused — breaker open</Badge> : null}
 						<span className="text-xs text-text-muted">
 							Bank <code className="text-text-main">{status?.bankId || "—"}</code> at{" "}
 							<code className="text-text-main">{status?.baseUrl || "not configured"}</code>
@@ -267,6 +292,18 @@ export default function MemoryClient() {
 							Refresh
 						</Button>
 					</div>
+					{/* The breaker's verdict is about latency, not liveness, so it gets its
+					    own line with the cause attached. Without this the page showed
+					    "Unreachable" for a healthy bank and left the reader to guess. */}
+					{breakerOpen || breakerFailures > 0 ? (
+						<p className="text-xs text-text-muted mt-2">
+							{breakerOpen ? "Recall and retain are skipped" : "Chat path degraded"} —{" "}
+							{breakerDetail || "no detail recorded"}.
+							{breakerOpen && reachable
+								? " The service answers /health, so this is a latency budget problem, not an outage."
+								: null}
+						</p>
+					) : null}
 					{/* Each host keeps its own settings row, so a URL here that nobody chose is
 					    the resolver's default, not a configuration. Say so instead of letting
 					    localhost:8888 read like a real target. */}

@@ -56,7 +56,20 @@ interface DocumentListResponse {
 	}>
 }
 
-/** Health + effective config, with the bearer token withheld. */
+/**
+ * Health + effective config, with the bearer token withheld.
+ *
+ * The probe runs with `skipBreaker` because it answers a different question than
+ * the chat path does. Reading `/health` through the data-path breaker made this
+ * route report `Unreachable` for a bank that was serving normally: the probe never
+ * dialed, it just replayed the breaker's stale verdict from a recall that had
+ * timed out. A reachability check that cannot reach the service is not a
+ * reachability check.
+ *
+ * `breaker` is still returned, and it is still the chat path's state — the page
+ * needs both facts separately, and conflating them is what produced a badge that
+ * said the service was down when only its latency budget was wrong.
+ */
 export async function GET() {
 	const settings = (await getSettings()) as Record<string, unknown>
 	const config = resolveMemoryConfig({ settings })
@@ -67,7 +80,7 @@ export async function GET() {
 		? await getHindsight<{ status?: string; database?: string }>(
 				{ baseUrl: config.baseUrl, apiKey: config.apiKey },
 				"/health",
-				{ timeoutMs: 2000, operation: "health" },
+				{ timeoutMs: 2000, operation: "health", skipBreaker: true },
 			)
 		: null
 
