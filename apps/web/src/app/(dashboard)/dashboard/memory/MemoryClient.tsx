@@ -47,12 +47,39 @@ interface MemoryStatus {
 	recallBudget: string
 	recallMaxTokens: number
 	timeoutMs: number
+	retainContext: string
+	retainLabels: { user: string; assistant: string; other: string }
+	observationScopes: string | string[][]
 	apiKeyConfigured: boolean
 	reachable: boolean
 	breaker?: { open?: boolean; failures?: number }
 }
 
 const BUDGETS = ["low", "mid", "high"] as const
+
+/**
+ * Consolidation scopes an operator can pick, in the order the form shows them.
+ *
+ * `principal` is the default and the only one that is both useful and safe in a
+ * shared bank: it consolidates one caller's sessions together without letting one
+ * caller's observations reach another. `shared` is offered because a bank with a
+ * single trusted writer (a personal agent) genuinely wants it, and it is spelled
+ * out with its consequence rather than hidden.
+ */
+const SCOPES = [
+	{ value: "principal", label: "Per principal (own sessions merge, principals stay apart)" },
+	{ value: "combined", label: "Combined (per exact tag set — nothing merges across sessions)" },
+	{ value: "per_tag", label: "Per tag" },
+	{ value: "shared", label: "Shared (untagged — every reader of the bank sees it)" },
+] as const
+
+type ScopeChoice = (typeof SCOPES)[number]["value"]
+
+/** The scope the form is showing, from the stored value. */
+function scopeChoice(value: string | string[][] | undefined): ScopeChoice {
+	if (value === "combined" || value === "per_tag" || value === "shared") return value
+	return "principal"
+}
 
 export default function MemoryClient() {
 	const [status, setStatus] = useState<MemoryStatus | null>(null)
@@ -74,6 +101,11 @@ export default function MemoryClient() {
 	const [recallBudget, setRecallBudget] = useState<string>("mid")
 	const [recallMaxTokens, setRecallMaxTokens] = useState("1200")
 	const [timeoutMs, setTimeoutMs] = useState("8000")
+	const [retainContext, setRetainContext] = useState("")
+	const [labelUser, setLabelUser] = useState("User")
+	const [labelAssistant, setLabelAssistant] = useState("Assistant")
+	const [labelOther, setLabelOther] = useState("Tool")
+	const [scope, setScope] = useState<ScopeChoice>("principal")
 
 	const load = useCallback(async () => {
 		try {
@@ -94,6 +126,11 @@ export default function MemoryClient() {
 				setRecallBudget(data.recallBudget ?? "mid")
 				setRecallMaxTokens(String(data.recallMaxTokens ?? 1200))
 				setTimeoutMs(String(data.timeoutMs ?? 8000))
+				setRetainContext(data.retainContext ?? "")
+				setLabelUser(data.retainLabels?.user ?? "User")
+				setLabelAssistant(data.retainLabels?.assistant ?? "Assistant")
+				setLabelOther(data.retainLabels?.other ?? "Tool")
+				setScope(scopeChoice(data.observationScopes))
 			}
 			if (keysRes.ok) {
 				const data = await keysRes.json()
@@ -170,6 +207,12 @@ export default function MemoryClient() {
 					recallBudget,
 					recallMaxTokens: Number(recallMaxTokens),
 					timeoutMs: Number(timeoutMs),
+					retainContext,
+					retainLabels: { user: labelUser, assistant: labelAssistant, other: labelOther },
+					// The form speaks in choices; the API takes a keyword or the glob
+					// list form. "principal" is this build's default glob, spelled out
+					// here so the stored row is explicit rather than an absence.
+					observationScopes: scope === "principal" ? [["principal:*"]] : scope,
 				},
 			},
 			"config",
@@ -396,6 +439,74 @@ export default function MemoryClient() {
 									onChange={(e) => setRetainTags(e.target.value)}
 									placeholder=""
 								/>
+							</label>
+						</div>
+
+						{/* What gets written. Separate from the connection block above
+						    because these shape the retained document itself, not where it
+						    goes — and because "chat turn" was the whole of what the
+						    extraction model used to be told. */}
+						<div className="flex flex-col gap-3">
+							<div>
+								<h3 className="text-xs font-semibold text-text-main">What gets written</h3>
+								<p className="text-xs text-text-muted mt-1">
+									Each turn is stored as a JSON message array with a per-message timestamp and role label.
+									The context below is the frame the extraction model reads it in.
+								</p>
+							</div>
+							<label className="flex flex-col gap-1" htmlFor="memory-retain-context">
+								<span className="text-xs text-text-muted">
+									Retain context — one sentence describing the material
+								</span>
+								<Input
+									id="memory-retain-context"
+									value={retainContext}
+									onChange={(e) => setRetainContext(e.target.value)}
+									placeholder="conversation between a caller of the gateway and the model"
+								/>
+							</label>
+							<div className="grid gap-3 sm:grid-cols-3">
+								<label className="flex flex-col gap-1" htmlFor="memory-label-user">
+									<span className="text-xs text-text-muted">User label</span>
+									<Input
+										id="memory-label-user"
+										value={labelUser}
+										onChange={(e) => setLabelUser(e.target.value)}
+									/>
+								</label>
+								<label className="flex flex-col gap-1" htmlFor="memory-label-assistant">
+									<span className="text-xs text-text-muted">Assistant label</span>
+									<Input
+										id="memory-label-assistant"
+										value={labelAssistant}
+										onChange={(e) => setLabelAssistant(e.target.value)}
+									/>
+								</label>
+								<label className="flex flex-col gap-1" htmlFor="memory-label-other">
+									<span className="text-xs text-text-muted">Tool/other label</span>
+									<Input
+										id="memory-label-other"
+										value={labelOther}
+										onChange={(e) => setLabelOther(e.target.value)}
+									/>
+								</label>
+							</div>
+							<label className="flex flex-col gap-1" htmlFor="memory-scope">
+								<span className="text-xs text-text-muted">
+									Consolidation scope — how observations merge across conversations
+								</span>
+								<select
+									id="memory-scope"
+									className="h-9 rounded-md border border-border-subtle bg-bg-subtle px-2 text-xs text-text-main"
+									value={scope}
+									onChange={(e) => setScope(e.target.value as ScopeChoice)}
+								>
+									{SCOPES.map((option) => (
+										<option key={option.value} value={option.value}>
+											{option.label}
+										</option>
+									))}
+								</select>
 							</label>
 						</div>
 

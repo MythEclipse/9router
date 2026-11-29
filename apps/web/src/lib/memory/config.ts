@@ -64,7 +64,59 @@ export interface MemoryConfig {
 	recallBudget: RecallBudget
 	recallMaxTokens: number
 	timeoutMs: number
+	/**
+	 * The frame Hindsight's extraction model reads the transcript in.
+	 *
+	 * A sentence, not a label. "chat turn" told the extractor nothing about who
+	 * was speaking or what the material was, so it produced facts with no
+	 * provenance; Hermes writes a sentence here and so should this.
+	 */
+	retainContext: string
+	/** Role labels written in front of every retained message. */
+	retainLabels: RetainLabels
+	/**
+	 * How Hindsight consolidates observations across documents.
+	 *
+	 * The server default (`combined`) scopes each observation to its exact tag
+	 * set — which, once every retain carries a `session:` tag, means nothing ever
+	 * merges and recall returns the same fact ten times. A principal glob keeps
+	 * one caller's sessions consolidating together while still keeping principals
+	 * apart. `shared` is offered for a bank whose only writer is trusted; it
+	 * writes untagged observations that every reader sees, so it is never the
+	 * default.
+	 */
+	observationScopes: ObservationScopes
 }
+
+/** A named scope keyword, or the glob list form (`[["principal:*"]]`). */
+export type ObservationScopes = "combined" | "per_tag" | "shared" | string[][]
+
+export interface RetainLabels {
+	user: string
+	assistant: string
+	other: string
+}
+
+/** Hermes' vocabulary, so one shared bank reads the same from either writer. */
+export const DEFAULT_RETAIN_LABELS: RetainLabels = {
+	user: "User",
+	assistant: "Assistant",
+	other: "Tool",
+}
+
+/**
+ * Scoped by principal rather than by the whole tag set.
+ *
+ * `[["principal:*"]]` is a glob over the memory's own tags: every one of this
+ * principal's sessions consolidates into the same observation scope, and no
+ * other principal's does. Verified against the deployment — with `shared`, one
+ * caller's observations came back untagged to every reader; with this, they stay
+ * tagged and stay separated.
+ */
+export const DEFAULT_OBSERVATION_SCOPES: ObservationScopes = [["principal:*"]]
+
+export const DEFAULT_RETAIN_CONTEXT =
+	"conversation between a caller of the 9router gateway and the model the gateway routed to"
 
 const DEFAULTS: MemoryConfig = {
 	enabled: false,
@@ -79,6 +131,9 @@ const DEFAULTS: MemoryConfig = {
 	recallBudget: "mid",
 	recallMaxTokens: 1200,
 	timeoutMs: 800,
+	retainContext: DEFAULT_RETAIN_CONTEXT,
+	retainLabels: DEFAULT_RETAIN_LABELS,
+	observationScopes: DEFAULT_OBSERVATION_SCOPES,
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -112,6 +167,52 @@ function asTags(value: unknown): string[] {
 		if (tag) seen.add(tag)
 	}
 	return [...seen]
+}
+
+/**
+ * Role labels, each falling back independently.
+ *
+ * A blank label is worse than the default: `": text"` gives the extraction model
+ * no speaker at all, which is the failure the label exists to prevent.
+ */
+function asLabels(value: unknown, fallback: RetainLabels): RetainLabels {
+	const record = asRecord(value)
+	if (!record) return fallback
+	const pick = (field: keyof RetainLabels) =>
+		asString(record[field], fallback[field]) || fallback[field]
+	return { user: pick("user"), assistant: pick("assistant"), other: pick("other") }
+}
+
+const SCOPE_KEYWORDS = ["combined", "per_tag", "shared"] as const
+type ScopeKeyword = (typeof SCOPE_KEYWORDS)[number]
+
+function isScopeKeyword(value: string): value is ScopeKeyword {
+	return (SCOPE_KEYWORDS as readonly string[]).includes(value)
+}
+
+/**
+ * A consolidation scope: a keyword, or a list of tag-glob lists.
+ *
+ * Only the two shapes the API accepts get through. An unrecognised value is
+ * dropped to the default rather than forwarded, because Hindsight answers a
+ * malformed `observation_scopes` with a 422 — and a 422 on retain fails open as
+ * "memory is off", which looks exactly like a healthy stage that remembers
+ * nothing.
+ */
+function asObservationScopes(value: unknown, fallback: ObservationScopes): ObservationScopes {
+	if (typeof value === "string") {
+		const keyword = value.trim()
+		return isScopeKeyword(keyword) ? keyword : fallback
+	}
+	if (!Array.isArray(value)) return fallback
+	const groups: string[][] = []
+	for (const group of value) {
+		if (!Array.isArray(group)) return fallback
+		const tags = group.filter((tag): tag is string => typeof tag === "string" && tag.trim() !== "")
+		if (tags.length === 0) return fallback
+		groups.push(tags.map((tag) => tag.trim()))
+	}
+	return groups.length > 0 ? groups : fallback
 }
 
 export interface MemoryConfigInput {
@@ -174,6 +275,9 @@ export function resolveMemoryConfig(input: MemoryConfigInput): MemoryConfig {
 		recallBudget: asBudget(tuned.recallBudget, DEFAULTS.recallBudget),
 		recallMaxTokens: asPositiveInt(tuned.recallMaxTokens, DEFAULTS.recallMaxTokens),
 		timeoutMs: asPositiveInt(tuned.timeoutMs, DEFAULTS.timeoutMs),
+		retainContext: asString(tuned.retainContext, DEFAULTS.retainContext) || DEFAULTS.retainContext,
+		retainLabels: asLabels(tuned.retainLabels, DEFAULTS.retainLabels),
+		observationScopes: asObservationScopes(tuned.observationScopes, DEFAULTS.observationScopes),
 	}
 }
 

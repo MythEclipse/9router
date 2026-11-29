@@ -17,13 +17,14 @@
  * that fails is dropped. The chat answer is never held hostage by memory.
  */
 
+import crypto from "node:crypto"
 import { readRetainedCount, writeRetainedCount } from "@9router/db/repos/memoryStateRepo"
 import { injectSystemPrompt } from "open-sse/rtk/systemInject"
 import { resolveSessionIdentity } from "open-sse/utils/sessionManager"
-import { bankPath, type MemoryConfig } from "./config"
+import { bankPath, DEFAULT_RETAIN_LABELS, type MemoryConfig, type RetainLabels } from "./config"
 import { postHindsight } from "./hindsightClient"
 import { memoryDocumentId, principalTag } from "./principal"
-import { plainMessages } from "./transcript"
+import { isConversational, type PlainMessage, plainMessages } from "./transcript"
 
 /** One recalled fact, as the recall endpoint returns it. */
 interface RecallResult {
@@ -155,6 +156,69 @@ export function memorySessionId(input: {
 	}
 }
 
+/** One retained message, in the shape Hindsight's chunker reads best. */
+export interface RetainedMessage {
+	role: string
+	/** `"<Label>: <text>"` — the label survives chunking, the role alone does not. */
+	content: string
+	/** ISO 8601, one clock for the whole delta. */
+	timestamp: string
+}
+
+/**
+ * Render the delta as the JSON message array Hindsight is built to ingest.
+ *
+ * A string of `role (timestamp): text` lines works, but it throws away the
+ * message boundary and the per-message role: the server's chunker sees one blob,
+ * and the extraction prompt has to re-infer who said what from prose. A JSON
+ * array of `{role, content, timestamp}` keeps both, is the shape Hindsight's own
+ * `update_mode: "append"` merges into a single document, and is what Hermes
+ * writes into the same bank — so one bank reads the same way whoever wrote it.
+ */
+export function renderRetainedTranscript(
+	messages: PlainMessage[],
+	labels: RetainLabels = DEFAULT_RETAIN_LABELS,
+	now: Date = new Date(),
+): { content: string; messages: RetainedMessage[] } {
+	// One clock for the whole delta, because a chat request carries turns that
+	// all happened before this moment; stamping each message from its own read
+	// would date them by how long the client took to send them.
+	const timestamp = now.toISOString()
+	const rendered: RetainedMessage[] = messages.map((message) => {
+		const role = message.role.toLowerCase()
+		const label =
+			role === "user" ? labels.user : role === "assistant" ? labels.assistant : labels.other
+		return { role, content: `${label}: ${message.text}`, timestamp }
+	})
+	return { content: JSON.stringify(rendered), messages: rendered }
+}
+
+/**
+ * Metadata attached to a retained document.
+ *
+ * `session_id` is the one that matters for a later audit ("which conversation is
+ * this?") and `turn_index` is the only way to tell how far a document has grown
+ * without reading its text. Hermes stamps the same names into the same bank, so a
+ * shared bank's documents are filterable by one vocabulary instead of two.
+ */
+export function retainMetadata(input: {
+	sessionId: string
+	messageCount: number
+	turnIndex: number
+	now?: Date
+}): Record<string, string> {
+	const retainedAt = (input.now ?? new Date()).toISOString()
+	return {
+		session_id: input.sessionId,
+		chat_id: input.sessionId,
+		platform: "9router",
+		chat_type: "api",
+		message_count: String(input.messageCount),
+		turn_index: String(input.turnIndex),
+		retained_at: retainedAt,
+	}
+}
+
 /**
  * Retain the part of the conversation this bank has not seen yet.
  *
@@ -190,15 +254,17 @@ export async function retainDelta(input: {
 	const eligible = last?.role === "user" ? messages.slice(0, -1) : messages
 	if (alreadyRetained >= eligible.length) return { retained: 0, reason: "up to date" }
 
-	const delta = eligible.slice(alreadyRetained)
-	if (delta.length === 0) return { retained: 0, reason: "up to date" }
+	const delta = eligible.slice(alreadyRetained).filter(isConversational)
+	if (delta.length === 0) return { retained: 0, reason: "nothing conversational" }
 
-	// "Name (timestamp): text" is the format Hindsight's extraction prompt reads
-	// best — it lets the model attribute each fact and resolve relative dates.
-	const timestamp = new Date().toISOString()
-	const content = delta
-		.map((message) => `${message.role} (${timestamp}): ${message.text}`)
-		.join("\n")
+	const now = new Date()
+	const rendered = renderRetainedTranscript(delta, config.retainLabels, now)
+	const metadata = retainMetadata({
+		sessionId,
+		messageCount: rendered.messages.length,
+		turnIndex: alreadyRetained + delta.length,
+		now,
+	})
 
 	const response = await postHindsight(
 		{ baseUrl: config.baseUrl, apiKey: config.apiKey },
@@ -206,16 +272,33 @@ export async function retainDelta(input: {
 		{
 			// Async keeps the extraction LLM call off this request's critical path.
 			async: true,
+			// A retry after a lost acknowledgement must not enqueue the same delta
+			// twice. Derived from the document and the watermark, so the same
+			// unacknowledged batch always carries the same id — and a batch that
+			// fails *after* the server accepted it is deduplicated instead of
+			// duplicating every extracted fact. A UUID, because the field is one.
+			operation_id: retainOperationId(documentId, alreadyRetained),
 			items: [
 				{
-					content,
+					content: rendered.content,
 					document_id: documentId,
 					update_mode: "append",
-					context: "chat turn",
-					timestamp,
+					// A sentence, not a label: Hindsight feeds this to the extraction
+					// model as the frame the content should be read in, and "chat turn"
+					// told it nothing about who was speaking.
+					context: config.retainContext,
+					timestamp: now.toISOString(),
+					metadata,
 					// The principal tag is the isolation boundary and the caller never
 					// chooses it. `retainTags` is empty unless an operator opted in.
-					tags: [principalTag(apiKey), ...config.retainTags],
+					tags: [principalTag(apiKey), sessionTag(sessionId), ...config.retainTags],
+					// Consolidation scope. Left at the server default (`combined`) every
+					// observation is scoped to its exact tag set — which includes
+					// `session:<id>` — so nothing ever merges across conversations and
+					// recall keeps returning ten near-identical facts. Scoping by the
+					// principal glob keeps each caller's observations consolidated among
+					// their own sessions, and still keeps principals apart.
+					observation_scopes: config.observationScopes,
 				},
 			],
 		},
@@ -225,4 +308,31 @@ export async function retainDelta(input: {
 	if (!response) return { retained: 0, reason: "unavailable" }
 	await writeRetainedCount(documentId, eligible.length)
 	return { retained: delta.length }
+}
+
+/**
+ * The idempotency key for one unacknowledged delta.
+ *
+ * Deterministic on purpose: a lost 202 means the next request re-sends the same
+ * messages under the same id, and Hindsight answers with the operation it already
+ * accepted instead of extracting the batch a second time. A fresh UUID per attempt
+ * would defeat exactly the retry it is meant to protect.
+ */
+export function retainOperationId(documentId: string, fromIndex: number): string {
+	const hex = crypto.createHash("sha256").update(`${documentId}:${fromIndex}`).digest("hex")
+	// Shape it as a UUID (v4 variant bits) so the field stays a UUID to any client
+	// or proxy that validates it, while remaining a pure function of its inputs.
+	const variant = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16)
+	return [
+		hex.slice(0, 8),
+		hex.slice(8, 12),
+		`4${hex.slice(13, 16)}`,
+		`${variant}${hex.slice(17, 20)}`,
+		hex.slice(20, 32),
+	].join("-")
+}
+
+/** The tag a session's documents carry, so an operator can list one conversation. */
+export function sessionTag(sessionId: string): string {
+	return `session:${sessionId}`
 }

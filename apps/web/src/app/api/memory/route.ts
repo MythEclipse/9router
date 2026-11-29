@@ -96,6 +96,9 @@ export async function GET() {
 			recallBudget: config.recallBudget,
 			recallMaxTokens: config.recallMaxTokens,
 			timeoutMs: config.timeoutMs,
+			retainContext: config.retainContext,
+			retainLabels: config.retainLabels,
+			observationScopes: config.observationScopes,
 			// The token itself never leaves the server; the form only needs to know
 			// whether one is set.
 			apiKeyConfigured: Boolean(config.apiKey),
@@ -187,6 +190,9 @@ export async function POST(request: Request) {
 			recallBudget: current.recallBudget,
 			recallMaxTokens: current.recallMaxTokens,
 			timeoutMs: current.timeoutMs,
+			retainContext: current.retainContext,
+			retainLabels: current.retainLabels,
+			observationScopes: current.observationScopes,
 		}
 		for (const field of ["baseUrl", "bankId"] as const) {
 			if (typeof patch[field] === "string") next[field] = (patch[field] as string).trim()
@@ -212,6 +218,28 @@ export async function POST(request: Request) {
 		for (const field of ["recallMaxTokens", "timeoutMs"] as const) {
 			const value = Number(patch[field])
 			if (Number.isFinite(value) && value > 0) next[field] = Math.trunc(value)
+		}
+		// Retain shaping. Each field is only written when the form sent a usable
+		// value, so a partial save cannot blank a setting it did not mean to touch —
+		// and a blank context falls back rather than storing an empty frame.
+		if (typeof patch.retainContext === "string" && patch.retainContext.trim()) {
+			next.retainContext = patch.retainContext.trim()
+		}
+		const labels = (patch.retainLabels ?? null) as Record<string, unknown> | null
+		if (labels && typeof labels === "object") {
+			const merged: Record<string, string> = { ...(current.retainLabels ?? {}) } as Record<
+				string,
+				string
+			>
+			for (const field of ["user", "assistant", "other"] as const) {
+				if (typeof labels[field] === "string" && (labels[field] as string).trim()) {
+					merged[field] = (labels[field] as string).trim()
+				}
+			}
+			next.retainLabels = merged
+		}
+		if (patch.observationScopes !== undefined) {
+			next.observationScopes = patch.observationScopes as string | string[][]
 		}
 		await updateSettings({ memory: next })
 		return NextResponse.json({ saved: true })

@@ -22,10 +22,17 @@ settings only — where Hindsight is, which bank, what budget:
     "retainTags": [],
     "recallBudget": "mid",
     "recallMaxTokens": 1200,
-    "timeoutMs": 800
+    "timeoutMs": 800,
+    "retainContext": "conversation between a caller of the 9router gateway and the model the gateway routed to",
+    "retainLabels": { "user": "User", "assistant": "Assistant", "other": "Tool" },
+    "observationScopes": [["principal:*"]]
   }
 }
 ```
+
+The last three shape what gets written, not where it goes; see
+[What a retained document looks like](#what-a-retained-document-looks-like). All
+three are optional in a stored row and fall back to the values above.
 
 Turning it on is a per-scope decision, made in one of two places. Both are
 switches on the dashboard page at **Workshop → Memory (Hindsight)**, which renders
@@ -102,6 +109,49 @@ per attempt and inject one copy of the block per member.
   bookmark on the `kv` table (`memoryStateRepo`), advanced only on a 2xx, so a failed
   retain is retried by the next request rather than lost. A trailing user message is
   never retained: its answer does not exist yet.
+
+## What a retained document looks like
+
+The shape is chosen to match what a Hindsight-native writer (Hermes' plugin) puts in
+the same bank, so one bank reads the same way whoever wrote it.
+
+- **`content` is a JSON array of messages**, not prose lines:
+  `[{"role":"user","content":"User: …","timestamp":"2026-11-29T04:44:53.734Z"}, …]`.
+  Hindsight chunks a message list by turn and merges an `append` into the existing
+  document; given one prose blob it treats the whole thing as a single chunk and the
+  extractor has to re-infer who spoke from the text.
+- **The role label is inside the content** (`User:`/`Assistant:`/`Tool:`), because
+  the bare `role` field does not survive chunking. Labels are configurable
+  (`retainLabels`) and default to Hermes' vocabulary.
+- **`system` and `developer` messages are never retained.** They are the caller's
+  setup, not conversation; retaining them extracts "facts" about how a tool is
+  configured. One live document held nothing but a 900-character system prompt.
+- **`context` is a sentence**, not the label `"chat turn"`. Hindsight feeds it to the
+  extraction model as the frame the content is read in.
+- **`metadata`** carries `session_id`, `chat_id`, `platform`, `chat_type`,
+  `message_count`, `turn_index`, `retained_at` — the same field names Hermes stamps,
+  so a shared bank is filterable by one vocabulary.
+- **`operation_id`** is a UUID derived from `sha256(document_id:watermark)`, so a
+  retry after a lost acknowledgement re-sends the same batch under the same id and
+  the server deduplicates it instead of extracting the turn twice.
+- **Tags** are `principal:<sha256(key)[:32]>` plus `session:<id>` (plus any operator
+  `retainTags`). The `session:` tag makes one conversation listable.
+
+### Consolidation scope
+
+`observation_scopes` defaults to `[["principal:*"]]` — a glob over the memory's own
+tags. Every one of a principal's sessions consolidates into one observation scope and
+no other principal's does. This is the one setting that must not be copied from
+Hermes: Hermes uses `"shared"`, which is safe in a bank with a single writer and
+**not** safe here. Measured on the deployment:
+
+- `"shared"` writes observations **untagged**; with `includeShared: true` (the prod
+  setting) another principal's observation came back in a `tags_match: "any"` recall.
+- The server default `combined` scopes each observation to its exact tag set, which
+  includes `session:<id>` — so nothing ever merges across a principal's own
+  conversations and recall returns the same fact once per session.
+- `[["principal:*"]]` consolidates alpha's two sessions into one observation while
+  beta's secret stayed out of alpha's recall, under both `any` and `any_strict`.
 
 ## Cost
 

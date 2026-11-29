@@ -83,6 +83,18 @@ export interface MemorySettings {
 	recallBudget: string
 	recallMaxTokens: number
 	timeoutMs: number
+	/**
+	 * The sentence Hindsight's extraction model reads the transcript in.
+	 *
+	 * Optional in the stored row so an existing settings blob needs no rewrite:
+	 * the resolver falls back to the default, and a save writes the resolved
+	 * value back.
+	 */
+	retainContext?: string
+	/** Role labels written in front of every retained message. */
+	retainLabels?: { user?: string; assistant?: string; other?: string }
+	/** Consolidation scope: a keyword, or tag-glob groups. */
+	observationScopes?: string | string[][]
 }
 
 /** A provider's account-rotation strategy, keyed by provider id. */

@@ -187,6 +187,70 @@ describe("memory config: off by default, on per scope", () => {
 	})
 })
 
+describe("retain shaping defaults", () => {
+	it("writes Hermes' vocabulary out of the box", () => {
+		const config = resolveMemoryConfig({ settings: {}, trustedCaller: true })
+		// One shared bank is read by more than one writer, so the default must not
+		// be a 9router-specific label: an extraction model that sees "Operator"
+		// from this gateway and "User" from the agent produces two vocabularies.
+		expect(config.retainLabels).toEqual({ user: "User", assistant: "Assistant", other: "Tool" })
+		expect(config.retainContext).toContain("conversation")
+	})
+
+	it("consolidates a principal's own sessions without merging principals", () => {
+		const config = resolveMemoryConfig({ settings: {}, trustedCaller: true })
+		// `shared` would write untagged observations that every reader sees, and the
+		// server default `combined` would scope each observation to its exact tag set
+		// — which includes `session:<id>`, so nothing would ever merge.
+		expect(config.observationScopes).toEqual([["principal:*"]])
+	})
+
+	it("accepts a keyword scope and the glob form", () => {
+		expect(
+			resolveMemoryConfig({
+				settings: { memory: { observationScopes: "shared" } },
+				trustedCaller: true,
+			}).observationScopes,
+		).toBe("shared")
+		expect(
+			resolveMemoryConfig({
+				settings: { memory: { observationScopes: [["principal:*", "topic:*"]] } },
+				trustedCaller: true,
+			}).observationScopes,
+		).toEqual([["principal:*", "topic:*"]])
+	})
+
+	it("drops a malformed scope instead of forwarding it", () => {
+		// Hindsight answers a malformed scope with 422, and a 422 on retain fails
+		// open as "no memory" — a stage that looks healthy and stores nothing.
+		const config = resolveMemoryConfig({
+			settings: { memory: { observationScopes: "nonsense" } },
+			trustedCaller: true,
+		})
+		expect(config.observationScopes).toEqual([["principal:*"]])
+	})
+
+	it("falls back when the stored context is blank", () => {
+		// A blank frame is worse than the default: the extractor gets no context at
+		// all, which is the failure the field exists to fix.
+		const config = resolveMemoryConfig({
+			settings: { memory: { retainContext: "   " } },
+			trustedCaller: true,
+		})
+		expect(config.retainContext).toContain("conversation")
+	})
+
+	it("keeps a default label when the stored one is blank", () => {
+		const config = resolveMemoryConfig({
+			settings: { memory: { retainLabels: { user: "  ", assistant: "Model" } } },
+			trustedCaller: true,
+		})
+		// A blank label writes ": text", which is the exact failure the label exists
+		// to prevent: the extractor cannot attribute the fact to anyone.
+		expect(config.retainLabels).toEqual({ user: "User", assistant: "Model", other: "Tool" })
+	})
+})
+
 describe("recall output must not be retained back into the bank", () => {
 	// Recall injects <memory>…</memory> into the body and retain reads that same
 	// body, so an unstripped block is written back on every turn. Measured on a

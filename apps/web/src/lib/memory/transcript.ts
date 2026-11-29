@@ -97,6 +97,23 @@ export function plainMessages(body: Record<string, unknown> | null | undefined):
 }
 
 /**
+ * Roles that belong to the conversation rather than to the caller's setup.
+ *
+ * A `system` (or Responses `developer`) message is the caller's instruction
+ * block, not something anyone said. Retaining it fills the bank with prompts —
+ * one live document held nothing but a 900-character system prompt and extracted
+ * a single fact from it — and the extracted "facts" then describe how a tool is
+ * configured rather than what happened in a conversation. Hermes never retains
+ * its system prompt for the same reason.
+ */
+const NON_CONVERSATIONAL_ROLES = new Set(["system", "developer"])
+
+/** Whether a message is part of the conversation and may be retained. */
+export function isConversational(message: PlainMessage): boolean {
+	return !NON_CONVERSATIONAL_ROLES.has(message.role.toLowerCase())
+}
+
+/**
  * The query for a recall: the last user message, truncated.
  *
  * Hindsight rejects queries over ~500 tokens, and a recall query is a search

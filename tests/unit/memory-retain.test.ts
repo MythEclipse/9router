@@ -87,10 +87,123 @@ describe("retainDelta", () => {
 		expect(calls).toHaveLength(1)
 		const item = (calls[0].body.items as Array<Record<string, unknown>>)[0]
 		expect(item.update_mode).toBe("append")
-		expect(item.tags).toEqual([principalTag("key-a")])
-		expect(String(item.content)).toContain("turn one question")
-		expect(String(item.content)).toContain("turn one answer")
+		expect(item.tags).toEqual([principalTag("key-a"), "session:session-a"])
+		// A JSON message array, not "role (time): text" lines: the boundary and the
+		// per-message timestamp survive into the document Hindsight chunks.
+		const stored = JSON.parse(String(item.content)) as Array<Record<string, string>>
+		expect(stored.map((message) => message.role)).toEqual(["user", "assistant"])
+		expect(stored[0].content).toBe("User: turn one question")
+		expect(stored[1].content).toBe("Assistant: turn one answer")
+		expect(stored.every((message) => /^\d{4}-\d{2}-\d{2}T/.test(message.timestamp))).toBe(true)
 		expect(String(item.content)).not.toContain("turn two question")
+	})
+
+	it("sends a deterministic operation id so a retried batch is deduplicated", async () => {
+		// The first attempt is accepted-then-lost: the service answers 500, so the
+		// bookmark never advances and the next request re-sends the same messages.
+		stubFetch(() => new Response("nope", { status: 500 }))
+		const body = {
+			messages: [
+				{ role: "user", content: "q1" },
+				{ role: "assistant", content: "a1" },
+				{ role: "user", content: "q2" },
+			],
+		}
+		await retainDelta({ config: CONFIG, body, sessionId: "s", apiKey: "k" })
+		const first = String(calls[0].body.operation_id ?? "")
+		// Shape matters: the field is documented as a UUID, and a proxy or client
+		// that validates it would reject a bare hash.
+		expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+
+		calls = []
+		stubFetch(() => new Response("{}", { status: 202 }))
+		const retried = await retainDelta({ config: CONFIG, body, sessionId: "s", apiKey: "k" })
+		expect(retried.retained).toBe(2)
+		// Same id on the retry: that is what makes the server answer with the
+		// operation it already accepted instead of extracting the batch twice.
+		expect(String(calls[0].body.operation_id ?? "")).toBe(first)
+
+		// A different batch under the same document must not reuse it, or the server
+		// would answer 409 and this turn would never be stored.
+		calls = []
+		const grown = {
+			messages: [
+				...body.messages,
+				{ role: "assistant", content: "a2" },
+				{ role: "user", content: "q3" },
+			],
+		}
+		await retainDelta({ config: CONFIG, body: grown, sessionId: "s", apiKey: "k" })
+		expect(String(calls[0].body.operation_id ?? "")).not.toBe(first)
+	})
+
+	it("scopes observations to the principal by default, not to the session", async () => {
+		stubFetch(() => new Response("{}", { status: 202 }))
+		await retainDelta({
+			config: CONFIG,
+			body: {
+				messages: [
+					{ role: "user", content: "q1" },
+					{ role: "assistant", content: "a1" },
+					{ role: "user", content: "q2" },
+				],
+			},
+			sessionId: "s",
+			apiKey: "k",
+		})
+		const item = (calls[0].body.items as Array<Record<string, unknown>>)[0]
+		// Left at the server default (`combined`), every observation is scoped to its
+		// exact tag set — which now includes `session:<id>` — so nothing would ever
+		// merge across one caller's own conversations.
+		expect(item.observation_scopes).toEqual([["principal:*"]])
+	})
+
+	it("sends a descriptive context and document metadata, not a bare label", async () => {
+		stubFetch(() => new Response("{}", { status: 202 }))
+		await retainDelta({
+			config: CONFIG,
+			body: {
+				messages: [
+					{ role: "user", content: "q1" },
+					{ role: "assistant", content: "a1" },
+					{ role: "user", content: "q2" },
+				],
+			},
+			sessionId: "session-a",
+			apiKey: "k",
+		})
+		const item = (calls[0].body.items as Array<Record<string, unknown>>)[0]
+		// A sentence, because Hindsight hands this to the extraction model as the
+		// frame the content should be read in.
+		expect(String(item.context)).toContain("conversation")
+		const metadata = item.metadata as Record<string, string>
+		expect(metadata.session_id).toBe("session-a")
+		expect(metadata.message_count).toBe("2")
+		expect(metadata.turn_index).toBe("2")
+		expect(metadata.platform).toBe("9router")
+		expect(metadata.retained_at).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+	})
+
+	it("never retains the caller's system prompt", async () => {
+		stubFetch(() => new Response("{}", { status: 202 }))
+		await retainDelta({
+			config: CONFIG,
+			body: {
+				messages: [
+					{ role: "system", content: "You are a translator. Never say the word 'cannot'." },
+					{ role: "user", content: "q1" },
+					{ role: "assistant", content: "a1" },
+					{ role: "user", content: "q2" },
+				],
+			},
+			sessionId: "s",
+			apiKey: "k",
+		})
+		const content = String((calls[0].body.items as Array<Record<string, unknown>>)[0].content ?? "")
+		// A prompt is setup, not conversation: retaining it extracts "facts" about
+		// how a tool is configured, and one live document held nothing else.
+		expect(content).not.toContain("You are a translator")
+		expect(content).toContain("q1")
 	})
 
 	it("stamps operator-chosen retain tags on top of the principal tag", async () => {
@@ -115,11 +228,12 @@ describe("retainDelta", () => {
 		// writer (a personal coding agent); it is off by default for that reason.
 		expect((calls[0].body.items as Array<Record<string, unknown>>)[0].tags).toEqual([
 			principalTag("k"),
+			"session:s",
 			"host:omarchy",
 		])
 	})
 
-	it("stamps only the principal tag by default", async () => {
+	it("stamps only the principal and session tags by default", async () => {
 		stubFetch(() => new Response("{}", { status: 202 }))
 		await retainDelta({
 			config: CONFIG,
@@ -135,6 +249,7 @@ describe("retainDelta", () => {
 		})
 		expect((calls[0].body.items as Array<Record<string, unknown>>)[0].tags).toEqual([
 			principalTag("k"),
+			"session:s",
 		])
 	})
 
