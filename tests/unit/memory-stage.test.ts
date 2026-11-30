@@ -354,6 +354,62 @@ describe("dashboard switches keep what they do not own", () => {
 	})
 })
 
+describe("a global switch is a kill switch, not a default", () => {
+	// The bug this guards: Retain was turned off on the memory page, the switch
+	// read "off", and the bank kept filling. Both flags resolved from `tuned` —
+	// the global block with the combo's block spread over it — so a combo carrying
+	// `retain: true` put the stage back on under an operator who had turned it off.
+
+	it("keeps retain off when a combo tries to turn it back on", () => {
+		const config = resolveMemoryConfig({
+			settings: {
+				memory: { baseUrl: "http://h:8888", retain: false },
+				comboStrategies: { text: { memory: { enabled: true, retain: true } } },
+			},
+			comboName: "text",
+		})
+		// The combo may still enable the stage and tune it; it may not re-arm a
+		// half the operator switched off.
+		expect(config.enabled).toBe(true)
+		expect(config.retain).toBe(false)
+	})
+
+	it("keeps recall off when a combo tries to turn it back on", () => {
+		expect(
+			resolveMemoryConfig({
+				settings: {
+					memory: { baseUrl: "http://h:8888", recall: false },
+					comboStrategies: { text: { memory: { enabled: true, recall: true } } },
+				},
+				comboName: "text",
+			}).recall,
+		).toBe(false)
+	})
+
+	it("still lets a combo turn a flag off for its own callers", () => {
+		// Downward is the only direction a narrow scope has: it can be quieter than
+		// the global setting, never louder.
+		const config = resolveMemoryConfig({
+			settings: {
+				memory: { baseUrl: "http://h:8888", retain: true },
+				comboStrategies: { quiet: { memory: { enabled: true, retain: false } } },
+			},
+			comboName: "quiet",
+		})
+		expect(config.enabled).toBe(true)
+		expect(config.retain).toBe(false)
+	})
+
+	it("leaves the defaults alone when the global block says nothing", () => {
+		const config = resolveMemoryConfig({
+			settings: { memory: { baseUrl: "http://h:8888" } },
+			keyOptedIn: true,
+		})
+		expect(config.retain).toBe(true)
+		expect(config.recall).toBe(true)
+	})
+})
+
 describe("hindsight client fail-open contract", () => {
 	it("returns null on a non-2xx answer instead of throwing", async () => {
 		vi.stubGlobal(

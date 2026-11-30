@@ -23,7 +23,7 @@
 import { listOptedInKeys, setKeyOptIn } from "@9router/db/repos/memoryOptInRepo"
 import type { MemorySettings } from "@9router/db/repos/settingsTypes"
 import { NextResponse } from "next/server"
-import { getSettings, updateSettings } from "@/lib/localDb"
+import { getCombos, getSettings, updateSettings } from "@/lib/localDb"
 import { bankPath, resolveMemoryConfig } from "@/lib/memory/config"
 import {
 	deleteHindsight,
@@ -87,10 +87,22 @@ export async function GET() {
 	// Which combos opted in, so the page can render their switches without
 	// re-deriving the rules. A combo entry exists for tuning alone, so "has a
 	// memory block" and "memory is on for this combo" are different questions.
+	//
+	// The list is every combo the gateway actually has, not just the ones that
+	// already carry a memory block. Reading only `comboStrategies` meant a combo
+	// that had never been switched on did not appear at all — so the page offered
+	// no switch for it, and the only way to enable memory for that combo was to
+	// hand-edit the settings row. A missing entry now renders as "off", which is
+	// what it is, and the first toggle creates the block.
 	const strategies = (settings.comboStrategies ?? {}) as Record<string, unknown>
-	const combos = Object.entries(strategies)
-		.map(([name, value]) => {
-			const block = (value as { memory?: Record<string, unknown> } | null)?.memory
+	const existing = await getCombos().catch(() => [])
+	const comboNames = new Set<string>(Object.keys(strategies))
+	for (const combo of existing) {
+		if (combo?.name) comboNames.add(combo.name)
+	}
+	const combos = [...comboNames]
+		.map((name) => {
+			const block = (strategies[name] as { memory?: Record<string, unknown> } | undefined)?.memory
 			return {
 				name,
 				memoryEnabled: block?.enabled === true,
@@ -190,11 +202,18 @@ export async function POST(request: Request) {
 		if (action === "combo-opt-in") nextMemory.enabled = true
 		else delete nextMemory.enabled
 
+		// An emptied block is dropped rather than written back as `memory: {}`: the
+		// page reads "has a memory block" as "this combo is on the memory page", and
+		// a leftover empty object would keep a switched-off combo listed forever.
+		const nextEntry: Record<string, unknown> = { ...current }
+		if (Object.keys(nextMemory).length > 0) nextEntry.memory = nextMemory
+		else delete nextEntry.memory
+		const nextStrategies: Record<string, unknown> = { ...strategies }
+		if (Object.keys(nextEntry).length > 0) nextStrategies[comboName] = nextEntry
+		else delete nextStrategies[comboName]
+
 		await updateSettings({
-			comboStrategies: {
-				...strategies,
-				[comboName]: { ...current, memory: nextMemory },
-			},
+			comboStrategies: nextStrategies,
 		} as Parameters<typeof updateSettings>[0])
 		return NextResponse.json({ comboName, memoryEnabled: action === "combo-opt-in" })
 	}

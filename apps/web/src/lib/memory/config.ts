@@ -289,13 +289,31 @@ export function resolveMemoryConfig(input: MemoryConfigInput): MemoryConfig {
 	// asked to run.
 	const tuned = enabled ? { ...(global ?? {}), ...override } : (global ?? {})
 
+	/*
+	 * Retain and recall are a kill switch, so the global value wins downward.
+	 *
+	 * Both were resolved from `tuned`, which is the global block with the combo's
+	 * block spread over it — so a combo carrying `retain: true` silently overrode an
+	 * operator who had turned Retain off on the memory page. The switch read "off"
+	 * in the UI while the bank kept filling, and the only way to find out was to
+	 * watch the tag counts. "Off here" has to mean off everywhere below it; a scope
+	 * may opt *in* to the stage, never back into a half an operator switched off.
+	 *
+	 * A missing global value still falls back to the default, so an unconfigured
+	 * host behaves as before.
+	 */
+	const globalRetain = asBoolean(global?.retain, DEFAULTS.retain)
+	const globalRecall = asBoolean(global?.recall, DEFAULTS.recall)
+	const retain = globalRetain && asBoolean(tuned.retain, DEFAULTS.retain)
+	const recall = globalRecall && asBoolean(tuned.recall, DEFAULTS.recall)
+
 	return {
 		enabled,
 		baseUrl: asString(tuned.baseUrl, DEFAULTS.baseUrl),
 		apiKey: asString(tuned.apiKey, DEFAULTS.apiKey),
 		bankId: asString(tuned.bankId, DEFAULTS.bankId),
-		recall: asBoolean(tuned.recall, DEFAULTS.recall),
-		retain: asBoolean(tuned.retain, DEFAULTS.retain),
+		recall,
+		retain,
 		includeShared: asBoolean(tuned.includeShared, DEFAULTS.includeShared),
 		sharedTags: asTags(tuned.sharedTags),
 		retainTags: asTags(tuned.retainTags),
