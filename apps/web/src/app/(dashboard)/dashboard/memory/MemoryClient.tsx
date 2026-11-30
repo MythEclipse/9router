@@ -358,7 +358,7 @@ export default function MemoryClient() {
 						</div>
 						{!status?.combos?.length ? (
 							<p className="text-xs text-text-muted">
-								No combos have a memory block yet. Enable one here and the entry is created.
+								No combos exist yet. Create one and its switch appears here.
 							</p>
 						) : (
 							<div className="flex flex-col divide-y divide-border-subtle">
