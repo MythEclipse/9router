@@ -234,17 +234,17 @@ describe("OpenCode Free User-Agent Validation", () => {
 	it("defaults User-Agent to the current CLI form for non-opencode downstream clients", () => {
 		const executor = getExecutor("opencode")
 		const headersNoUa = executor.buildHeaders({})
-		expect(headersNoUa["User-Agent"]).toBe("opencode/latest/2.1.4/cli")
+		expect(headersNoUa["User-Agent"]).toBe("opencode/latest/2.4.3/cli")
 
 		const headersClaude = executor.buildHeaders({ rawHeaders: { "user-agent": "Claude-Code/1.0" } })
-		expect(headersClaude["User-Agent"]).toBe("opencode/latest/2.1.4/cli")
+		expect(headersClaude["User-Agent"]).toBe("opencode/latest/2.4.3/cli")
 	})
 
 	it("replaces stale opencode User-Agents, which upstream now rejects with 403", () => {
 		const executor = getExecutor("opencode")
 		for (const ua of ["opencode", "opencode/1.15.0", "opencode/latest/2.0.26/cli"]) {
 			expect(executor.buildHeaders({ rawHeaders: { "user-agent": ua } })["User-Agent"]).toBe(
-				"opencode/latest/2.1.4/cli",
+				"opencode/latest/2.4.3/cli",
 			)
 		}
 	})
@@ -252,9 +252,9 @@ describe("OpenCode Free User-Agent Validation", () => {
 	it("preserves a current opencode downstream User-Agent", () => {
 		const executor = getExecutor("opencode")
 		const headers = executor.buildHeaders({
-			rawHeaders: { "user-agent": "opencode/latest/2.1.4/cli" },
+			rawHeaders: { "user-agent": "opencode/latest/2.4.3/cli" },
 		})
-		expect(headers["User-Agent"]).toBe("opencode/latest/2.1.4/cli")
+		expect(headers["User-Agent"]).toBe("opencode/latest/2.4.3/cli")
 	})
 
 	it("sends fetch-route session-affinity headers without a per-message CLI request id", () => {
@@ -452,7 +452,7 @@ describe("OpenCode Stable Session Reuse (429 follow-up)", () => {
 			true,
 			"https://opencode.ai/inference/openai/v1/chat/completions",
 		)
-		expect(headers["User-Agent"]).toBe("opencode/latest/2.1.4/cli")
+		expect(headers["User-Agent"]).toBe("opencode/latest/2.4.3/cli")
 		expect(headers["x-opencode-client"]).toBe("cli")
 		expect(headers["x-opencode-session"]).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/)
 		expect(headers["x-session-affinity"]).toBe(headers["x-opencode-session"])

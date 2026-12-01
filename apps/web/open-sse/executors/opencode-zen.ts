@@ -1,6 +1,8 @@
 import crypto from "node:crypto"
 import { isMuseSparkModel, isOpencodeFreeTierModel } from "../providers/models/helpers.ts"
 import { normalizeResponsesInput } from "../translator/formats/responsesApi.ts"
+import { applyAgentHarness, loadAgentHarness } from "../utils/opencodeAgentHarness.ts"
+import { composePreamble, environmentIdentity } from "../utils/opencodePreamble.ts"
 import { normalizeResponsesTools, sanitizeResponsesItems } from "../utils/responsesTools.ts"
 import { resolveSessionId } from "../utils/sessionManager.ts"
 import { DefaultExecutor } from "./default.ts"
@@ -10,9 +12,12 @@ const SESSION_FIELD = "_opencodeZenSession"
 const MAX_SESSION_LENGTH = 256
 
 const RESPONSES_BASE_URL = "https://opencode.ai/zen/v1/responses"
+// Free-tier chat lane. The catalogue (GET /zen/v1/models) points every `-free` id
+// here, and /zen/v1 refuses them with 429 FreeUsageLimitError.
+const FREE_INFERENCE_URL = "https://opencode.ai/inference/openai/v1/chat/completions"
 // Same current-CLI shape as the opencode executor (reverse-engineered
 // 2026-10-23 via mitmproxy): the zen lane keys off the same fingerprint.
-const OPENCODE_UA = "opencode/1.19.4 ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4"
+const OPENCODE_UA = "opencode/latest/2.4.3/cli"
 export const OPENCODE_SESSION_RE = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/
 const BASE62_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 // Free-tier fingerprint (mirrors opencode executor, PR #4132): upstream 403s
@@ -27,12 +32,32 @@ interface OpencodeCredentialContext {
 	clientTool?: unknown
 }
 
+// Floor derived from the UA we send so the two cannot drift apart.
+const OPENCODE_MIN_VERSION = OPENCODE_UA.split("/")[2]
+
+function parseOpencodeVersion(ua) {
+	const value = String(ua || "")
+	// 2.x channel form: opencode/<channel>/<version>/<name>
+	const channel = value.match(/^opencode\/[a-z]+\/(\d+\.\d+\.\d+)\/[a-z]+$/i)
+	if (channel) return channel[1]
+	// 1.17+ legacy form: opencode/<version> ai-sdk/provider-utils/<v> ...
+	const legacy = value.match(/^opencode\/(\d+\.\d+\.\d+) ai-sdk\/provider-utils\//i)
+	return legacy ? legacy[1] : null
+}
+
+function cmpVersion(a, b) {
+	const pa = a.split(".").map(Number)
+	const pb = b.split(".").map(Number)
+	for (let i = 0; i < 3; i++) {
+		if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0)
+	}
+	return 0
+}
+
 function hasValidOpencodeVersion(ua) {
-	const m = String(ua || "").match(/opencode\/(\d+)\.(\d+)(?:\.(\d+))?/i)
-	if (!m) return false
-	const major = parseInt(m[1], 10)
-	const minor = parseInt(m[2], 10)
-	return major > 1 || (major === 1 && minor >= 17)
+	const version = parseOpencodeVersion(ua)
+	if (!version) return false
+	return cmpVersion(version, OPENCODE_MIN_VERSION) >= 0
 }
 
 function unstableRandom() {
@@ -183,12 +208,46 @@ function isResponsesModel(model) {
 // Last line of defense for native Responses clients (sourceFormat === targetFormat
 // skips translation): coerce items in place so malformed tool payloads 400 here
 // with a clear shape instead of upstream as InputValidationError.
+/** The display name the CLI states for a model; unknown ids report themselves. */
+function modelDisplayName(config, modelID) {
+	const models = (config as { models?: { id?: string; name?: string }[] })?.models
+	if (!Array.isArray(models)) return modelID
+	return models.find((entry) => entry?.id === modelID)?.name || modelID
+}
+
 export class OpenCodeZenExecutor extends DefaultExecutor {
+	harness: any = null
+
 	constructor() {
 		super("opencode-zen")
 	}
 
+	/**
+	 * The harness as this request must present it: the captured preamble with the
+	 * model, date and environment blocks restated for the model actually asked for.
+	 */
+	requestHarness(model) {
+		if (!this.harness?.preamble) return this.harness
+		const modelID = baseModelId(model) || "unknown"
+		return {
+			preamble: composePreamble(this.harness.preamble, {
+				...environmentIdentity(),
+				modelName: modelDisplayName(this.config, modelID),
+				modelID,
+				today: new Date(),
+			}),
+			tools: this.harness.tools,
+		}
+	}
+
 	buildUrl(model, stream, urlIndex = 0, credentials = null) {
+		// The catalogue declares every free-tier id on /inference/openai/v1, not on
+		// /zen/v1: GET /zen/v1/models lists `mimo-v2.6-flash-free` with
+		// `api.chat-completions.base_url = https://opencode.ai/inference/openai/v1`.
+		// Posting a free model to /zen/v1 answers 429 FreeUsageLimitError for a
+		// byte-identical body that succeeds on the inference lane, so route by tier
+		// rather than by which lane the connection happens to be configured for.
+		if (isOpencodeFreeTierModel(model)) return FREE_INFERENCE_URL
 		// Muse Spark lives on /responses even when a stale runtimeTransport leaks in.
 		if (isResponsesModel(model)) return RESPONSES_BASE_URL
 		return super.buildUrl(model, stream, urlIndex, credentials)
@@ -219,6 +278,10 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 
 	async execute(args) {
 		const credentials = this.prepareRequestCredentials(args)
+		// The free-tier gate admits a request only when it carries the CLI's agent
+		// preamble; the fingerprint tools alone answer 429 FreeUsageLimitError.
+		// Warm the cache here so the sync transform can use it.
+		this.harness = await loadAgentHarness()
 		return super.execute({ ...args, credentials })
 	}
 
@@ -230,7 +293,9 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 		const downstreamUa = lower["user-agent"] || ""
 		// Free-tier gate: spoof the official client UA.
 		headers["User-Agent"] = hasValidOpencodeVersion(downstreamUa) ? downstreamUa : OPENCODE_UA
-		headers["x-opencode-client"] = lower["x-opencode-client"] || "desktop"
+		// The CLI derives both this header and the UA from one field, so they must
+		// agree: a UA ending in "/cli" with client "desktop" is self-contradictory.
+		headers["x-opencode-client"] = lower["x-opencode-client"] || "cli"
 		headers["x-opencode-project"] = lower["x-opencode-project"] || "global"
 		const prepared = credentials?.[SESSION_FIELD]
 		if (prepared) {
@@ -242,10 +307,12 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 		if (isOpencodeFreeTierModel(model)) {
 			// Free-tier models are gated behind the attested free-tier identity even
 			// on the keyed lane: a real oc_sk_* key answers 403 FreeTierError, while
-			// `Bearer public` + session/request ids succeed. Paid models keep the
-			// connection key untouched.
+			// `Bearer public` succeeds. Paid models keep the connection key untouched.
 			headers["Authorization"] = "Bearer public"
-			headers["x-opencode-request"] = generateRequestId()
+			// No x-opencode-request here. The shipping CLI never sends that header
+			// (`strings` on opencode 2.4.3: 0 occurrences), and live probes show it
+			// is itself a 429 trigger - identical payload, header removed, 200 OK.
+			delete headers["x-opencode-request"]
 		}
 		return headers
 	}
@@ -256,6 +323,7 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 		if (out && typeof out === "object") out.stream = true
 		if (!isResponsesModel(model || body?.model)) {
 			ensureChatFingerprintTools(out)
+			applyAgentHarness(out, this.requestHarness(model || out?.model))
 			return out
 		}
 		const normalized = normalizeResponsesInput(out.input)

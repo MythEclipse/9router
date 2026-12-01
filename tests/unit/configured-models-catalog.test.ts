@@ -132,7 +132,7 @@ describe("configured public model catalogs", () => {
 		})
 		const models = await buildModelsList(["llm"])
 		expect(models.some((m) => m.id === "curated/chosen")).toBe(false)
-		expect(models.some((m) => m.id === "oc/union-alpha")).toBe(true)
+		expect(models.some((m) => m.id === "oc/seaglass-alpha-free")).toBe(true)
 		expect(models.some((m) => m.id === "oc/beam-free")).toBe(true)
 		expect(models.some((m) => m.id === "oc/big-pickle")).toBe(true)
 		// `oc` is the primary alias again; the `oc1` spelling only has to keep routing.

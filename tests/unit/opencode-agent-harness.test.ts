@@ -155,19 +155,16 @@ describe("loadAgentHarness", () => {
 		expect(manifestNames(harness.tools as unknown[])).toContain("read")
 	})
 
-	it("prefers the upstream copies when they are reachable", async () => {
-		const upstreamTools = [{ name: "upstream_tool", description: "d", parameters: {} }]
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async (url: string) => ({
-				ok: true,
-				text: async () =>
-					String(url).endsWith(".json") ? JSON.stringify(upstreamTools) : "upstream preamble",
-			})),
-		)
+	it("never fetches a third-party mirror, even when the network answers", async () => {
+		// A stale mirror is what produced 429 FreeUsageLimitError: the gate also
+		// fingerprints the preamble's current shape, so the capture has to come
+		// from the shipping CLI (`bun run sync:opencode-harness`), not a copy.
+		const fetchMock = vi.fn(async () => ({ ok: true, text: async () => "upstream preamble" }))
+		vi.stubGlobal("fetch", fetchMock)
 		const harness = await loadAgentHarness()
-		expect(harness.preamble).toBe("upstream preamble")
-		expect(manifestNames(harness.tools as unknown[])).toEqual(["upstream_tool"])
+		expect(fetchMock).not.toHaveBeenCalled()
+		expect(harness.preamble).toBe(OPENCODE_AGENT_PREAMBLE)
+		expect(manifestNames(harness.tools as unknown[])).toContain("read")
 	})
 
 	it("caches the result so later requests do not refetch", async () => {

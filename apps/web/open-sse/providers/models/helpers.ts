@@ -37,10 +37,12 @@ export function isDeepSeekModel(modelId) {
 	return /^deepseek-/i.test(base)
 }
 
-// OpenCode Zen free-tier ids all carry the "-free" suffix (e.g.
-// "mimo-v2.6-flash-free", "nemotron-3.5-lightning-free"). Upstream gates
-// these behind the attested free-tier identity even on the keyed lane, so the
-// executor must detect them to switch auth instead of hardcoding a model list.
+// OpenCode free-tier ids carry the "-free" suffix (e.g. "mimo-v2.6-flash-free",
+// "nemotron-3.5-lightning-free"). Upstream gates these behind the attested
+// free-tier identity even on the keyed lane, so the executor must detect them to
+// switch auth instead of hardcoding a model list.
+// `big-pickle` is deliberately excluded: it is cost-free in the catalogue but is
+// served to keyed accounts on the paid lane, so it must keep the connection key.
 export function isOpencodeFreeTierModel(modelId) {
 	if (!modelId || typeof modelId !== "string") return false
 	const clean = modelId.replace(/\([^()]+\)\s*$/, "").trim()

@@ -7,7 +7,7 @@ describe("Model Tier Resolution", () => {
 		expect(isOpencodeFreeModel("oc1/beam-free")).toBe(true)
 		expect(isOpencodeFreeModel("oc1/deepseek-v4.1-flash-free")).toBe(true)
 		expect(isOpencodeFreeModel("big-pickle")).toBe(true)
-		expect(isOpencodeFreeModel("union-alpha")).toBe(true)
+		expect(isOpencodeFreeModel("seaglass-alpha-free")).toBe(true)
 		expect(isOpencodeFreeModel("flint-40b-free")).toBe(true)
 		expect(isOpencodeFreeModel({ id: "custom-free", isFree: true })).toBe(true)
 		expect(resolveModelTier("oc1/beam-free")).toBe("free")

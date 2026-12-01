@@ -1,5 +1,5 @@
-/** Verbatim tool manifest of the OpenCode v2 CLI, mirrored from zen-proxy.
- * Regenerate with `npm run sync:opencode-harness`; do not hand-edit. */
+/** Verbatim tool manifest of the OpenCode v2 CLI, captured from the CLI itself.
+ * Regenerate with `bun run sync:opencode-harness`; do not hand-edit. */
 export const OPENCODE_AGENT_TOOLS = [
 	{
 		type: "function",
@@ -172,7 +172,7 @@ export const OPENCODE_AGENT_TOOLS = [
 		function: {
 			name: "read",
 			description:
-				"Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
+				"Read the contents of a file or directory. Supports text files, images, and PDFs. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
 			parameters: {
 				type: "object",
 				properties: {
@@ -182,7 +182,6 @@ export const OPENCODE_AGENT_TOOLS = [
 					},
 					offset: {
 						type: "integer",
-						minimum: 0,
 						description: "The line or directory entry to start reading from (1-based)",
 					},
 					limit: {
@@ -203,7 +202,7 @@ export const OPENCODE_AGENT_TOOLS = [
 		function: {
 			name: "shell",
 			description:
-				"Execute a shell command and return its output. Commands run on Linux using zsh. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands accept an optional timeout, background commands have no timeout by default. Background commands return immediately, and you will be notified when they complete.",
+				"Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout move to the background. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
 			parameters: {
 				type: "object",
 				properties: {
@@ -220,7 +219,7 @@ export const OPENCODE_AGENT_TOOLS = [
 						type: "integer",
 						minimum: 0,
 						description:
-							"Timeout in milliseconds. Set to 0 to disable the timeout. Defaults to 120000 for foreground commands. Background commands have no timeout by default.",
+							"Optional timeout in milliseconds (default 120000). When it expires, a foreground command moves to the background and a background command is stopped.",
 					},
 					background: {
 						type: "boolean",
@@ -259,7 +258,7 @@ export const OPENCODE_AGENT_TOOLS = [
 		function: {
 			name: "subagent",
 			description:
-				'Spawns an agent in a child session to work on the specified task.\nThe output includes a sessionID you can pass back later to continue that specific conversation with the subagent.\nNew child sessions start with fresh context, so include all relevant context and instructions when you don\'t pass a sessionID.\nForeground (default) runs the subagent to completion and returns its final response.\nBackground mode (background=true) launches it asynchronously and returns immediately; you are notified when it finishes.\nUse background only for independent work that can run while you continue elsewhere.\n\nAvailable subagents:\n- explore: Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (eg. "src/components/**/*.tsx"), search code for keywords (eg. "API endpoints"), or answer questions about the codebase (eg. "how do API endpoints work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "very thorough" for comprehensive analysis across multiple locations and naming conventions.\n- general: General-purpose agent for researching complex questions and executing multi-step tasks. Use this agent to execute multiple units of work in parallel.',
+				'Spawns an agent in a child session to work on the specified task.\nSubagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.\nKeep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child\'s progress.\nNew child sessions start with fresh context, so include all relevant context and instructions when you don\'t pass a sessionID.\nPass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.\n\nAvailable subagents:\n- explore: Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (eg. "src/components/**/*.tsx"), search code for keywords (eg. "API endpoints"), or answer questions about the codebase (eg. "how do API endpoints work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "very thorough" for comprehensive analysis across multiple locations and naming conventions.\n- general: General-purpose agent for researching complex questions and executing multi-step tasks. Use this agent to execute multiple units of work in parallel.',
 			parameters: {
 				type: "object",
 				properties: {
@@ -279,18 +278,13 @@ export const OPENCODE_AGENT_TOOLS = [
 					model: {
 						type: "string",
 						description:
-							'NEVER set this unless the user explicitly asks for a particular model or variant. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
+							'NEVER set this unless the user explicitly asks for a particular model or variant. It must be a chat model; image and decision models can\'t run subagents. The value is written as "providerID/modelID", or "providerID/modelID#variant" to include a variant. Do not guess the ID: look the model up with the models tool, filtering to your own provider first.',
 					},
 					sessionID: {
 						type: "string",
 						pattern: "^ses",
 						description:
-							"Continue a specific previous subagent conversation by passing its sessionID. Calls without a sessionID start a new conversation.",
-					},
-					background: {
-						type: "boolean",
-						description:
-							"Run the subagent in the background and return immediately. You will be notified when it completes. DO NOT sleep, poll, or proactively check on its progress.",
+							"Send a follow-up to an existing subagent, running or finished. Omit to start a new one.",
 					},
 				},
 				required: ["agent", "description", "prompt"],
@@ -379,7 +373,7 @@ export const OPENCODE_AGENT_TOOLS = [
 		function: {
 			name: "execute",
 			description:
-				'Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable; all other external access goes through `tools`.\nWithin `{ code }`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Inside `{ code }`, ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>["tool-name"](input)`.\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.',
+				'Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.\nWrite plain JavaScript and send it exactly as written: no code fence, and no JSON or other wrapper around it.\nEach call is a fresh program; nothing carries over from earlier calls.\n`fetch` is available for HTTP requests. Imports, direct filesystem access, and timers are unavailable: there is no `setTimeout` or sleep. All other external access goes through `tools`.\nInside `execute`, the only callable tools are those explicitly listed in the Code Mode catalog instructions or returned by the `search` function. Ignore tools shown outside the Code Mode catalog. They are not available in the Code Mode runtime.\nCall tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>["tool-name"](input)`.\nPrefer an explicit `return`; if omitted, the final top-level expression becomes the result.\nAwait every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.',
 			parameters: {
 				type: "object",
 				properties: {
@@ -393,4 +387,4 @@ export const OPENCODE_AGENT_TOOLS = [
 			strict: false,
 		},
 	},
-] as const
+]

@@ -36,7 +36,7 @@ describe("buildModelGroups / collectModelValues", () => {
 		// registry actually declares — upstream's test pins muse-spark, which is not in
 		// our model list, so the shape ("the oc provider shows up with no connection")
 		// is what carries over, not their exact catalogue.
-		expect(values).toContain("oc/union-alpha")
+		expect(values).toContain("oc/seaglass-alpha-free")
 		expect(values).toContain("oc/beam-free")
 		expect(values.filter((value) => value.startsWith("oc/")).length).toBeGreaterThan(1)
 	})
@@ -68,20 +68,20 @@ describe("buildModelGroups / collectModelValues", () => {
 			buildModelGroups({
 				...EMPTY,
 				customModels: [{ providerAlias: "oc", id: "big-pickle", type: "llm" }],
-				disabledModels: { oc: ["big-pickle", "union-alpha"] },
+				disabledModels: { oc: ["big-pickle", "seaglass-alpha-free"] },
 			}),
 		)
 
 		expect(values).not.toContain("oc/big-pickle")
-		expect(values).not.toContain("oc/union-alpha")
+		expect(values).not.toContain("oc/seaglass-alpha-free")
 		expect(values).toContain("oc/beam-free")
 	})
 
 	it("honours a disabled list keyed by provider id rather than alias", () => {
 		const values = collectModelValues(
-			buildModelGroups({ ...EMPTY, disabledModels: { opencode: ["union-alpha"] } }),
+			buildModelGroups({ ...EMPTY, disabledModels: { opencode: ["seaglass-alpha-free"] } }),
 		)
-		expect(values).not.toContain("oc/union-alpha")
+		expect(values).not.toContain("oc/seaglass-alpha-free")
 	})
 
 	it("routes connections through their provider alias", () => {
@@ -92,7 +92,7 @@ describe("buildModelGroups / collectModelValues", () => {
 
 		// No-auth providers are always offered, so the assertion is that the
 		// connection's models resolve under the routing alias, not that they are unique.
-		expect(values).toContain("oc/union-alpha")
+		expect(values).toContain("oc/seaglass-alpha-free")
 		expect(values.filter((value) => value.startsWith("oc/")).length).toBeGreaterThan(1)
 	})
 

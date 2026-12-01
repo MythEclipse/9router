@@ -1,6 +1,8 @@
 /**
  * Checks if a model is an OpenCode free model or an explicit free tier model.
- * Only returns true for genuine free models (e.g. beam-free, glm-5.3-flash-free, big-pickle, union-alpha).
+ * Only returns true for genuine free models. The live catalogue is the source of
+ * truth (cost.text 0/0), which is why `big-pickle` counts despite having no
+ * "-free" suffix, while retired ids such as `union-alpha` no longer do.
  * Paid models (e.g. claude, gpt, deepseek-pro) return false.
  * @param {string|object} model - Model object or string ID
  * @param {string} [providerId] - Provider ID or alias
@@ -20,8 +22,7 @@ export function isOpencodeFreeModel(model, _providerId = "", explicitIsFree = un
 
 	if (
 		/(^|[-_/:])(free|contributor|preview-?free)([-_]|$)/i.test(lower) ||
-		lower.includes("big-pickle") ||
-		lower.includes("union-alpha")
+		lower.includes("big-pickle")
 	) {
 		return true
 	}

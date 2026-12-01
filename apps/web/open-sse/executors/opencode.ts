@@ -22,7 +22,7 @@ import { BaseExecutor } from "./base.ts"
 // per-message x-opencode-request: msg_<...>. This executor has to keep
 // mirroring whatever the current CLI sends: a stale UA is how the free tier
 // tells a relay apart from the real client (upstream #5107).
-const OPENCODE_UA = "opencode/latest/2.1.4/cli"
+const OPENCODE_UA = "opencode/latest/2.4.3/cli"
 const OPENCODE_CLIENT = "cli"
 
 // The CLI's project identity is one value per directory: it creates a project row
@@ -98,17 +98,41 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 const translatedOpencodeSessions = new Map()
 const MAX_TRANSLATED_SESSIONS = 5000
 
-function hasValidOpencodeVersion(ua) {
-	// Only the real current CLI shape passes through: the older channel shape
-	// ("opencode/<channel>/<major>.<minor>.<patch>/<client>") was the previous
-	// generation and now reads as a stale relay UA, so anything that is not the
-	// current "opencode/<version> ai-sdk/provider-utils/<v> runtime/bun/<v>"
-	// form is replaced with the current UA (reverse-engineered 2026-10-23 via
-	// mitmproxy against CLI 1.19.4). Anything else (curl, python, a pinned UA)
-	// is not the CLI.
-	return /^opencode\/\d+\.\d+\.\d+ ai-sdk\/provider-utils\/[\d.]+ runtime\/bun\/[\d.]+$/i.test(
-		String(ua || ""),
+// Version we advertise. A downstream UA older than this is replaced rather than
+// forwarded: upstream treats an outdated client as a relay, so the floor has to
+// move with the CLI and is parsed from OPENCODE_UA instead of being a second
+// constant that can drift.
+const OPENCODE_MIN_VERSION = OPENCODE_UA.split("/")[2]
+
+function parseOpencodeVersion(ua) {
+	// 2.x: "opencode/<channel>/<version>/<name>" (binary builds the UA as
+	// `opencode/${channel}/${version}/${name}` and passes it as
+	// --user-agent=opencode/latest/<ver>/cli).
+	// 1.17+: "opencode/<version> ai-sdk/provider-utils/<v> runtime/bun/<v>" —
+	// still accepted because those clients are in the wild, and the 2.4.3
+	// binary no longer contains a provider-utils segment at all.
+	const value = String(ua || "")
+	const channel = value.match(/^opencode\/[a-z]+\/(\d+\.\d+\.\d+)\/[a-z]+$/i)
+	if (channel) return channel[1]
+	const legacy = value.match(
+		/^opencode\/(\d+\.\d+\.\d+) ai-sdk\/provider-utils\/[\d.]+ runtime\/bun\/[\d.]+$/i,
 	)
+	return legacy ? legacy[1] : null
+}
+
+function cmpVersion(a, b) {
+	const pa = a.split(".").map(Number)
+	const pb = b.split(".").map(Number)
+	for (let i = 0; i < 3; i++) {
+		if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0)
+	}
+	return 0
+}
+
+function hasValidOpencodeVersion(ua) {
+	const version = parseOpencodeVersion(ua)
+	if (!version) return false
+	return cmpVersion(version, OPENCODE_MIN_VERSION) >= 0
 }
 const MESSAGES_MODELS = new Set(["union-alpha"])
 

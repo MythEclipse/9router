@@ -8,15 +8,19 @@
  * A request with either one alone, or with the v1 endpoint/UA, is answered with
  * 429 FreeUsageLimitError.
  *
- * Both artifacts are mirrored from the zen-proxy repository so a change upstream
- * reaches us without a code change. The bundled snapshot is the fallback for a
- * cold cache with no network, so a request never depends on a live fetch.
+ * Both artifacts are captured from the shipping CLI itself. A third-party mirror
+ * is NOT a valid source: the gate also fingerprints the preamble's current shape,
+ * so a stale copy answers 429 even with the right headers, endpoint and UA.
+ *
+ * The bundled snapshot is the fallback for a cold cache with no network, so a
+ * request never depends on a live fetch. Refresh it with
+ * `bun run sync:opencode-harness`, which reads the installed binary.
  */
 
-/** Upstream mirrors, tried in order. */
+/** Upstream mirrors, tried in order. Kept empty: see the note above. */
 const HARNESS_SOURCES = {
-	preamble: ["https://raw.githubusercontent.com/12errh/zen-proxy/main/agent-preamble.txt"],
-	tools: ["https://raw.githubusercontent.com/12errh/zen-proxy/main/agent-tools.json"],
+	preamble: [],
+	tools: [],
 }
 
 const FETCH_TIMEOUT_MS = 5000

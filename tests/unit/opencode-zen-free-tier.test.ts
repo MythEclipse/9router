@@ -66,19 +66,23 @@ describe("isOpencodeFreeTierModel", () => {
 })
 
 describe("OpenCodeZenExecutor free-tier auth", () => {
-	it("sends Bearer public + session + request ids for free-tier models", () => {
+	it("sends Bearer public + a session id for free-tier models", () => {
 		const headers = headersFor("mimo-v2.6-flash-free")
 		expect(headers["Authorization"]).toBe("Bearer public")
 		expect(headers["x-opencode-session"]).toMatch(OPENCODE_SESSION_RE)
-		expect(headers["x-opencode-request"]).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/)
-		expect(headers["x-opencode-client"]).toBe("desktop")
-		expect(headers["User-Agent"]).toMatch(/opencode\/\d+\.\d+/i)
+		// Not sent: the shipping CLI has no such header (`strings` on opencode
+		// 2.4.3 -> 0 hits) and it is a 429 trigger on its own.
+		expect(headers["x-opencode-request"]).toBeUndefined()
+		// The CLI sets UA and this header from one field; a UA ending in "/cli"
+		// while the header says "desktop" is a contradiction the gate can flag.
+		expect(headers["x-opencode-client"]).toBe("cli")
+		expect(headers["User-Agent"]).toBe("opencode/latest/2.4.3/cli")
 	})
 
 	it("does the same for responses-endpoint free models", () => {
 		const headers = headersFor("muse-spark-1.3-contributor-free", {})
 		expect(headers["Authorization"]).toBe("Bearer public")
-		expect(headers["x-opencode-request"]).toMatch(/^msg_/)
+		expect(headers["x-opencode-request"]).toBeUndefined()
 	})
 
 	it("keeps the connection key for paid models", () => {

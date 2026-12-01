@@ -44,32 +44,35 @@ const Opencode = {
 		},
 	},
 	models: [
+		// The live catalogue is authoritative, not the id suffix: `big-pickle` is
+		// free tier too (cost.text 0/0) without saying "-free", while ids like
+		// `glm-5.3-flash-free`, `mimo-v2.5-free`, `deepseek-v4-flash-free` and
+		// `union-alpha` are gone from GET /inference/openai/v1/models (109 ids,
+		// 2026-12-01) with no `-disabled` sibling, so they are retired rather than
+		// plan-gated. Free = `cost.text.input.price === 0 && output.price === 0`.
 		{ id: "beam-free", name: "Beam Free", isFree: true },
 		{ id: "big-pickle", name: "Big Pickle", isFree: true },
+		{ id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free", isFree: true },
 		{ id: "flint-40b-free", name: "Flint 40B Free", isFree: true },
-		{ id: "glm-5.3-flash-free", name: "GLM-5.3-Flash Free", isFree: true },
+		{ id: "hy4-flash-free", name: "Hy4 Flash Free", isFree: true },
+		{ id: "iceman-free", name: "Iceman Free", isFree: true },
 		{ id: "mimo-v2.6-flash-free", name: "MiMo-V2.6-Flash Free", isFree: true },
 		{ id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning Free", isFree: true },
 		{ id: "nemotron-3.5-super-vl-free", name: "Nemotron 3.5 Super VL Free", isFree: true },
-		// Endpoint formats differ per model, so declare non-chat models explicitly.
-		{ id: "union-alpha", name: "Union Alpha Free", targetFormat: "claude", isFree: true },
-		{
-			id: "deepseek-v4.1-flash-free",
-			name: "DeepSeek V4.1 Flash Free",
-			supportedFormats: ["openai", "claude", "openai-responses"],
-			isFree: true,
-		},
-		// jev-1.13-free intentionally has no chat route: upstream answers
-		// ModelProtocolUnsupported on /inference/v1/chat/completions for Jev ids,
-		// and /zen/v1/systemone is a decision payload lane, not chat. Listing it
-		// as a chat model only produces an unwinnable 400 loop in the fallback.
+		{ id: "seaglass-alpha-free", name: "Seaglass Alpha Free", isFree: true },
+		// jev-1.13-free intentionally has no chat route: the catalogue declares its
+		// only api as `systemone` (/inference/systemone/v1), a decision payload lane
+		// rather than chat. Listing it as a chat model only produces an unwinnable
+		// 400 loop in the fallback. It is reachable through serviceKinds instead.
 	],
 	serviceKinds: ["llm", "systemone"],
 	systemoneConfig: {
-		baseUrl: "https://opencode.ai/inference/v1/systemone",
+		// The catalogue puts this on /inference/systemone/v1, and the CLI sends its
+		// own client id - `desktop` contradicts a UA that ends in "/cli".
+		baseUrl: "https://opencode.ai/inference/systemone/v1",
 		headers: {
-			"x-opencode-client": "desktop",
-			"User-Agent": "opencode/1.19.4 ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4",
+			"x-opencode-client": "cli",
+			"User-Agent": "opencode/latest/2.4.3/cli",
 		},
 	},
 	modelsFetcher: { url: "https://opencode.ai/inference/v1/models", type: "opencode-free" },

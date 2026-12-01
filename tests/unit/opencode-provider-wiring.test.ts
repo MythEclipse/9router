@@ -46,7 +46,7 @@ describe("opencode provider wiring", () => {
 			true,
 			"https://opencode.ai/inference/openai/v1/chat/completions",
 		)
-		expect(headers["User-Agent"]).toBe("opencode/latest/2.1.4/cli")
+		expect(headers["User-Agent"]).toBe("opencode/latest/2.4.3/cli")
 		expect(headers["x-opencode-client"]).toBe("cli")
 		expect(headers["Authorization"]).toBe("Bearer public")
 		expect(headers["x-opencode-session"]).toMatch(/^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/)
