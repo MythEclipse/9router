@@ -19,8 +19,15 @@ const GeminiCli = {
 	transport: {
 		baseUrl: "https://cloudcode-pa.googleapis.com/v1internal",
 		format: "gemini-cli",
-		cliVersion: "0.34.0",
-		apiClient: "google-genai-sdk/1.41.0 gl-node/v22.19.0",
+		// Installed CLI release (@google/gemini-cli@0.71.1, `gemini --version`).
+		// Cloud Code Assist gates new models on a minimum client version, and the
+		// UA builder below sends it verbatim, so this tracks the published CLI.
+		cliVersion: "0.71.1",
+		// What the CLI's own @google/genai client sends on X-Goog-Api-Client:
+		// LIBRARY_LABEL + " " + LANGUAGE_LABEL_PREFIX + process.version, i.e.
+		// google-genai-sdk/<bundled sdk> gl-node/v<node>. 1.30.0 is the SDK the
+		// 0.71.1 bundle embeds (SDK_VERSION in bundle/chunk-*.js).
+		apiClient: "google-genai-sdk/1.30.0 gl-node/v24.14.0",
 		usage: {
 			quotaUrl: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
 			loadCodeAssistUrl: "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",

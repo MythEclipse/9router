@@ -356,7 +356,7 @@ async function getTicket(
 			headers: {
 				Authorization: `Bearer ${token}`,
 				"Content-Type": "application/json",
-				"User-Agent": "perchai-cli/2.4.118",
+				"User-Agent": "perchai-cli/2.4.142",
 				"x-perch-locale": "en",
 			},
 			body: "{}",
@@ -394,7 +394,7 @@ export class PerchAiExecutor extends DefaultExecutor {
 		const payload = buildRequestBody(model, body, runId, Boolean(ticket?.ticket))
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
-			"User-Agent": "perchai-cli/2.4.118",
+			"User-Agent": "perchai-cli/2.4.142",
 			"x-perch-locale": "en",
 			Authorization: `Bearer ${session.accessToken}`,
 			...(stream ? { Accept: "text/event-stream" } : {}),

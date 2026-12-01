@@ -143,7 +143,10 @@ export function qoderInferenceBase(credentials, region = QODER_REGION_INTL) {
 
 // COSY header constants. These are not arbitrary - the upstream signature
 // validation matches them against the values used at signing time.
-export const QODER_IDE_VERSION = "1.0.0"
+// Cosy-Version is the CLI's own client version: the bundle defaults it to
+// `ncd = OK || "1.1.102"` (@qoder-ai/qodercli@1.1.102) and lets
+// QODER_CLIENT_VERSION override it. Keep it level with the published CLI.
+export const QODER_IDE_VERSION = "1.1.102"
 export const QODER_CLIENT_TYPE = "5"
 export const QODER_DATA_POLICY = "disagree"
 export const QODER_LOGIN_VERSION = "v2"

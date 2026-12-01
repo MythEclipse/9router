@@ -273,7 +273,9 @@ class ZedExecutor extends BaseExecutor {
 					"Content-Type": "application/json",
 					Accept: "application/x-ndjson, text/event-stream, */*",
 					"User-Agent": "9router/zed",
-					"x-zed-version": this.config?.appVersion?.toString() || "0.200.0",
+					// Latest stable Zed release (v1.30.2, 2026-11-25). Fallback only —
+					// providers/registry/zed.ts appVersion wins when present.
+					"x-zed-version": this.config?.appVersion?.toString() || "1.30.2",
 					[ZED_HEADERS.clientSupportsStatus]: "true",
 					[ZED_HEADERS.clientSupportsStreamEnded]: "true",
 				},

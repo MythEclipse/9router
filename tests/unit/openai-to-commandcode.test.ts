@@ -170,7 +170,7 @@ describe("openaiToCommandCodeRequest - assistant tool_calls / tool-call", () => 
 	})
 })
 
-describe("openaiToCommandCodeRequest - tool identity (CLI 1.88.5)", () => {
+describe("openaiToCommandCodeRequest - tool identity (CLI 1.93.6)", () => {
 	it("recovers the tool name for a role:tool turn that omits it", () => {
 		// Claude Code and the OpenAI SDK send tool results without a name; the CLI
 		// rejects the request when toolName is empty.
@@ -321,7 +321,7 @@ describe("openaiToCommandCodeRequest - tool input rescue", () => {
 	})
 })
 
-describe("openaiToCommandCodeRequest - CLI 1.88.5 envelope slots", () => {
+describe("openaiToCommandCodeRequest - CLI 1.93.6 envelope slots", () => {
 	it("sends null memory/taste/skills with standard permission mode", () => {
 		const out = openaiToCommandCodeRequest(
 			MODEL,

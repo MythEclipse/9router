@@ -32,9 +32,13 @@ const Github = {
 			"Content-Type": "application/json",
 		},
 		copilot: {
-			vscodeVersion: "1.110.0",
-			chatVersion: "0.38.0",
-			userAgent: "GitHubCopilotChat/0.38.0",
+			// Live values: GitHub.copilot-chat 0.48.1 from the VS Code Marketplace
+			// (engine ^1.120.0) and VS Code stable 1.148.0. Both are what an
+			// up-to-date Copilot user actually sends; the Copilot backend gates
+			// newer models on a minimum client build.
+			vscodeVersion: "1.148.0",
+			chatVersion: "0.48.1",
+			userAgent: "GitHubCopilotChat/0.48.1",
 			apiVersion: "2025-04-01",
 		},
 		usage: {
@@ -99,9 +103,9 @@ const Github = {
 		scopes: "read:user",
 		apiVersion: "2022-11-28",
 		copilotTokenUrl: "https://api.github.com/copilot_internal/v2/token",
-		userAgent: "GitHubCopilotChat/0.26.7",
-		editorVersion: "vscode/1.85.0",
-		editorPluginVersion: "copilot-chat/0.26.7",
+		userAgent: "GitHubCopilotChat/0.48.1",
+		editorVersion: "vscode/1.148.0",
+		editorPluginVersion: "copilot-chat/0.48.1",
 	},
 	features: {
 		usage: true,

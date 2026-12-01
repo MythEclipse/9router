@@ -14,12 +14,13 @@
 
 import { AWS_REGION_PATTERN } from "../config/awsConstants.ts"
 import { KIRO_RUNTIME_REGIONS } from "../config/kiroConstants.ts"
+import { KIRO_IDE_VERSION } from "../shared/kiroIdentity.ts"
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 export const KIRO_RESPONSES_DEFAULT_HOST = "https://runtime.us-east-1.kiro.dev/v1/responses"
-export const KIRO_IDE_ACP_USER_AGENT = "KiroIDE-1.4.154-KiroIDE/acp-client"
+export const KIRO_IDE_ACP_USER_AGENT = `KiroIDE-${KIRO_IDE_VERSION}-KiroIDE/acp-client`
 
 /** CreateResponse URL for an AWS region. */
 export function buildKiroCreateResponseUrl(region = "us-east-1"): string {

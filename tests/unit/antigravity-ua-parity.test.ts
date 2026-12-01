@@ -14,7 +14,7 @@ import {
 	rewriteAntigravityUserAgent,
 } from "../../apps/web/src/mitm/antigravityIdeVersion.ts"
 
-const EXPECTED_VERSION = "2.33.0"
+const EXPECTED_VERSION = "2.37.0"
 
 describe("Antigravity UA parity", () => {
 	it("replaces the version on a Hub UA and keeps hub/ plus the platform suffix", () => {

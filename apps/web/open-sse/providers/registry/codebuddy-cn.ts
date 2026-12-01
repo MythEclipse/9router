@@ -26,7 +26,10 @@ const CodebuddyCn = {
 		// not its vendor-native thinking shape. Force the openai thinking format.
 		thinkingFormat: "openai",
 		headers: {
-			"User-Agent": "CLI/2.108.1 CodeBuddy/2.108.1",
+			// @tencent-ai/codebuddy-code@2.188.0 (npm latest) builds this as
+			// `${Vo}/${version}` with Vo === "CLI" — a single slash-separated
+			// segment. The old "CLI/<v> CodeBuddy/<v>" two-token form is gone.
+			"User-Agent": "CLI/2.188.0",
 			"X-Product": "SaaS",
 			"X-IDE-Type": "CLI",
 			"X-IDE-Name": "CLI",

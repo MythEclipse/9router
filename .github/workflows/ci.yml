@@ -80,7 +80,8 @@ jobs:
    # SQLite data) is deliberately NOT this path.
    APP_DIR: /opt/9router/current
    ROLLBACK_TAR: /opt/9router/rollback-prev.tgz
-   # Port 9router listens on (systemd unit bws-exec -> node custom-server.js).
+   # Port 9router listens on (systemd unit runs deploy/orange/launcher.sh,
+   # which execs bun custom-server.js — Node cannot open the bun:sqlite handle).
    PORT: 4014
   steps:
    - name: Checkout

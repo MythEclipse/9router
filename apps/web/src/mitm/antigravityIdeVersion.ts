@@ -10,7 +10,13 @@
 // Official Antigravity Hub Desktop fingerprint captured from macOS arm64.
 // Keep this static even when 9router runs on Linux: the provider profile is
 // intentionally matching the Hub client, not the server host.
-const ANTIGRAVITY_IDE_VERSION = "2.33.0"
+//
+// Read it off the vendor's own release manifest rather than the IDE download
+// page — that page lists two products and the UA below claims the *Hub* one:
+//   curl -s https://antigravity.google/download | grep -o 'antigravity-hub/[0-9.]*'
+// (2026-12-01: hub 2.37.0, IDE 2.8.0). Bumping to the IDE number would send a
+// Hub-shaped UA with an IDE version the Hub backend never issued.
+const ANTIGRAVITY_IDE_VERSION = "2.37.0"
 const ANTIGRAVITY_IDE_VERSION_OVERRIDE_ENABLED = true
 
 const ANTIGRAVITY_UA_HUB_PREFIX = "antigravity/hub/"

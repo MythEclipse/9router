@@ -83,6 +83,6 @@ describe("Grok CLI live models", () => {
 		expect(fetchFn).toHaveBeenCalledTimes(2)
 		expect(fetchFn.mock.calls[0][2]).toBe(proxyOptions)
 		expect(fetchFn.mock.calls[1][1].headers.Authorization).toBe("Bearer new-token")
-		expect(fetchFn.mock.calls[1][1].headers["x-grok-client-version"]).toBe("1.0.44")
+		expect(fetchFn.mock.calls[1][1].headers["x-grok-client-version"]).toBe("1.0.97")
 	})
 })

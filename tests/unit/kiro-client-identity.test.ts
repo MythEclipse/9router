@@ -55,7 +55,7 @@ afterEach(() => {
 
 describe("Kiro identity headers", () => {
 	it("advertises the Kiro IDE release that clears Kiro's version floor", () => {
-		expect(KIRO_IDE_VERSION).toBe("1.4.154")
+		expect(KIRO_IDE_VERSION).toBe("1.6.2")
 	})
 
 	it("builds the IDE-shaped UA pair for the streaming data plane", () => {

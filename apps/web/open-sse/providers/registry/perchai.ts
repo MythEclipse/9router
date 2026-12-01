@@ -17,7 +17,7 @@ const PerchAI = {
 	transport: {
 		baseUrl: "https://app.perchai.app/api/perch-terminal/model-call",
 		headers: {
-			"User-Agent": "perchai-cli/2.4.118",
+			"User-Agent": "perchai-cli/2.4.142",
 			"x-perch-locale": "en",
 		},
 		timeoutMs: 180000,

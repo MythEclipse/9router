@@ -7,6 +7,15 @@
 
 import crypto from "node:crypto"
 import { v5 as uuidv5 } from "uuid"
+import Cursor from "../providers/registry/cursor.ts"
+
+// Client build identity, single-sourced from the registry entry. Both headers
+// below must describe the same build or Cursor rejects the pair, so they are
+// read from one place instead of being hardcoded per call site.
+const CURSOR_CLIENT_VERSION = Cursor.transport.clientVersion
+// Commit of the Cursor 3.32.24 stable release (linux-x64 AppImage build id from
+// https://www.cursor.com/api/download?platform=linux-x64&releaseTrack=stable).
+const CURSOR_CLIENT_COMMIT = "35373c21b6adbc9abeeaff77fdc78e2c008ba8a2"
 
 /**
  * Generate SHA-256 hash like generateHashed64Hex
@@ -129,8 +138,8 @@ export function buildCursorHeaders(accessToken, machineId = null, ghostMode = tr
 		"x-amzn-trace-id": `Root=${crypto.randomUUID()}`,
 		"x-client-key": clientKey,
 		"x-cursor-checksum": checksum,
-		"x-cursor-client-version": "3.12.17",
-		"x-cursor-client-commit": "0fb762053c34788bb7760d5673f8a6d4c8589d50",
+		"x-cursor-client-version": CURSOR_CLIENT_VERSION,
+		"x-cursor-client-commit": CURSOR_CLIENT_COMMIT,
 		"x-cursor-client-type": "ide",
 		"x-cursor-client-os": os,
 		"x-cursor-client-arch": arch,

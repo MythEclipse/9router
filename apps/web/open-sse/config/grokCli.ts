@@ -1,6 +1,7 @@
 // cli-chat-proxy rejects older identities with HTTP 426. Keep this on a
-// current @xai-official/grok release (1.0.44 as of 2026-10-01; minimum 1.0.13).
-export const GROK_CLI_VERSION = "1.0.44"
+// current @xai-official/grok release (1.0.97 as of 2026-12-01; minimum 1.0.13).
+// Source: npm dist-tag `latest` — `npm view @xai-official/grok version`.
+export const GROK_CLI_VERSION = "1.0.97"
 export const GROK_CLI_MODEL = "grok-build"
 export const GROK_CLI_BASE_URL = "https://cli-chat-proxy.grok.com/v1"
 export const GROK_CLI_CLIENT_IDENTIFIER = "grok-shell"

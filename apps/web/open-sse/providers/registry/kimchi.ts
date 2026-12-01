@@ -20,7 +20,7 @@ const Kimchi = {
 		baseUrl: "https://llm.kimchi.dev/openai/v1/chat/completions",
 		format: "openai",
 		headers: {
-			"User-Agent": "kimchi/0.1.50",
+			"User-Agent": "kimchi/0.1.99",
 		},
 		auth: {
 			combined: true,

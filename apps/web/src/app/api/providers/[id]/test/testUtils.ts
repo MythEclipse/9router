@@ -258,7 +258,7 @@ async function probeCloudCodeAssistAccess(connection, accessToken, effectiveProx
 	const userAgent =
 		connection.provider === "antigravity"
 			? ANTIGRAVITY_CONFIG.loadCodeAssistUserAgent || ANTIGRAVITY_IDE_USER_AGENT
-			: "google-api-nodejs-client/9.15.1 gemini-cli/0.34.0"
+			: `google-api-nodejs-client/9.15.1 gemini-cli/${PROVIDERS["gemini-cli"]?.cliVersion}`
 
 	const res = await fetchWithConnectionProxy(
 		CLOUD_CODE_ASSIST_TEST_URL,
