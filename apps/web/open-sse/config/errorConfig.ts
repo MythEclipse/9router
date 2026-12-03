@@ -140,6 +140,46 @@ export const ERROR_RULES = [
 	{ status: 422, lock: false },
 ]
 
+/**
+ * Wording upstreams use when a request is too big for THAT model's window.
+ *
+ * Kept out of ERROR_RULES on purpose. These rejections stay request-scoped
+ * (no account penalty, combo advances) — that part is already right. What
+ * differs is what the combo reports when nothing served the request: a window
+ * rejection is a statement about the member, not about the caller's prompt,
+ * so it must not become the combo's verdict while another member failed for a
+ * capacity reason. See combo.ts's final-return branch.
+ *
+ * Never add output-length wording here ("max_tokens exceeds the model's maximum
+ * output capacity"): that one really is the caller's parameter, and reporting it
+ * as a window problem would hide the fix the client has to make.
+ */
+export const CONTEXT_OVERFLOW_PATTERNS = [
+	"only answers up to", // deepai-code: the lane's real budget, not the advertised window
+	"context_length_exceeded", // OpenAI-shaped error code
+	"context length exceeded",
+	"maximum context length", // "This model's maximum context length is N tokens"
+	"prompt is too long", // Anthropic: "prompt is too long: N tokens > M maximum"
+	"input is too long",
+	"too many tokens",
+	"reduce the length of the messages",
+	"exceeds the maximum number of tokens", // Gemini: "input token count (N) exceeds the maximum…"
+	"exceeds the context window",
+	"exceeded the context window",
+]
+
+/** Does this error text say the request did not fit the model's window? */
+export function isContextOverflowError(errorText: unknown): boolean {
+	const lower =
+		typeof errorText === "string"
+			? errorText.toLowerCase()
+			: errorText
+				? JSON.stringify(errorText).toLowerCase()
+				: ""
+	if (!lower) return false
+	return CONTEXT_OVERFLOW_PATTERNS.some((pattern) => lower.includes(pattern))
+}
+
 // Backward compat: COOLDOWN_MS object (used by index.js re-export)
 export const COOLDOWN_MS = {
 	unauthorized: COOLDOWN.long,

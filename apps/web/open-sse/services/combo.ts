@@ -1,5 +1,6 @@
 /** Shared combo handling with fallback support. */
 
+import { isContextOverflowError } from "../config/errorConfig.ts"
 import { getCapabilitiesForModel } from "../providers/capabilities.ts"
 import { extractTextContent } from "../translator/formats/gemini.ts"
 import { unavailableResponse } from "../utils/error.ts"
@@ -79,6 +80,14 @@ export async function handleComboChat({
 	let earliestRetryAfter = null
 	let lastStatus = null
 	let requestScopedResult = null
+	// The first request-scoped rejection that names a real defect in the request
+	// (bad parameter, validation failure) rather than the prompt not fitting one
+	// member's window. A defect is the caller's to fix, so it wins the final
+	// report; a window rejection is only about the member.
+	let requestScopedDefect = null
+	// The last failure that was NOT request-scoped — a capacity or credential
+	// fault on a member that had nothing to do with the prompt's size.
+	let capacityFailure: { status: number; message: string; retryAfter: any } | null = null
 
 	// Cancel and release a response body so the underlying stream is immediately
 	// torn down before we move on to the next combo member. Prevents "ReadableStream is
@@ -210,12 +219,21 @@ export async function handleComboChat({
 				clearStickyComboSession(comboName, sessionId)
 			}
 			if (requestScoped) {
-				log.warn("COMBO", `Model ${modelStr} rejected the request (${result.status}), trying next`, {
-					status: result.status,
-				})
+				const windowRejection = isContextOverflowError(errorText)
+				log.warn(
+					"COMBO",
+					`Model ${modelStr} rejected the request (${result.status})` +
+						`${windowRejection ? " for exceeding its context window" : ""}, trying next`,
+					{ status: result.status },
+				)
 				lastError = errorText || String(result.status)
 				if (!lastStatus) lastStatus = result.status
-				if (!requestScopedResult) requestScopedResult = result.clone()
+				// One snapshot, two roles: the first request-scoped failure (what this
+				// branch always reported) and, when it names a real defect rather than
+				// a window limit, the one that outranks a capacity fault below.
+				const snapshot = result.clone()
+				if (!requestScopedResult) requestScopedResult = snapshot
+				if (!windowRejection && !requestScopedDefect) requestScopedDefect = snapshot
 				await drainResponse(result)
 				continue
 			}
@@ -247,6 +265,11 @@ export async function handleComboChat({
 			// repeating it, so the body is never read twice.
 			lastError = errorText || String(result.status)
 			if (!lastStatus) lastStatus = result.status
+			capacityFailure = {
+				status: result.status,
+				message: errorText || String(result.status),
+				retryAfter,
+			}
 			log.warn("COMBO", `Model ${modelStr} failed, trying next`, { status: result.status })
 			await drainResponse(result)
 
@@ -299,6 +322,47 @@ export async function handleComboChat({
 	// synthesized one reaches the client as a 200 carrying an error object, which
 	// reads as an empty success, and it buries the member that named the real cause.
 	// This is also what the caller saw before combos advanced on these errors.
+	//
+	// A window rejection is the exception. "This prompt is too big for DeepAI
+	// Code" is a fact about DeepAI Code, not about the request: the prompt may be
+	// perfectly fine for every other member. So it must not be the combo's verdict
+	// while another member failed for a capacity or credential reason — reporting
+	// it tells the caller to compact a conversation the healthy members would have
+	// accepted, and a 4xx is terminal for most clients (Claude Code surfaces it as
+	// `API Error: 400` and exits) when the real fault was retryable. Only a genuine
+	// defect in the request (bad parameter, validation failure) outranks the
+	// capacity fault.
+	if (requestScopedDefect) {
+		log.warn(
+			"COMBO",
+			`No model served the request; returning the first request-scoped failure (${requestScopedDefect.status})`,
+		)
+		return requestScopedDefect
+	}
+
+	if (requestScopedResult && capacityFailure) {
+		log.warn(
+			"COMBO",
+			`No model served the request; the request-scoped failures were window rejections, ` +
+				`so returning the capacity failure (${capacityFailure.status}) instead of a 4xx`,
+		)
+		// 429 and 5xx are already accurate and retryable, so they keep their own
+		// status. A credential 4xx (401/403) must not be handed back as-is: the
+		// caller would read it as "your key is wrong" when the key is ours.
+		const status =
+			capacityFailure.status === 429 || capacityFailure.status >= 500 ? capacityFailure.status : 503
+		const msg =
+			`${capacityFailure.message} ` +
+			`(the other members rejected the prompt for exceeding their context window, ` +
+			`so no member was left that could serve it)`
+		const retryAt = capacityFailure.retryAfter || earliestRetryAfter
+		if (retryAt) return unavailableResponse(status, msg, retryAt, formatRetryAfter(retryAt))
+		return new Response(JSON.stringify({ error: { message: msg } }), {
+			status,
+			headers: { "Content-Type": "application/json" },
+		})
+	}
+
 	if (requestScopedResult) {
 		log.warn(
 			"COMBO",
