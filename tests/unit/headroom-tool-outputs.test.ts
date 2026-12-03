@@ -229,4 +229,131 @@ describe("Headroom native tool-output compression", () => {
 		expect(fetch).not.toHaveBeenCalled()
 		expect(body).toEqual(original)
 	})
+
+	it("compresses a Gemini functionResponse whose result is a JSON array", async () => {
+		// The Gemini translator parses a tool result into an array/object under
+		// `response.result`. Collecting only plain-text leaves made that shape
+		// project to zero targets, so every structured tool result was skipped
+		// as "no eligible plain-text tool output".
+		const rows = Array.from({ length: 40 }, (_, i) => ({
+			id: i,
+			file: `src/f${i}.ts`,
+			line: i,
+		}))
+		const body = {
+			contents: [
+				{
+					role: "user",
+					parts: [{ functionResponse: { id: "c1", name: "grep", response: { result: rows } } }],
+				},
+			],
+		}
+		const diagnostics: Record<string, unknown> = {}
+		// Fold to a header + rows, the shape SmartCrusher returns for a
+		// tabular array: every row still present, just re-encoded.
+		const folded = `[40]{file:string,id:int,line:int}\n${rows
+			.map((r) => `src/f${r.id}.ts,${r.id},${r.line}`)
+			.join("\n")}`
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async (_url, init) =>
+					new Response(
+						JSON.stringify({
+							messages: JSON.parse(init.body).messages.map((message: Record<string, unknown>) => ({
+								...message,
+								content: folded,
+							})),
+							tokens_before: 4000,
+							tokens_after: 1000,
+							tokens_saved: 3000,
+						}),
+					),
+			),
+		)
+
+		const stats = await compressWithHeadroom(body, { ...options, format: "gemini", diagnostics })
+
+		expect(stats?.tokens_saved).toBe(3000)
+		const sent = JSON.parse(vi.mocked(fetch).mock.calls[0][1].body).messages
+		expect(sent).toHaveLength(1)
+		expect(JSON.parse(sent[0].content)).toHaveLength(40)
+		expect(body.contents[0].parts[0].functionResponse.response.result).toBe(folded)
+		expect(diagnostics.reason).toBeUndefined()
+	})
+
+	it("rejects a fold that drops rows and keeps the original array", async () => {
+		// `/v1/compress` is marker-free, so a partial array would leave the
+		// model no way to ask for the rows that were removed.
+		const rows = Array.from({ length: 400 }, (_, i) => ({ id: i, file: `src/f${i}.ts` }))
+		const body = {
+			contents: [
+				{
+					role: "user",
+					parts: [{ functionResponse: { id: "c1", name: "grep", response: { result: rows } } }],
+				},
+			],
+		}
+		const original = structuredClone(body)
+		const diagnostics: Record<string, unknown> = {}
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async (_url, init) =>
+					new Response(
+						JSON.stringify({
+							messages: JSON.parse(init.body).messages.map((message: Record<string, unknown>) => ({
+								...message,
+								content: "[15]{file:string,id:int}\nsrc/f0.ts,0",
+							})),
+							tokens_before: 9000,
+							tokens_after: 200,
+							tokens_saved: 8800,
+						}),
+					),
+			),
+		)
+
+		expect(await compressWithHeadroom(body, { ...options, format: "gemini", diagnostics })).toBeNull()
+		expect(body).toEqual(original)
+		expect(diagnostics.reason).toMatch(/dropped tool-output rows/)
+	})
+
+	it("rejects an omission marker that carries no retrieval pointer", async () => {
+		// The log compressor writes "[N lines omitted]" and pairs it with a
+		// "Retrieve more: hash=…" pointer only when a CCR entry was stored.
+		// With the store disabled the pointer is dropped, so accepting the
+		// marker would hand the model a placeholder it cannot resolve.
+		const body = {
+			contents: [
+				{
+					role: "user",
+					parts: [{ functionResponse: { id: "c1", name: "read", response: { result: longText } } }],
+				},
+			],
+		}
+		const original = structuredClone(body)
+		const diagnostics: Record<string, unknown> = {}
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async (_url, init) =>
+					new Response(
+						JSON.stringify({
+							messages: JSON.parse(init.body).messages.map((message: Record<string, unknown>) => ({
+								...message,
+								content: "[800 lines omitted]",
+							})),
+							tokens_before: 9000,
+							tokens_after: 5,
+							tokens_saved: 8995,
+						}),
+					),
+			),
+		)
+
+		expect(await compressWithHeadroom(body, { ...options, format: "gemini", diagnostics })).toBeNull()
+		expect(body).toEqual(original)
+		expect(diagnostics.reason).toMatch(/without a retrieval pointer/)
+	})
 })

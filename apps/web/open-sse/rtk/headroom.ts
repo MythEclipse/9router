@@ -136,6 +136,66 @@ function hasUnsafeResponsesInputForCompression(body) {
 	})
 }
 
+/**
+ * Item count a SmartCrusher tabular fold declares in its header, e.g.
+ * `[300]{id:int,path:string}` -> 300. Returns null for anything else, so a
+ * caller can tell "this is still the whole array, just folded" from "this
+ * body is prose".
+ */
+function declaredFoldCount(text) {
+	const match = /^\[(\d+)\]/.exec(text)
+	return match ? Number(match[1]) : null
+}
+
+/**
+ * Deepest object/array nesting inside `value`, counting only the first
+ * `limit` levels (so a hostile 10k-deep payload costs O(limit)).
+ */
+function nestingDepth(value, limit, depth = 0) {
+	if (depth >= limit || !value || typeof value !== "object") return depth
+	let deepest = depth
+	const children = Array.isArray(value) ? value : Object.values(value)
+	for (const child of children) {
+		const d = nestingDepth(child, limit, depth + 1)
+		if (d > deepest) deepest = d
+		if (deepest >= limit) return limit
+	}
+	return deepest
+}
+
+/**
+ * Structured tool output (a JSON array/object under `response.result`) is the
+ * content type Headroom compresses best, and the one the Gemini path used to
+ * drop: `visit` only collected plain-text leaves, so an array of objects
+ * produced zero targets and the whole request was reported as
+ * "no eligible plain-text tool output".
+ */
+function addStructuredTarget(messages, targets, object, key, value) {
+	if (!value || typeof value !== "object") return
+	// Same traversal bound `visit` applies: nesting past it is not safe to
+	// hand to the proxy, and serializing it would defeat the guard.
+	if (nestingDepth(value, HEADROOM_TOOL_OUTPUT_MAX_DEPTH) >= HEADROOM_TOOL_OUTPUT_MAX_DEPTH) return
+	let serialized
+	try {
+		serialized = JSON.stringify(value)
+	} catch {
+		return
+	}
+	if (!serialized) return
+	messages.push({
+		role: ROLE.TOOL,
+		tool_call_id: `headroom-tool-${messages.length}`,
+		content: serialized,
+	})
+	targets.push({
+		object,
+		key,
+		text: serialized,
+		// Original row count, so a lossy fold that drops items is rejected.
+		items: Array.isArray(value) ? value.length : null,
+	})
+}
+
 // Project only plain tool-output leaves. Keep protocol items and structured
 // payloads in their native format instead of round-tripping the conversation.
 function collectToolOutputText(body, format) {
@@ -181,13 +241,65 @@ function collectToolOutputText(body, format) {
 		for (const content of contents) {
 			if (!Array.isArray(content?.parts)) continue
 			for (const part of content.parts) {
-				if (part?.functionResponse) visit(part.functionResponse, "response")
+				if (!part?.functionResponse) continue
+				// `response.result` is where the Gemini translator puts a tool
+				// result: a string for text, a parsed array/object for JSON.
+				// Only the string form used to be collected, so every structured
+				// tool result was dropped from the projection.
+				const before = messages.length
+				visit(part.functionResponse, "response")
+				const result = part.functionResponse.response?.result
+				if (messages.length === before && result && typeof result === "object") {
+					addStructuredTarget(messages, targets, part.functionResponse.response, "result", result)
+				}
 			}
 		}
 	} else {
 		return null
 	}
 	return { messages, targets }
+}
+
+/**
+ * The log compressor replaces elided lines with a bare `[N lines omitted]`
+ * marker. It only pairs that with a `Retrieve more: hash=…` pointer when a CCR
+ * entry was persisted; this deployment runs with the store disabled, so the
+ * pointer is dropped and the omitted lines are gone for good. Treat an
+ * unpairable marker as data loss rather than as compression.
+ */
+function isUnrecoverableOmission(content) {
+	if (!/\[\d+ lines omitted/.test(content)) return false
+	return !/Retrieve more: hash=/.test(content)
+}
+
+/**
+ * How many items a compressed tool-output string still carries: the array
+ * length if it parses as one, the declared count if it is a SmartCrusher fold
+ * header, or `null` when the shape says nothing about item count.
+ *
+ * The proxy may hand the fold back either bare or JSON-quoted (`"[300]{…}"`),
+ * so unwrap one level of string quoting first.
+ */
+function countReturnedItems(content) {
+	let text = content.trim()
+	if (text.startsWith('"')) {
+		try {
+			const unwrapped = JSON.parse(text)
+			if (typeof unwrapped === "string") text = unwrapped.trim()
+		} catch {
+			/* not a quoted string */
+		}
+	}
+	if (text.startsWith("[")) {
+		try {
+			const parsed = JSON.parse(text)
+			return Array.isArray(parsed) ? parsed.length : null
+		} catch {
+			return declaredFoldCount(text)
+		}
+	}
+	// An object replacement says the array is gone entirely.
+	return text.startsWith("{") ? 0 : null
 }
 
 function applyToolOutputText(projection, messages, diagnostics) {
@@ -209,9 +321,33 @@ function applyToolOutputText(projection, messages, diagnostics) {
 			)
 			return false
 		}
+		// A structured target must come back with every row it went out with.
+		// `/v1/compress` is marker-free (no CCR), so a fold that drops items
+		// would leave the model a partial array it cannot ask to expand -
+		// reject it and keep the original instead.
+		const expectedItems = projection.targets[i]?.items
+		if (typeof expectedItems === "number") {
+			const kept = countReturnedItems(actual.content)
+			if (kept !== null && kept !== expectedItems) {
+				setDiagnostic(diagnostics, `proxy dropped tool-output rows (${kept} of ${expectedItems} kept)`)
+				return false
+			}
+		}
+		// An omission marker with no retrieval pointer is data loss whatever
+		// its length, so it is rejected before the shrink check.
+		if (isUnrecoverableOmission(actual.content)) {
+			setDiagnostic(diagnostics, "proxy elided tool output without a retrieval pointer")
+			return false
+		}
 		if (actual.content.trim() && actual.content.length < projection.targets[i].text.length) {
 			updates.push({ ...projection.targets[i], text: actual.content })
 		}
+	}
+	// Nothing shrank: reporting the proxy's token delta here would be the
+	// phantom-saving case the caller already has to filter out. Say so instead.
+	if (!updates.length) {
+		setDiagnostic(diagnostics, "proxy returned no smaller tool output")
+		return false
 	}
 	for (const { object, key, text } of updates) object[key] = text
 	return true
@@ -420,6 +556,12 @@ function applyProjectedHeadroomMessages(projection, compressedMessages, diagnost
 		const text = textFromHeadroomMessage(actual)
 		if (text === null) {
 			setDiagnostic(diagnostics, `proxy response missing ${label} text content`)
+			return false
+		}
+		// Same data-loss check as the tool-output path: an omission marker
+		// with no retrieval pointer leaves the model nothing to resolve.
+		if (isUnrecoverableOmission(text)) {
+			setDiagnostic(diagnostics, "proxy elided tool output without a retrieval pointer")
 			return false
 		}
 		if (projection.targets[i]) updates.push({ target: projection.targets[i], text })
