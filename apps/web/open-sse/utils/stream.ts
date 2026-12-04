@@ -255,6 +255,65 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 		}
 	}
 
+	// Emit translated items through the shared post-processing pipeline
+	// (empty-delta filtering, thinking rescue, usage injection, model alias,
+	// streamed tool-name case rescue, and emitted-frame counting).
+	const emitTranslatedItems = (translated, controller) => {
+		if (translated?._openaiIntermediate) {
+			for (const item of translated._openaiIntermediate) {
+				const openaiOutput = formatSSE(item, FORMATS.OPENAI)
+				reqLogger?.appendOpenAIChunk?.(openaiOutput)
+			}
+		}
+
+		if (!(translated?.length > 0)) return
+		for (const item of translated) {
+			if (item === null || item === undefined) continue
+			if (!hasValuableContent(item, sourceFormat)) continue
+
+			const isFinishChunk = item.type === "message_delta" || item.choices?.[0]?.finish_reason
+			if (
+				isFinishChunk &&
+				totalContentLength === 0 &&
+				accumulatedThinking.length > 0 &&
+				sourceFormat === FORMATS.OPENAI
+			) {
+				const rescueChunk = {
+					id: item.id || `chatcmpl-${Date.now()}`,
+					object: "chat.completion.chunk",
+					created: item.created || Math.floor(Date.now() / 1000),
+					model: item.model || model,
+					choices: [{ index: 0, delta: { content: accumulatedThinking }, finish_reason: null }],
+				}
+				const rescueLine = formatSSE(rescueChunk, sourceFormat)
+				controller.enqueue(sharedEncoder.encode(rescueLine))
+				accumulatedContent = accumulatedThinking
+				totalContentLength += accumulatedThinking.length
+			}
+
+			if (
+				state.finishReason &&
+				isFinishChunk &&
+				!hasValidUsage(item.usage) &&
+				totalContentLength > 0
+			) {
+				const estimated = estimateUsage(body, totalContentLength, sourceFormat)
+				item.usage = filterUsageForFormat(estimated, sourceFormat)
+				state.usage = estimated
+			} else if (state.finishReason && isFinishChunk && state.usage) {
+				const buffered = addBufferToUsage(state.usage)
+				item.usage = filterUsageForFormat(buffered, sourceFormat)
+			}
+
+			applyModelAlias(item, aliasModel)
+			fixStreamedToolNames(item)
+			const output = formatSSE(item, sourceFormat)
+			reqLogger?.appendConvertedChunk?.(output)
+			controller.enqueue(sharedEncoder.encode(output))
+			sseEmittedCount++
+		}
+	}
+
 	// Emit the deferred response.completed now — at [DONE], or when the watchdog
 	// below gives up on a usage trailer that never arrives.
 	const flushPendingCompletion = (controller) => {
@@ -608,67 +667,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 
 				// Translate: targetFormat -> openai -> sourceFormat
 				const translated = translateResponse(targetFormat, sourceFormat, parsed, state)
-
-				// Log OpenAI intermediate chunks (if available)
-				if (translated?._openaiIntermediate) {
-					for (const item of translated._openaiIntermediate) {
-						const openaiOutput = formatSSE(item, FORMATS.OPENAI)
-						reqLogger?.appendOpenAIChunk?.(openaiOutput)
-					}
-				}
-
-				if (translated?.length > 0) {
-					for (const item of translated) {
-						if (item === null || item === undefined) continue
-						// Filter empty chunks
-						if (!hasValuableContent(item, sourceFormat)) {
-							continue // Skip this empty chunk
-						}
-
-						// Inject estimated usage if finish chunk has no valid usage
-						const isFinishChunk = item.type === "message_delta" || item.choices?.[0]?.finish_reason
-						if (
-							isFinishChunk &&
-							totalContentLength === 0 &&
-							accumulatedThinking.length > 0 &&
-							sourceFormat === FORMATS.OPENAI
-						) {
-							const rescueChunk = {
-								id: item.id || `chatcmpl-${Date.now()}`,
-								object: "chat.completion.chunk",
-								created: item.created || Math.floor(Date.now() / 1000),
-								model: item.model || model,
-								choices: [{ index: 0, delta: { content: accumulatedThinking }, finish_reason: null }],
-							}
-							const rescueLine = formatSSE(rescueChunk, sourceFormat)
-							controller.enqueue(sharedEncoder.encode(rescueLine))
-							accumulatedContent = accumulatedThinking
-							totalContentLength += accumulatedThinking.length
-						}
-
-						if (
-							state.finishReason &&
-							isFinishChunk &&
-							!hasValidUsage(item.usage) &&
-							totalContentLength > 0
-						) {
-							const estimated = estimateUsage(body, totalContentLength, sourceFormat)
-							item.usage = filterUsageForFormat(estimated, sourceFormat) // Filter + already has buffer
-							state.usage = estimated
-						} else if (state.finishReason && isFinishChunk && state.usage) {
-							// Add buffer and filter usage for client (but keep original in state.usage for logging)
-							const buffered = addBufferToUsage(state.usage)
-							item.usage = filterUsageForFormat(buffered, sourceFormat)
-						}
-
-						applyModelAlias(item, aliasModel)
-						fixStreamedToolNames(item)
-						const output = formatSSE(item, sourceFormat)
-						reqLogger?.appendConvertedChunk?.(output)
-						controller.enqueue(sharedEncoder.encode(output))
-						sseEmittedCount++
-					}
-				}
+				emitTranslatedItems(translated, controller)
 
 				// The completion deferral can outlive the upstream: a broken chat upstream
 				// may stall after finish_reason with no usage trailer and no [DONE], holding
@@ -761,46 +760,12 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 						if (extracted) state.usage = mergeUsage(state.usage, extracted)
 
 						const translated = translateResponse(targetFormat, sourceFormat, parsed, state)
-
-						if (translated?._openaiIntermediate) {
-							for (const item of translated._openaiIntermediate) {
-								const openaiOutput = formatSSE(item, FORMATS.OPENAI)
-								reqLogger?.appendOpenAIChunk?.(openaiOutput)
-							}
-						}
-
-						if (translated?.length > 0) {
-							for (const item of translated) {
-								if (item === null || item === undefined) continue
-								applyModelAlias(item, aliasModel)
-								fixStreamedToolNames(item)
-								const output = formatSSE(item, sourceFormat)
-								reqLogger?.appendConvertedChunk?.(output)
-								controller.enqueue(sharedEncoder.encode(output))
-							}
-						}
+						emitTranslatedItems(translated, controller)
 					}
 				}
 
 				const flushed = translateResponse(targetFormat, sourceFormat, null, state)
-
-				if (flushed?._openaiIntermediate) {
-					for (const item of flushed._openaiIntermediate) {
-						const openaiOutput = formatSSE(item, FORMATS.OPENAI)
-						reqLogger?.appendOpenAIChunk?.(openaiOutput)
-					}
-				}
-
-				if (flushed?.length > 0) {
-					for (const item of flushed) {
-						if (item === null || item === undefined) continue
-						applyModelAlias(item, aliasModel)
-						fixStreamedToolNames(item)
-						const output = formatSSE(item, sourceFormat)
-						reqLogger?.appendConvertedChunk?.(output)
-						controller.enqueue(sharedEncoder.encode(output))
-					}
-				}
+				emitTranslatedItems(flushed, controller)
 
 				// Synthesize response.failed if a Responses passthrough stream never reached a terminal event
 				const keepsOpenAIResponsesFormat =

@@ -2,7 +2,10 @@ import { PROVIDERS } from "../../config/providers.ts"
 import { HTTP_STATUS } from "../../config/runtimeConfig.ts"
 import { collectJsonFrames } from "../../transformer/jsonToStreamConverter.ts"
 import { convertResponsesStreamToJson } from "../../transformer/streamToJsonConverter.ts"
-import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.ts"
+import {
+	appendToolArgsText,
+	openAICompletionToClaudeMessage,
+} from "../../translator/concerns/claudeMessage.ts"
 import { toOpenAIFinish } from "../../translator/concerns/finishReason.ts"
 import { extractReasoningText } from "../../translator/concerns/reasoning.ts"
 import { FORMATS } from "../../translator/formats.ts"
@@ -225,10 +228,23 @@ export function accumulateOpenAIChunks(chunks, fallbackModel) {
 	const first = chunks[0]
 	const contentParts: string[] = []
 	const reasoningParts: string[] = []
-	const toolCallMap = new Map<
+	const toolCalls: Array<{
+		index: number
+		order: number
+		id: string
+		type: string
+		function: { name: string; arguments: string }
+	}> = []
+	const activeByIndex = new Map<
 		number,
-		{ id: string; type: string; function: { name: string; arguments: string } }
-	>() // index -> { id, type, function: { name, arguments } }
+		{
+			index: number
+			order: number
+			id: string
+			type: string
+			function: { name: string; arguments: string }
+		}
+	>()
 	let usage: unknown = null
 	let finishReason: string | null = null
 
@@ -249,28 +265,39 @@ export function accumulateOpenAIChunks(chunks, fallbackModel) {
 		if (Array.isArray(delta.tool_calls)) {
 			for (const tc of delta.tool_calls) {
 				const idx = tc.index ?? 0
-				if (!toolCallMap.has(idx)) {
-					toolCallMap.set(idx, {
+				let existing = activeByIndex.get(idx)
+				if (!existing || (tc.id && existing.id && existing.id !== tc.id)) {
+					existing = {
+						index: idx,
+						order: toolCalls.length,
 						id: tc.id || "",
 						type: "function",
 						function: { name: "", arguments: "" },
-					})
+					}
+					toolCalls.push(existing)
+					activeByIndex.set(idx, existing)
 				}
-				const existing = toolCallMap.get(idx)
-				if (tc.id) existing.id = tc.id
-				if (tc.function?.name) existing.function.name += tc.function.name
-				if (tc.function?.arguments) existing.function.arguments += tc.function.arguments
+				if (tc.id && !existing.id) existing.id = tc.id
+				if (tc.function?.name && existing.function.name !== tc.function.name) {
+					existing.function.name += tc.function.name
+				}
+				const rawArgs = tc.function?.arguments !== undefined ? tc.function.arguments : tc.arguments
+				if (rawArgs !== undefined && rawArgs !== null) {
+					existing.function.arguments = appendToolArgsText(existing.function.arguments, rawArgs)
+				}
 			}
 		}
 	}
 
 	const message: Record<string, unknown> = {
 		role: "assistant",
-		content: contentParts.join("") || (toolCallMap.size > 0 ? null : ""),
+		content: contentParts.join("") || (toolCalls.length > 0 ? null : ""),
 	}
 	if (reasoningParts.length > 0) message.reasoning_content = reasoningParts.join("")
-	if (toolCallMap.size > 0) {
-		message.tool_calls = [...toolCallMap.entries()].sort((a, b) => a[0] - b[0]).map(([, tc]) => tc)
+	if (toolCalls.length > 0) {
+		message.tool_calls = [...toolCalls]
+			.sort((a, b) => a.index - b.index || a.order - b.order)
+			.map(({ id, type, function: fn }) => ({ id, type, function: fn }))
 	}
 
 	const result: Record<string, unknown> = {

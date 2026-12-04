@@ -119,10 +119,63 @@ function mapOutsideStrings(text, fn) {
  * Python/JS literals, single-quoted strings, and trailing commas - in that order,
  * because a single-quoted payload cannot be rewritten after double quotes exist.
  */
+/**
+ * Escape raw control characters (\n, \r, \t, <0x20) inside JSON string literals.
+ * Some OpenAI-compatible models emit literal newlines inside tool-call JSON
+ * strings, which causes JSON.parse to throw SyntaxError.
+ */
+function escapeControlCharsInStrings(text) {
+	let out = ""
+	let inString = false
+	let escaped = false
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i]
+		if (inString) {
+			if (escaped) {
+				out += ch
+				escaped = false
+				continue
+			}
+			if (ch === "\\") {
+				out += ch
+				escaped = true
+				continue
+			}
+			if (ch === '"') {
+				out += ch
+				inString = false
+				continue
+			}
+			const code = ch.charCodeAt(0)
+			if (code === 10) {
+				out += "\\n"
+				continue
+			}
+			if (code === 13) {
+				out += "\\r"
+				continue
+			}
+			if (code === 9) {
+				out += "\\t"
+				continue
+			}
+			if (code < 0x20) {
+				out += `\\u${code.toString(16).padStart(4, "0")}`
+				continue
+			}
+			out += ch
+			continue
+		}
+		if (ch === '"') inString = true
+		out += ch
+	}
+	return out
+}
+
 export function repairJsonText(text) {
 	if (typeof text !== "string") return text
 
-	let out = mapOutsideStrings(text, (seg) =>
+	let out = mapOutsideStrings(escapeControlCharsInStrings(text), (seg) =>
 		seg
 			.replace(/\bTrue\b/g, "true")
 			.replace(/\bFalse\b/g, "false")
@@ -239,7 +292,7 @@ export function coerceJsonOutput(text) {
 
 	const balanced = scanBalancedJson(trimmed)
 	if (balanced) {
-		const fromProse = tryParse(balanced)
+		const fromProse = tryParse(balanced) ?? tryParse(repairJsonText(balanced))
 		if (fromProse !== undefined) {
 			return { value: fromProse, repaired: true, truncated: false, source: "balanced" }
 		}

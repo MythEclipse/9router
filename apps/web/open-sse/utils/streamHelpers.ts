@@ -1,10 +1,13 @@
+import { MAX_JSON_BODY_SIZE } from "../config/runtimeConfig.ts"
 import { fallbackToolCallId } from "../translator/concerns/toolCall.ts"
 import { FORMATS } from "../translator/formats.ts"
 import { buildErrorBody } from "./error.ts"
 import { SSE_DONE } from "./sseConstants.ts"
 
 const sharedEncoder = new TextEncoder()
-const MAX_SSE_LINE_LENGTH = 64 * 1024 // 64KB to prevent DoS
+// Match non-streaming MAX_JSON_BODY_SIZE (5MB default) so large single-frame
+// tool-call payloads (e.g. Write/Edit) aren't silently dropped in translate mode.
+const MAX_SSE_LINE_LENGTH = MAX_JSON_BODY_SIZE
 
 // Parse SSE data line safely
 export function parseSSELine(line, format = null) {
