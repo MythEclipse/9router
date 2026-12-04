@@ -1,4 +1,6 @@
+import { parseDataUri } from "../concerns/image.ts"
 import { extractReasoningText } from "../concerns/reasoning.ts"
+import { extractTextContent } from "../formats/gemini.ts"
 import { FORMATS } from "../formats.ts"
 import { register } from "../index.ts"
 import { GEMINI_FINISH, GEMINI_ROLE, OPENAI_FINISH } from "../schema/index.ts"
@@ -8,14 +10,23 @@ import { GEMINI_FINISH, GEMINI_ROLE, OPENAI_FINISH } from "../schema/index.ts"
 //   data: {"response":{"candidates":[{"content":{"role":"model","parts":[...]}, "finishReason":"STOP"}], "usageMetadata":{...}, "modelVersion":"...", "responseId":"..."}}
 // Tool calls: OpenAI sends incremental args across chunks → accumulate and emit ONCE at finish
 export function openaiToAntigravityResponse(chunk, state) {
-	if (!chunk) return null
+	if (!chunk) {
+		if (!state._responseId || state._geminiFinished) return null
+		chunk = { choices: [{ delta: {}, finish_reason: OPENAI_FINISH.STOP }] }
+	}
 
 	const choice = chunk.choices?.[0]
 	if (!choice) {
-		if (chunk.usage) {
-			state._usage = chunk.usage
+		if (!chunk.usage || !state._responseId) return null
+		state._usage = chunk.usage
+		return {
+			response: {
+				candidates: [],
+				responseId: state._responseId,
+				modelVersion: state._modelVersion,
+				usageMetadata: toGeminiUsage(chunk.usage),
+			},
 		}
-		return null
 	}
 
 	const delta = choice.delta || {}
@@ -38,8 +49,11 @@ export function openaiToAntigravityResponse(chunk, state) {
 	}
 
 	// Text content
-	if (delta.content) {
-		parts.push({ text: delta.content })
+	const text = extractTextContent(delta.content)
+	if (text) parts.push({ text })
+	for (const image of delta.images || []) {
+		const data = parseDataUri(image.image_url?.url)
+		if (data) parts.push({ inlineData: { mimeType: data.mimeType, data: data.base64 } })
 	}
 
 	// Accumulate tool calls silently (no emit until finish)
@@ -73,11 +87,17 @@ export function openaiToAntigravityResponse(chunk, state) {
 			const originalName = state.toolNameMap?.get(accum.name) || accum.name
 			parts.push({
 				functionCall: {
+					...(accum.id ? { id: accum.id } : {}),
 					name: originalName,
 					args,
 				},
 			})
 		}
+	}
+
+	if (finishReason) {
+		state._toolCallAccum = {}
+		state._geminiFinished = true
 	}
 
 	// Skip empty non-finish chunks
@@ -124,22 +144,32 @@ export function openaiToAntigravityResponse(chunk, state) {
 
 	// Usage metadata
 	const usage = chunk.usage || state._usage
-	if (usage) {
-		response.usageMetadata = {
-			promptTokenCount: usage.prompt_tokens || 0,
-			candidatesTokenCount: usage.completion_tokens || 0,
-			totalTokenCount: usage.total_tokens || 0,
-		}
-		if (usage.completion_tokens_details?.reasoning_tokens) {
-			response.usageMetadata.thoughtsTokenCount = usage.completion_tokens_details.reasoning_tokens
-		}
-		if (usage.prompt_tokens_details?.cached_tokens) {
-			response.usageMetadata.cachedContentTokenCount = usage.prompt_tokens_details.cached_tokens
-		}
-	}
+	if (usage) response.usageMetadata = toGeminiUsage(usage)
 
 	return { response }
 }
 
 // Register
 register(FORMATS.OPENAI, FORMATS.ANTIGRAVITY, null, openaiToAntigravityResponse)
+
+function toGeminiUsage(usage) {
+	const thoughts = usage.completion_tokens_details?.reasoning_tokens || 0
+	return {
+		promptTokenCount: usage.prompt_tokens || 0,
+		candidatesTokenCount: Math.max(0, (usage.completion_tokens || 0) - thoughts),
+		totalTokenCount:
+			usage.total_tokens ?? (usage.prompt_tokens || 0) + (usage.completion_tokens || 0),
+		...(thoughts > 0 ? { thoughtsTokenCount: thoughts } : {}),
+		...(usage.prompt_tokens_details?.cached_tokens > 0
+			? { cachedContentTokenCount: usage.prompt_tokens_details.cached_tokens }
+			: {}),
+	}
+}
+
+// Native Gemini clients expect the GenerateContentResponse without the Cloud Code wrapper.
+export function openaiToGeminiResponse(chunk, state) {
+	return openaiToAntigravityResponse(chunk, state)?.response || null
+}
+register(FORMATS.OPENAI, FORMATS.GEMINI, null, openaiToGeminiResponse)
+register(FORMATS.OPENAI, FORMATS.GEMINI_CLI, null, openaiToGeminiResponse)
+register(FORMATS.OPENAI, FORMATS.VERTEX, null, openaiToGeminiResponse)

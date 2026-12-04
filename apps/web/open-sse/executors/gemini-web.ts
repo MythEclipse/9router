@@ -486,7 +486,7 @@ async function readChunkWithDeadline(
 	reader: ReadableStreamDefaultReader<Uint8Array>,
 	timeoutMs: number,
 	externalSignal?: AbortSignal,
-): Promise<ReadableStreamReadResult<Uint8Array> | { done: true; timedOut: true }> {
+): Promise<Awaited<ReturnType<typeof reader.read>> | { done: true; timedOut: true }> {
 	if (externalSignal?.aborted || timeoutMs <= 0) {
 		return { done: true, timedOut: true }
 	}

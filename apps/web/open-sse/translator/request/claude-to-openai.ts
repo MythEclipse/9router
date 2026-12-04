@@ -22,6 +22,9 @@ export function claudeToOpenAIRequest(
 		stream: unknown
 		max_tokens?: unknown
 		temperature?: unknown
+		top_p?: unknown
+		stop?: unknown
+		parallel_tool_calls?: boolean
 		tools?: { name: unknown; description: unknown; input_schema: unknown }[]
 		tool_choice?: unknown
 		reasoning_effort?: unknown
@@ -40,6 +43,12 @@ export function claudeToOpenAIRequest(
 	// Temperature
 	if (body.temperature !== undefined) {
 		result.temperature = body.temperature
+	}
+
+	if (body.top_p !== undefined) result.top_p = body.top_p
+	if (body.stop_sequences !== undefined) result.stop = body.stop_sequences
+	if (body.tool_choice?.disable_parallel_tool_use !== undefined) {
+		result.parallel_tool_calls = !body.tool_choice.disable_parallel_tool_use
 	}
 
 	// System message
@@ -229,7 +238,9 @@ function convertClaudeMessage(msg, opts: TranslationOptions = {}) {
 					break
 
 				case CLAUDE_BLOCK.IMAGE:
-					if (block.source?.type === "base64") {
+					if (block.source?.type === "url") {
+						parts.push({ type: OPENAI_BLOCK.IMAGE_URL, image_url: { url: block.source.url } })
+					} else if (block.source?.type === "base64") {
 						parts.push({
 							type: OPENAI_BLOCK.IMAGE_URL,
 							image_url: {
@@ -339,6 +350,8 @@ function convertToolChoice(choice) {
 	switch (choice.type) {
 		case "auto":
 			return "auto"
+		case "none":
+			return "none"
 		case "any":
 			return "required"
 		case "tool":

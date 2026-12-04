@@ -8,13 +8,19 @@ import {
 import { saveToSemanticCache } from "../../rtk/semanticCache.ts"
 import { unwrapClineEnvelope } from "../../shared/clineEnvelope.ts"
 import { openAICompletionToClaudeMessage } from "../../translator/concerns/claudeMessage.ts"
+import { toOpenAIFinish } from "../../translator/concerns/finishReason.ts"
 import { applyJsonGuard } from "../../translator/concerns/jsonGuard.ts"
 import { applyOpenAIToolBridge } from "../../translator/concerns/toolBridge.ts"
 import { rescueResponse } from "../../translator/concerns/toolCallRescue.ts"
+import { toOpenAIUsage } from "../../translator/concerns/usage.ts"
 import { FORMATS } from "../../translator/formats.ts"
 import { needsTranslation } from "../../translator/index.ts"
 import { ollamaBodyToOpenAI } from "../../translator/response/ollama-to-openai.ts"
-import { RESPONSES_ITEM, ROLE } from "../../translator/schema/index.ts"
+import {
+	openaiToAntigravityResponse,
+	openaiToGeminiResponse,
+} from "../../translator/response/openai-to-antigravity.ts"
+import { GEMINI_FINISH, RESPONSES_ITEM, ROLE } from "../../translator/schema/index.ts"
 import { decloakToolNames } from "../../utils/claudeCloaking.ts"
 import { createErrorResult } from "../../utils/error.ts"
 import { applyModelAlias, calledModelName } from "../../utils/modelAlias.ts"
@@ -50,6 +56,15 @@ export function translateNonStreamingResponse(
 	customToolNames = null,
 ) {
 	if (targetFormat === sourceFormat) return responseBody
+	if (targetFormat !== FORMATS.OPENAI && sourceFormat !== FORMATS.OPENAI) {
+		const intermediate = translateNonStreamingResponse(
+			responseBody,
+			targetFormat,
+			FORMATS.OPENAI,
+			customToolNames,
+		)
+		return translateNonStreamingResponse(intermediate, FORMATS.OPENAI, sourceFormat, customToolNames)
+	}
 	// Provider responded in OpenAI Chat Completions shape but the client speaks
 	// Responses API - convert so tool_calls/text surface as Responses `output`.
 	if (targetFormat === FORMATS.OPENAI && sourceFormat === FORMATS.OPENAI_RESPONSES) {
@@ -58,7 +73,32 @@ export function translateNonStreamingResponse(
 	if (targetFormat === FORMATS.OPENAI && sourceFormat === FORMATS.CLAUDE) {
 		return openAICompletionToClaudeMessage(responseBody)
 	}
-	if (targetFormat === FORMATS.OPENAI) return responseBody
+	if (targetFormat === FORMATS.OPENAI) {
+		if (
+			[FORMATS.GEMINI, FORMATS.GEMINI_CLI, FORMATS.VERTEX, FORMATS.ANTIGRAVITY].includes(sourceFormat)
+		) {
+			const choice = responseBody.choices?.[0]
+			if (!choice) return responseBody
+			const convert =
+				sourceFormat === FORMATS.ANTIGRAVITY ? openaiToAntigravityResponse : openaiToGeminiResponse
+			return convert(
+				{
+					...responseBody,
+					choices: [
+						{
+							...choice,
+							delta: {
+								...choice.message,
+								tool_calls: choice.message?.tool_calls?.map((call, index) => ({ ...call, index })),
+							},
+						},
+					],
+				},
+				{},
+			)
+		}
+		return responseBody
+	}
 
 	// Gemini / Antigravity
 	if (
@@ -68,9 +108,9 @@ export function translateNonStreamingResponse(
 		targetFormat === FORMATS.VERTEX
 	) {
 		const response = responseBody.response || responseBody
-		if (!response?.candidates?.[0]) return responseBody
+		if (!response?.candidates?.[0] && !response?.promptFeedback?.blockReason) return responseBody
 
-		const candidate = response.candidates[0]
+		const candidate = response.candidates?.[0] || { finishReason: GEMINI_FINISH.SAFETY }
 		const content = candidate.content
 		const usage = response.usageMetadata || responseBody.usageMetadata
 		let textContent = "",
@@ -83,7 +123,8 @@ export function translateNonStreamingResponse(
 				else if (part.text !== undefined) textContent += part.text
 				if (part.functionCall) {
 					toolCalls.push({
-						id: `call_${part.functionCall.name}_${Date.now()}_${toolCalls.length}`,
+						id:
+							part.functionCall.id || `call_${part.functionCall.name}_${Date.now()}_${toolCalls.length}`,
 						type: "function",
 						function: {
 							name: part.functionCall.name,
@@ -106,7 +147,7 @@ export function translateNonStreamingResponse(
 		if (toolCalls.length > 0) message.tool_calls = toolCalls
 		if (!message.content && !message.tool_calls) message.content = ""
 
-		let finishReason = (candidate.finishReason || "stop").toLowerCase()
+		let finishReason = toOpenAIFinish(candidate.finishReason, "gemini")
 		if (finishReason === "stop" && toolCalls.length > 0) finishReason = "tool_calls"
 
 		const result: {
@@ -120,7 +161,7 @@ export function translateNonStreamingResponse(
 				completion_tokens: number
 				total_tokens: number
 				prompt_tokens_details?: { cached_tokens?: number; cache_creation_tokens?: number }
-				completion_tokens_details?: { reasoning_tokens: number }
+				completion_tokens_details?: Record<string, number>
 			}
 		} = {
 			id: `chatcmpl-${response.responseId || Date.now()}`,
@@ -130,25 +171,7 @@ export function translateNonStreamingResponse(
 			choices: [{ index: 0, message, finish_reason: finishReason }],
 		}
 
-		if (usage) {
-			const thoughts = usage.thoughtsTokenCount || 0
-			const cached = usage.cachedContentTokenCount || 0
-			// Mirror the streaming extractor (translator/concerns/usage.ts): thoughts
-			// are output-side tokens, and cached prompt tokens are a subset of
-			// promptTokenCount. The old shape added thoughts to prompt_tokens, which
-			// both mis-split the turn and hid the cache read.
-			result.usage = {
-				prompt_tokens: usage.promptTokenCount || 0,
-				completion_tokens: (usage.candidatesTokenCount || 0) + thoughts,
-				total_tokens: usage.totalTokenCount || 0,
-			}
-			if (cached > 0) {
-				result.usage.prompt_tokens_details = { cached_tokens: cached }
-			}
-			if (thoughts > 0) {
-				result.usage.completion_tokens_details = { reasoning_tokens: thoughts }
-			}
-		}
+		if (usage) result.usage = toOpenAIUsage(usage, "gemini")
 		// The client's format decides the body. This branch used to return the
 		// OpenAI shape unconditionally, so an Anthropic client calling a Gemini
 		// model non-streaming received `object:"chat.completion"` with `usage:{}`
@@ -178,9 +201,9 @@ export function translateNonStreamingResponse(
 
 		for (const block of responseBody.content || []) {
 			if (block.type === "text") {
-				// Strip markdown code block markers (e.g. kimi wraps JSON in ```json...```)
+				// Preserve literal response text; formatting is part of the answer.
 				const raw = block.text ?? ""
-				const text = raw.replace(/^\s*```\s*json\s*\n?/i, "").replace(/\n?\s*```\s*$/i, "")
+				const text = raw
 				textContent += text
 			} else if (block.type === "thinking") thinkingContent += block.thinking || ""
 			else if (block.type === "tool_use") {
@@ -198,9 +221,7 @@ export function translateNonStreamingResponse(
 		if (toolCalls.length > 0) message.tool_calls = toolCalls
 		if (!message.content && !message.tool_calls) message.content = ""
 
-		let finishReason = responseBody.stop_reason || "stop"
-		if (finishReason === "end_turn") finishReason = "stop"
-		if (finishReason === "tool_use") finishReason = "tool_calls"
+		const finishReason = toOpenAIFinish(responseBody.stop_reason, "claude")
 
 		const result: {
 			id: string
@@ -217,13 +238,7 @@ export function translateNonStreamingResponse(
 			choices: [{ index: 0, message, finish_reason: finishReason }],
 		}
 
-		if (responseBody.usage) {
-			result.usage = {
-				prompt_tokens: responseBody.usage.input_tokens || 0,
-				completion_tokens: responseBody.usage.output_tokens || 0,
-				total_tokens: (responseBody.usage.input_tokens || 0) + (responseBody.usage.output_tokens || 0),
-			}
-		}
+		if (responseBody.usage) result.usage = toOpenAIUsage(responseBody.usage, "claude")
 		return result
 	}
 

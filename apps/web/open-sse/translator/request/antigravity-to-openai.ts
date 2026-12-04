@@ -1,3 +1,6 @@
+import { geminiToolChoice } from "../concerns/geminiConfig.ts"
+import { normalizeSchemaTypes } from "../concerns/geminiSchema.ts"
+import { createGeminiToolIds } from "../concerns/geminiToolIds.ts"
 import { encodeDataUri } from "../concerns/image.ts"
 import { collapseTextParts } from "../concerns/message.ts"
 import { budgetToEffort } from "../concerns/thinking.ts"
@@ -17,6 +20,7 @@ export function antigravityToOpenAIRequest(model, body, stream) {
 		max_tokens?: unknown
 		temperature?: unknown
 		top_p?: unknown
+		tool_choice?: unknown
 		top_k?: unknown
 		reasoning_effort?: unknown
 		tools?: { type: string; function: { name: unknown; description: unknown; parameters: unknown } }[]
@@ -60,8 +64,9 @@ export function antigravityToOpenAIRequest(model, body, stream) {
 
 	// Convert contents to messages
 	if (req.contents && Array.isArray(req.contents)) {
+		const toolIds = createGeminiToolIds(req.contents)
 		for (const content of req.contents) {
-			const converted = convertContent(content)
+			const converted = convertContent(content, toolIds)
 			if (converted) {
 				if (Array.isArray(converted)) {
 					result.messages.push(...converted)
@@ -83,7 +88,10 @@ export function antigravityToOpenAIRequest(model, body, stream) {
 						function: {
 							name: func.name,
 							description: func.description || "",
-							parameters: normalizeSchemaTypes(func.parameters) || { type: "object", properties: {} },
+							parameters: normalizeSchemaTypes(func.parametersJsonSchema || func.parameters) || {
+								type: "object",
+								properties: {},
+							},
 						},
 					})
 				}
@@ -91,75 +99,16 @@ export function antigravityToOpenAIRequest(model, body, stream) {
 		}
 	}
 
-	return result
-}
-
-// int64 fields of the Gemini Schema proto. Proto3 JSON mapping encodes int64 as
-// strings (e.g. "1"), which strict JSON Schema validators reject as non-integer.
-// Values within JavaScript safe integer range are decoded to numbers; values exceeding
-// Number.MAX_SAFE_INTEGER are preserved as strings to prevent precision loss.
-const PROTO3_INT64_SCHEMA_FIELDS = [
-	"minLength",
-	"maxLength",
-	"minItems",
-	"maxItems",
-	"minProperties",
-	"maxProperties",
-]
-const MAX_SAFE_INT_BIGINT = BigInt(Number.MAX_SAFE_INTEGER)
-
-// Recursively convert Antigravity schema types (OBJECT, STRING, etc.) to lowercase,
-// decode Proto3 int64 strings to numbers, and strip unsupported fields like enumDescriptions
-function normalizeSchemaTypes(schema) {
-	if (!schema || typeof schema !== "object") return schema
-	if (Array.isArray(schema)) return schema.map(normalizeSchemaTypes)
-
-	const result = { ...schema }
-
-	if (typeof result.type === "string") {
-		result.type = result.type.toLowerCase()
-	}
-
-	// Strip enumDescriptions - not supported by upstream APIs
-	delete result.enumDescriptions
-
-	for (const key of PROTO3_INT64_SCHEMA_FIELDS) {
-		if (typeof result[key] === "string" && /^\d+$/.test(result[key])) {
-			const val = BigInt(result[key])
-			if (val <= MAX_SAFE_INT_BIGINT) {
-				result[key] = Number(val)
-			}
-		}
-	}
-
-	if (result.properties) {
-		const normalized = {}
-		for (const [key, val] of Object.entries(result.properties)) {
-			normalized[key] = normalizeSchemaTypes(val)
-		}
-		result.properties = normalized
-	}
-
-	if (result.items) {
-		result.items = normalizeSchemaTypes(result.items)
-	}
-
-	if (Array.isArray(result.anyOf)) {
-		result.anyOf = result.anyOf.map(normalizeSchemaTypes)
-	}
+	const toolChoice = geminiToolChoice(req.toolConfig?.functionCallingConfig)
+	if (toolChoice !== undefined) result.tool_choice = toolChoice
 
 	return result
 }
 
 // Convert Antigravity content to OpenAI message
 // Handles: text, thought, thoughtSignature, functionCall, functionResponse, inlineData
-function convertContent(content) {
-	const role =
-		content.role === GEMINI_ROLE.MODEL
-			? ROLE.ASSISTANT
-			: content.role === GEMINI_ROLE.USER
-				? ROLE.USER
-				: content.role
+function convertContent(content, toolIds) {
+	const role = content.role === GEMINI_ROLE.MODEL ? ROLE.ASSISTANT : ROLE.USER
 
 	if (!content.parts || !Array.isArray(content.parts)) {
 		return null
@@ -178,7 +127,7 @@ function convertContent(content) {
 		}
 
 		// Text with thoughtSignature = regular text after thinking
-		if (part.thoughtSignature && part.text !== undefined) {
+		if (part.thoughtSignature && part.text !== undefined && !part.functionCall && !part.inlineData) {
 			if (part.text) {
 				textParts.push({ type: OPENAI_BLOCK.TEXT, text: part.text })
 			}
@@ -191,11 +140,12 @@ function convertContent(content) {
 		}
 
 		// Inline data (images)
-		if (part.inlineData) {
+		const inlineData = part.inlineData || part.inline_data
+		if (inlineData) {
 			textParts.push({
 				type: OPENAI_BLOCK.IMAGE_URL,
 				image_url: {
-					url: encodeDataUri(part.inlineData.mimeType, part.inlineData.data),
+					url: encodeDataUri(inlineData.mimeType || inlineData.mime_type, inlineData.data),
 				},
 			})
 		}
@@ -203,8 +153,8 @@ function convertContent(content) {
 		// Function call
 		if (part.functionCall) {
 			toolCalls.push({
-				// Deterministic id from name so the matching functionResponse pairs correctly.
-				id: part.functionCall.id || `call_${part.functionCall.name}`,
+				// Pair id-less calls by occurrence so parallel calls of one tool remain distinct.
+				id: toolIds.call(part.functionCall),
 				type: OPENAI_BLOCK.FUNCTION,
 				function: {
 					name: part.functionCall.name,
@@ -217,9 +167,11 @@ function convertContent(content) {
 		if (part.functionResponse) {
 			toolResults.push({
 				role: ROLE.TOOL,
-				tool_call_id: part.functionResponse.id || `call_${part.functionResponse.name}`,
+				tool_call_id: toolIds.response(part.functionResponse),
 				content: JSON.stringify(
-					part.functionResponse.response?.result || part.functionResponse.response || {},
+					part.functionResponse.response && Object.hasOwn(part.functionResponse.response, "result")
+						? part.functionResponse.response.result
+						: (part.functionResponse.response ?? {}),
 				),
 			})
 		}
@@ -234,7 +186,7 @@ function convertContent(content) {
 				content?: unknown
 				reasoning_content?: unknown
 				tool_calls?: unknown
-			} = { role: ROLE.ASSISTANT }
+			} = { role: toolCalls.length ? ROLE.ASSISTANT : role }
 			if (textParts.length > 0) {
 				assistantMsg.content = collapseTextParts(textParts)
 			}

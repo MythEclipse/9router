@@ -308,7 +308,8 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
 		const fromOpenAI = responseRegistryMap().get(`${FORMATS.OPENAI}:${sourceFormat}`)
 		if (fromOpenAI) {
 			finalResults = []
-			for (const r of results) {
+			// EOF must reach the client translator even when the provider translator emits nothing.
+			for (const r of chunk === null && results.length === 0 ? [null] : results) {
 				const converted = fromOpenAI(r, state)
 				if (converted) {
 					finalResults.push(...(Array.isArray(converted) ? converted : [converted]))

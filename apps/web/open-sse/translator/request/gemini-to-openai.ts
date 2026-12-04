@@ -1,3 +1,6 @@
+import { geminiToolChoice } from "../concerns/geminiConfig.ts"
+import { normalizeSchemaTypes } from "../concerns/geminiSchema.ts"
+import { createGeminiToolIds } from "../concerns/geminiToolIds.ts"
 import { encodeDataUri } from "../concerns/image.ts"
 import { collapseTextParts } from "../concerns/message.ts"
 import { adjustMaxTokens } from "../formats/maxTokens.ts"
@@ -14,6 +17,9 @@ export function geminiToOpenAIRequest(model, body, stream) {
 		max_tokens?: unknown
 		temperature?: unknown
 		top_p?: unknown
+		tool_choice?: unknown
+		top_k?: unknown
+		stop?: unknown
 		tools?: { type: string; function: { name: unknown; description: unknown; parameters: unknown } }[]
 	} = {
 		model: model,
@@ -36,6 +42,9 @@ export function geminiToOpenAIRequest(model, body, stream) {
 		}
 	}
 
+	if (body.generationConfig?.topK !== undefined) result.top_k = body.generationConfig.topK
+	if (body.generationConfig?.stopSequences) result.stop = body.generationConfig.stopSequences
+
 	// System instruction
 	if (body.systemInstruction) {
 		const systemText = extractGeminiText(body.systemInstruction)
@@ -49,8 +58,9 @@ export function geminiToOpenAIRequest(model, body, stream) {
 
 	// Convert contents to messages
 	if (body.contents && Array.isArray(body.contents)) {
+		const toolIds = createGeminiToolIds(body.contents)
 		for (const content of body.contents) {
-			const converted = convertGeminiContent(content)
+			const converted = convertGeminiContent(content, toolIds)
 			if (converted) {
 				if (Array.isArray(converted)) result.messages.push(...converted)
 				else result.messages.push(converted)
@@ -69,7 +79,10 @@ export function geminiToOpenAIRequest(model, body, stream) {
 						function: {
 							name: func.name,
 							description: func.description || "",
-							parameters: func.parameters || { type: "object", properties: {} },
+							parameters: normalizeSchemaTypes(func.parametersJsonSchema || func.parameters) || {
+								type: "object",
+								properties: {},
+							},
 						},
 					})
 				}
@@ -77,12 +90,15 @@ export function geminiToOpenAIRequest(model, body, stream) {
 		}
 	}
 
+	const toolChoice = geminiToolChoice(body.toolConfig?.functionCallingConfig)
+	if (toolChoice !== undefined) result.tool_choice = toolChoice
+
 	return result
 }
 
 // Convert Gemini content to OpenAI message
-function convertGeminiContent(content) {
-	const role = content.role === GEMINI_ROLE.USER ? ROLE.USER : ROLE.ASSISTANT
+function convertGeminiContent(content, toolIds) {
+	const role = content.role === GEMINI_ROLE.MODEL ? ROLE.ASSISTANT : ROLE.USER
 
 	if (!content.parts || !Array.isArray(content.parts)) {
 		return null
@@ -91,26 +107,29 @@ function convertGeminiContent(content) {
 	const parts = []
 	const toolCalls = []
 	const toolResults = []
+	let reasoningContent = ""
 
 	for (const part of content.parts) {
-		if (part.text !== undefined) {
+		if (part.thought === true && typeof part.text === "string") {
+			reasoningContent += part.text
+		} else if (part.text !== undefined) {
 			parts.push({ type: OPENAI_BLOCK.TEXT, text: part.text })
 		}
 
-		if (part.inlineData) {
+		const inlineData = part.inlineData || part.inline_data
+		if (inlineData) {
 			parts.push({
 				type: OPENAI_BLOCK.IMAGE_URL,
 				image_url: {
-					url: encodeDataUri(part.inlineData.mimeType, part.inlineData.data),
+					url: encodeDataUri(inlineData.mimeType || inlineData.mime_type, inlineData.data),
 				},
 			})
 		}
 
 		if (part.functionCall) {
-			// Gemini lacks a native call id; derive a deterministic one from the name so the
-			// matching functionResponse maps to the same tool_call_id (providers require pairing).
+			// Pair id-less calls by occurrence, including parallel calls of the same tool.
 			toolCalls.push({
-				id: part.functionCall.id || `call_${part.functionCall.name}`,
+				id: toolIds.call(part.functionCall),
 				type: OPENAI_BLOCK.FUNCTION,
 				function: {
 					name: part.functionCall.name,
@@ -122,9 +141,11 @@ function convertGeminiContent(content) {
 		if (part.functionResponse) {
 			toolResults.push({
 				role: ROLE.TOOL,
-				tool_call_id: part.functionResponse.id || `call_${part.functionResponse.name}`,
+				tool_call_id: toolIds.response(part.functionResponse),
 				content: JSON.stringify(
-					part.functionResponse.response?.result || part.functionResponse.response || {},
+					part.functionResponse.response && Object.hasOwn(part.functionResponse.response, "result")
+						? part.functionResponse.response.result
+						: (part.functionResponse.response ?? {}),
 				),
 			})
 		}
@@ -134,7 +155,7 @@ function convertGeminiContent(content) {
 	if (toolCalls.length > 0) {
 		message = { role: ROLE.ASSISTANT }
 		if (parts.length > 0) {
-			message.content = parts.length === 1 ? parts[0].text : parts
+			message.content = collapseTextParts(parts)
 		}
 		message.tool_calls = toolCalls
 	} else if (parts.length > 0) {
@@ -142,6 +163,11 @@ function convertGeminiContent(content) {
 			role,
 			content: collapseTextParts(parts),
 		}
+	}
+
+	if (reasoningContent) {
+		message ||= { role }
+		message.reasoning_content = reasoningContent
 	}
 
 	// Complete the parts scan before returning: parallel results must all precede

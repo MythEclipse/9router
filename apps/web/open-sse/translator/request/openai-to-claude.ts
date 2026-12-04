@@ -125,6 +125,8 @@ interface ClaudeRequestBody {
 	stream: unknown
 	messages?: ClaudeMessage[]
 	temperature?: unknown
+	top_p?: unknown
+	stop_sequences?: unknown
 	system?: ClaudeBlock[]
 	tools?: ClaudeTool[]
 	tool_choice?: unknown
@@ -149,6 +151,10 @@ export function openaiToClaudeRequest(model, body, stream) {
 	if (body.temperature !== undefined) {
 		result.temperature = body.temperature
 	}
+
+	if (body.top_p !== undefined) result.top_p = body.top_p
+	if (body.stop !== undefined)
+		result.stop_sequences = typeof body.stop === "string" ? [body.stop] : body.stop
 
 	// Messages
 	result.messages = []
@@ -330,6 +336,13 @@ Respond ONLY with the JSON object, no other text.`)
 	// Tool choice
 	if (body.tool_choice) {
 		result.tool_choice = convertOpenAIToolChoice(body.tool_choice)
+	}
+
+	if (body.parallel_tool_calls === false && body.tools?.length) {
+		result.tool_choice = {
+			...((result.tool_choice as object) || { type: "auto" }),
+			disable_parallel_tool_use: true,
+		}
 	}
 
 	// Thinking is normalized centrally by applyThinking (thinkingUnified.js) after translation.

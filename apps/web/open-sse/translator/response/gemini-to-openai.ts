@@ -6,7 +6,13 @@ import { reasoningDelta } from "../concerns/reasoning.ts"
 import { toOpenAIUsage } from "../concerns/usage.ts"
 import { FORMATS } from "../formats.ts"
 import { register } from "../index.ts"
-import { DEFAULT_IMAGE_MIME, OPENAI_BLOCK, OPENAI_FINISH, ROLE } from "../schema/index.ts"
+import {
+	DEFAULT_IMAGE_MIME,
+	GEMINI_FINISH,
+	OPENAI_BLOCK,
+	OPENAI_FINISH,
+	ROLE,
+} from "../schema/index.ts"
 
 // Build chunk meta for current gemini state
 function chunkMeta(state) {
@@ -47,10 +53,16 @@ export function geminiToOpenAIResponse(chunk, state) {
 
 	// Handle Antigravity wrapper
 	const response = chunk.response || chunk
-	if (!response || !response.candidates?.[0]) return null
+	if (!response) return null
+	if (!response.candidates?.[0] && !response.promptFeedback?.blockReason) {
+		const usage = toOpenAIUsage(response.usageMetadata || chunk.usageMetadata, "gemini")
+		if (!usage) return null
+		state.usage = usage
+		return { ...buildChunk(chunkMeta(state), {}, null), choices: [], usage }
+	}
 
 	const results = []
-	const candidate = response.candidates[0]
+	const candidate = response.candidates?.[0] || { finishReason: GEMINI_FINISH.SAFETY }
 	const content = candidate.content
 
 	// Initialize state
@@ -70,33 +82,6 @@ export function geminiToOpenAIResponse(chunk, state) {
 				state.pendingThoughtSignature = hasThoughtSig
 			}
 			const isThought = part.thought === true
-
-			// Handle thought signature (thinking mode)
-			if (hasThoughtSig) {
-				const hasTextContent = part.text !== undefined && part.text !== ""
-				const hasFunctionCall = !!part.functionCall
-
-				// Standalone thoughtSignature part (no text, no functionCall): keep pending for next functionCall
-				if (!hasTextContent && !hasFunctionCall) {
-					continue
-				}
-
-				if (hasTextContent) {
-					results.push(
-						buildChunk(
-							chunkMeta(state),
-							isThought ? reasoningDelta(part.text) : { content: part.text },
-							null,
-						),
-					)
-				}
-
-				if (hasFunctionCall) {
-					results.push(emitFunctionCall(part.functionCall, state, hasThoughtSig))
-					state.pendingThoughtSignature = null
-				}
-				continue
-			}
 
 			// Text content. Gemini marks model-internal thinking with `thought: true`.
 			// Some responses include a thoughtSignature, but Google AI Studio/Gemini API

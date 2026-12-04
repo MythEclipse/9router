@@ -557,7 +557,7 @@ export function buildNodeIncomingResponse(res) {
 	}
 	const status = res.statusCode || 200
 	const nullBody = status === 204 || status === 205 || status === 304
-	return new Response(nullBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), {
+	return new Response(nullBody ? null : (Readable.toWeb(res) as unknown as BodyInit), {
 		status,
 		statusText: res.statusMessage || "",
 		headers,

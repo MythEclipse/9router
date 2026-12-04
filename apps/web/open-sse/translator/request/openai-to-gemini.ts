@@ -3,6 +3,7 @@ import {
 	DEFAULT_THINKING_GEMINI_CLI_SIGNATURE,
 } from "../../config/defaultThinkingSignature.ts"
 import { getGeminiThoughtSignatureSync } from "../../services/thoughtSignatureStore.ts"
+import { openaiToolConfig } from "../concerns/geminiConfig.ts"
 import { FORMATS } from "../formats.ts"
 import { register } from "../index.ts"
 import { openaiToClaudeRequestForAntigravity } from "./openai-to-claude.ts"
@@ -93,8 +94,10 @@ function openaiToGeminiBase(
 			topP?: unknown
 			topK?: unknown
 			maxOutputTokens?: unknown
+			stopSequences?: unknown
 		}
 		safetySettings: unknown
+		toolConfig?: unknown
 		systemInstruction?: { role: unknown; parts: { text: string }[] }
 		tools?: { functionDeclarations: { name: string; description: unknown; parameters: unknown }[] }[]
 	} = {
@@ -115,9 +118,12 @@ function openaiToGeminiBase(
 	if (allowSampling && body.top_k !== undefined) {
 		result.generationConfig.topK = body.top_k
 	}
-	if (body.max_tokens !== undefined) {
-		result.generationConfig.maxOutputTokens = body.max_tokens
+	if (body.max_completion_tokens !== undefined || body.max_tokens !== undefined) {
+		result.generationConfig.maxOutputTokens = body.max_completion_tokens ?? body.max_tokens
 	}
+
+	if (body.stop !== undefined)
+		result.generationConfig.stopSequences = typeof body.stop === "string" ? [body.stop] : body.stop
 
 	// Build tool_call_id -> name map
 	const tcID2Name = {}
@@ -169,10 +175,10 @@ function openaiToGeminiBase(
 			const content = msg.content
 
 			if (role === ROLE.SYSTEM && body.messages.length > 1) {
-				result.systemInstruction = {
-					role: GEMINI_ROLE.USER,
-					parts: [{ text: typeof content === "string" ? content : extractTextContent(content) }],
-				}
+				result.systemInstruction ||= { role: GEMINI_ROLE.USER, parts: [] }
+				result.systemInstruction.parts.push({
+					text: typeof content === "string" ? content : extractTextContent(content),
+				})
 			} else if (role === ROLE.USER || (role === ROLE.SYSTEM && body.messages.length === 1)) {
 				const parts = convertOpenAIContentToParts(content)
 				if (parts.length > 0) {
@@ -274,11 +280,13 @@ function openaiToGeminiBase(
 								}
 							}
 
-							let parsedResp = tryParseJSON(resp)
-							if (parsedResp === null) {
-								parsedResp = { result: resp }
-							} else if (typeof parsedResp !== "object") {
-								parsedResp = { result: parsedResp }
+							let parsedResp = resp
+							if (typeof resp === "string") {
+								try {
+									parsedResp = JSON.parse(resp)
+								} catch {
+									/* retain plain tool text */
+								}
 							}
 
 							toolParts.push({
@@ -334,6 +342,14 @@ function openaiToGeminiBase(
 		if (functionDeclarations.length > 0) {
 			result.tools = [{ functionDeclarations }]
 		}
+	}
+
+	if (body.tool_choice !== undefined) {
+		const toolConfig = openaiToolConfig(body.tool_choice)
+		const names = toolConfig?.functionCallingConfig.allowedFunctionNames
+		if (names)
+			toolConfig.functionCallingConfig.allowedFunctionNames = names.map(sanitizeGeminiFunctionName)
+		result.toolConfig = toolConfig
 	}
 
 	result.contents = normalizeGeminiContents(result.contents, model)
@@ -426,7 +442,9 @@ function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigra
 		envelope.request.safetySettings = geminiCLI.safetySettings
 	}
 
-	if (geminiCLI.tools?.length > 0) {
+	if (geminiCLI.toolConfig) {
+		envelope.request.toolConfig = geminiCLI.toolConfig
+	} else if (geminiCLI.tools?.length > 0) {
 		envelope.request.toolConfig = {
 			functionCallingConfig: { mode: "VALIDATED" },
 		}
