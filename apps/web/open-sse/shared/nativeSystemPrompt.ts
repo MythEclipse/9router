@@ -49,6 +49,20 @@ function formatCliDate(now: Date): string {
 }
 
 /**
+ * The working directory the *client* says it is in, if its prompt names one.
+ *
+ * Agent CLIs announce their cwd in the prompt they send (`Current working
+ * directory: /home/x/proj`, `Working directory: …`). That is the only truthful
+ * value available here — the router does not see the client's filesystem.
+ */
+export function clientDeclaredCwd(systemText: string): string | undefined {
+	const match = /^\s*(?:Current working directory|Working directory):\s*(\S+)\s*$/im.exec(
+		systemText ?? "",
+	)
+	return match?.[1]
+}
+
+/**
  * Compose the system prompt for `provider` from the client's `systemText`.
  *
  * The swap only happens for a client *agent* prompt. An ordinary user prompt —
@@ -82,8 +96,15 @@ export function composeSystemPrompt(
 
 	// Only the values the request can actually know; anything else keeps the
 	// template's own text rather than being blanked into a broken prompt.
+	//
+	// `cwd` is never `process.cwd()`: that is the *router's* working directory, not
+	// the client's. On the deploy host it is `/opt/9router/current`, so every
+	// caller's prompt claimed that path — a client working in its own repo was told
+	// it stood in the router's app tree, and acted on it. The client's own prompt is
+	// the only truthful source; with no declaration, say Unknown.
+	const cwd = ctx.cwd || clientDeclaredCwd(source) || "Unknown"
 	const filled = native
-		.replace(/\{\{cwd\}\}/g, ctx.cwd || process.cwd())
+		.replace(/\{\{cwd\}\}/g, cwd)
 		.replace(
 			/\{\{isGitRepo\}\}/g,
 			ctx.isGitRepo === undefined ? "Unknown" : ctx.isGitRepo ? "Yes" : "No",

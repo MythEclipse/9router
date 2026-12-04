@@ -135,6 +135,20 @@ describe("composeSystemPrompt puts the provider's prompt first", () => {
 		expect(out.text).not.toContain("{{")
 	})
 
+	it("never reports the router's own cwd as the client's working directory", () => {
+		// The deploy host's cwd is /opt/9router/current. Falling back to it told every
+		// caller it stood in the router's app tree, whatever project it was in.
+		const out = composeSystemPrompt("codebuddy-intl", CLAUDE_CODE_PROMPT, {})
+		expect(out.text).toMatch(/^Working directory: Unknown$/m)
+	})
+
+	it("uses the cwd the client declared in its own prompt", () => {
+		const clientPrompt = `${CLAUDE_CODE_PROMPT}\n\nCurrent working directory: /home/asephs/Projects/artex\n`
+		const out = composeSystemPrompt("codebuddy-intl", clientPrompt, {})
+		expect(out.text).toMatch(/^Working directory: \/home\/asephs\/Projects\/artex$/m)
+		expect(out.text).not.toMatch(/^Working directory: Unknown$/m)
+	})
+
 	it("leaves a provider with no captured prompt completely alone", () => {
 		// Opt-in: reverse-engineering one provider must not change another.
 		expect(hasNativePrompt("nvidia")).toBe(false)
