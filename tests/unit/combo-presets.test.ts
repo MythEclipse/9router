@@ -47,29 +47,34 @@ describe("combo presets", () => {
 			name: "claude-opus-5",
 			models: ["cc/claude-opus-5"],
 		})
+		// The role aliases are Claude Code's own names; their targets follow the provider
+		// registry, newest-first. These used to be pinned to `claude-opus-5` /
+		// `claude-sonnet-5` by a hand-written list in the tool constants, which went stale as
+		// soon as the provider published 5.5. Asserting the newest family member keeps the
+		// test honest about what the alias actually resolves to today.
 		expect(byName.opus).toEqual({
 			name: "opus",
-			models: ["cc/claude-opus-5"],
+			models: ["cc/claude-opus-5-5"],
 		})
 		expect(byName.sonnet).toEqual({
 			name: "sonnet",
-			models: ["cc/claude-sonnet-5"],
+			models: ["cc/claude-sonnet-5-5"],
 		})
 		expect(byName.haiku).toEqual({
 			name: "haiku",
-			models: ["cc/claude-haiku-4-5-20251001"],
+			models: ["cc/claude-haiku-5-5"],
 		})
 		expect(byName.fable).toEqual({
 			name: "fable",
-			models: ["cc/claude-fable-5"],
+			models: ["cc/claude-fable-5-2"],
 		})
 		expect(byName.default).toEqual({
 			name: "default",
-			models: ["cc/claude-sonnet-5"],
+			models: ["cc/claude-sonnet-5-5"],
 		})
 		expect(byName.opusplan).toEqual({
 			name: "opusplan",
-			models: ["cc/claude-opus-5"],
+			models: ["cc/claude-opus-5-5"],
 		})
 	})
 

@@ -62,6 +62,15 @@ export default function ClaudeToolCard({
 	const [exaMcpEnabled, setExaMcpEnabled] = useState(false)
 	const [autoCompactWindow, setAutoCompactWindow] = useState("")
 	const [oneMContext, setOneMContext] = useState(false)
+	/**
+	 * Claude Code's four model slots with their default target.
+	 *
+	 * Starts as the entry's `defaultModels`, then is replaced by the provider registry's answer
+	 * so a stale `defaultValue` — the shipped one pointed `opus` at `claude-opus-5` while the
+	 * registry already had `claude-opus-5-5` — is corrected without a code change. The slots
+	 * themselves are Claude Code's contract and do not change; only what they point at does.
+	 */
+	const [slotModels, setSlotModels] = useState(tool.defaultModels || [])
 	const hasInitializedModels = useRef(false)
 	const seededApiKeyRef = useRef(false)
 	const initialStatusLoadedRef = useRef(false)
@@ -95,7 +104,7 @@ export default function ClaudeToolCard({
 	// written without waiting for Apply.
 	const handleOneMContextToggle = (enabled) => {
 		setOneMContext(enabled)
-		tool.defaultModels.forEach((model) => {
+		slotModels.forEach((model) => {
 			const current = modelMappings[model.alias]
 			if (current) onModelMappingChange(model.alias, withContextMarker(current, enabled))
 		})
@@ -159,10 +168,39 @@ export default function ClaudeToolCard({
 		const timer = setTimeout(() => {
 			if (oneMContextSeededRef.current || !statusEnv) return
 			oneMContextSeededRef.current = true
-			setOneMContext(tool.defaultModels.some((model) => statusEnv[model.envKey]?.endsWith("[1m]")))
+			setOneMContext(slotModels.some((model) => statusEnv[model.envKey]?.endsWith("[1m]")))
 		}, 0)
 		return () => clearTimeout(timer)
-	}, [statusEnv, tool.defaultModels])
+	}, [statusEnv, slotModels])
+
+	/**
+	 * Ask the provider registry what each slot should default to.
+	 *
+	 * The slots are Claude Code's own four names, so the shape never changes; what goes stale
+	 * is which model id they point at. A failed fetch keeps the entry's list, because a card
+	 * that renders nothing is worse than one showing a slightly old default.
+	 */
+	useEffect(() => {
+		if (!isExpanded) return
+		let cancelled = false
+		void (async () => {
+			try {
+				const res = await fetch("/api/cli-tools/provider-catalogue?tool=claude", {
+					cache: "no-store",
+				})
+				if (!res.ok) return
+				const data = await res.json()
+				const slots = Array.isArray(data?.slots) ? data.slots : []
+				if (cancelled || slots.length === 0) return
+				setSlotModels(slots)
+			} catch {
+				/* keep the entry's list */
+			}
+		})()
+		return () => {
+			cancelled = true
+		}
+	}, [isExpanded])
 
 	useEffect(() => {
 		if (!isExpanded) return
@@ -201,7 +239,7 @@ export default function ClaudeToolCard({
 			hasInitializedModels.current = true
 			const env = claudeStatus.settings?.env || {}
 
-			tool.defaultModels.forEach((model) => {
+			slotModels.forEach((model) => {
 				if (model.envKey) {
 					// Kept verbatim (marker included) so the input matches what is on disk;
 					// withContextMarker strips before appending, so re-applying cannot double it.
@@ -220,7 +258,7 @@ export default function ClaudeToolCard({
 			}
 		}, 0)
 		return () => clearTimeout(timer)
-	}, [claudeStatus, apiKeys, tool.defaultModels, onModelMappingChange])
+	}, [claudeStatus, apiKeys, slotModels, onModelMappingChange])
 
 	const getEffectiveBaseUrl = () => {
 		const url = customBaseUrl || baseUrl
@@ -248,7 +286,7 @@ export default function ClaudeToolCard({
 				;(env as any).ANTHROPIC_AUTH_TOKEN = keyToUse
 			}
 
-			tool.defaultModels.forEach((model) => {
+			slotModels.forEach((model) => {
 				const targetModel = modelMappings[model.alias]
 				// Written verbatim — the input may hold a marker typed by hand, and the
 				// toggle already decided the marker when it was flipped.
@@ -291,9 +329,7 @@ export default function ClaudeToolCard({
 			const data = await res.json()
 			if (res.ok) {
 				setMessage({ type: "success", text: "Settings reset successfully!" })
-				tool.defaultModels.forEach((model) =>
-					onModelMappingChange(model.alias, model.defaultValue || ""),
-				)
+				slotModels.forEach((model) => onModelMappingChange(model.alias, model.defaultValue || ""))
 				setSelectedApiKey("")
 				setExaMcpEnabled(false)
 				setAutoCompactWindow("")
@@ -326,7 +362,7 @@ export default function ClaudeToolCard({
 					? DEFAULT_LOCAL_API_KEY
 					: "<API_KEY_FROM_DASHBOARD>"
 		const env = { ANTHROPIC_BASE_URL: getEffectiveBaseUrl(), ANTHROPIC_AUTH_TOKEN: keyToUse }
-		tool.defaultModels.forEach((model) => {
+		slotModels.forEach((model) => {
 			const targetModel = modelMappings[model.alias]
 			if (targetModel && model.envKey) env[model.envKey] = targetModel
 		})
@@ -498,7 +534,7 @@ export default function ClaudeToolCard({
 								</div>
 
 								{/* Model Mappings */}
-								{tool.defaultModels.map((model) => (
+								{slotModels.map((model) => (
 									<div
 										key={model.alias}
 										className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2"

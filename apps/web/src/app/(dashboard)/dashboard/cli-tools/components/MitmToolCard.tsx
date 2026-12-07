@@ -37,6 +37,16 @@ export default function MitmToolCard({
 	const [modelMappings, setModelMappings] = useState({})
 	const [modalOpen, setModalOpen] = useState(false)
 	const [currentEditingAlias, setCurrentEditingAlias] = useState(null)
+	/**
+	 * The models this tool's own catalogue defines, keyed by the id the IDE sends.
+	 *
+	 * Starts as the entry's `defaultModels` so the card renders immediately, then is replaced
+	 * by the provider registry's list. The registry is the same source the executors route
+	 * against, so a model the provider added appears without a code change and one it dropped
+	 * stops being offered. If the fetch fails the prop is kept — a stale list is worse than a
+	 * current one but better than an empty card.
+	 */
+	const [catalogueModels, setCatalogueModels] = useState(tool.defaultModels || [])
 
 	const loadSavedMappings = useCallback(async () => {
 		try {
@@ -70,6 +80,41 @@ export default function MitmToolCard({
 		}, 0)
 		return () => clearTimeout(timer)
 	}, [isExpanded, tool.id, loadMappingsOnce])
+
+	/**
+	 * Replace the hard-coded list with the provider registry's, once the card is opened.
+	 *
+	 * Gated on `isExpanded` for the same reason the mappings are: the catalogue is only
+	 * needed when the mapping rows render, and a collapsed card should not spend a request.
+	 */
+	useEffect(() => {
+		if (!isExpanded) return
+		let cancelled = false
+		void (async () => {
+			try {
+				const res = await fetch(
+					`/api/cli-tools/provider-catalogue?tool=${encodeURIComponent(tool.id)}`,
+					{ cache: "no-store" },
+				)
+				if (!res.ok) return
+				const data = await res.json()
+				const models = Array.isArray(data?.models) ? data.models : []
+				if (cancelled || models.length === 0) return
+				setCatalogueModels(
+					models.map((model) => ({
+						id: model.id,
+						name: model.name,
+						alias: model.id,
+					})),
+				)
+			} catch {
+				/* keep the prop's list */
+			}
+		})()
+		return () => {
+			cancelled = true
+		}
+	}, [isExpanded, tool.id])
 
 	const saveMappings = useCallback(
 		async (mappings) => {
@@ -229,9 +274,9 @@ export default function MitmToolCard({
 						</div>
 
 						{/* Model Mappings */}
-						{tool.defaultModels?.length > 0 && (
+						{catalogueModels.length > 0 && (
 							<div className="flex flex-col gap-2">
-								{tool.defaultModels.map((model) => (
+								{catalogueModels.map((model) => (
 									<div
 										key={model.alias}
 										className="grid grid-cols-1 gap-1.5 sm:grid-cols-[9rem_auto_1fr_auto] sm:items-center sm:gap-2"
@@ -273,7 +318,7 @@ export default function MitmToolCard({
 							</div>
 						)}
 
-						{tool.defaultModels?.length === 0 && (
+						{catalogueModels.length === 0 && (
 							<p className="text-xs text-text-muted px-1">Model mappings will be available soon.</p>
 						)}
 

@@ -13,10 +13,28 @@ export const PRESET_SOURCES = new Set(["cursor", "claude"])
 const CURSOR_ALIAS = "cu"
 const CLAUDE_ALIAS = "cc"
 
-/** Extra Claude Code aliases not listed in defaultModels. */
-const CLAUDE_EXTRA_ALIAS_TARGETS = {
-	default: "cc/claude-sonnet-5",
-	opusplan: "cc/claude-opus-5",
+/**
+ * The four role aliases Claude Code accepts, in the order its settings file lists them.
+ *
+ * These names are the CLI's contract — it resolves `--model sonnet` and the matching
+ * `ANTHROPIC_DEFAULT_*_MODEL` variables itself — so the set cannot be discovered from the
+ * provider registry. Only the model each points at comes from the registry.
+ */
+const CLAUDE_ROLE_FAMILIES = ["fable", "opus", "sonnet", "haiku"]
+
+/**
+ * The model each Claude Code alias resolves to when the alias is not a model id.
+ *
+ * `default` and `opusplan` are Claude Code's own alias names, so they cannot be discovered
+ * from the registry — but the model they point at can, and hard-coding it went stale: the
+ * shipped `opusplan` target was `claude-opus-5` while the registry already listed
+ * `claude-opus-5-5`. Resolve through the registry, newest-first, so a provider release
+ * moves the alias with it.
+ */
+function newestClaudeModel(family: string): string | null {
+	const models = getProviderModels(CLAUDE_ALIAS)
+	const newest = models.find((model) => typeof model?.id === "string" && model.id.includes(family))
+	return newest ? `${CLAUDE_ALIAS}/${newest.id}` : null
 }
 
 /**
@@ -82,17 +100,28 @@ export function buildClaudePresetItems() {
 	const out = itemsFromProviderModels(getProviderModels(CLAUDE_ALIAS), CLAUDE_ALIAS, seen)
 
 	const claudeTool: CLIToolEntry = CLI_TOOLS.claude || ({} as CLIToolEntry)
-	for (const entry of claudeTool.defaultModels || []) {
-		const name = entry.alias || entry.id
-		const target = entry.defaultValue
-		if (!name || !target) continue
-		const item = pushItem(name, [target], seen)
+
+	// The four role aliases Claude Code understands, each pointing at the newest model of its
+	// family. These used to be carried as `defaultModels` entries in the tool constants; the
+	// list was a copy of the registry and its targets had gone stale (`opus` pointed at
+	// `claude-opus-5` when `claude-opus-5-5` was already published). Deriving them keeps the
+	// aliases — which are Claude Code's own contract and must exist — while letting the
+	// target follow the registry.
+	for (const role of CLAUDE_ROLE_FAMILIES) {
+		const target = newestClaudeModel(role)
+		if (!target) continue
+		const item = pushItem(role, [target], seen)
 		if (item) out.push(item)
 	}
 
 	for (const alias of claudeTool.modelAliases || []) {
 		if (seen.has(alias)) continue
-		const target = CLAUDE_EXTRA_ALIAS_TARGETS[alias]
+		const target =
+			alias === "default"
+				? newestClaudeModel("sonnet")
+				: alias === "opusplan"
+					? newestClaudeModel("opus")
+					: null
 		if (!target) continue
 		const item = pushItem(alias, [target], seen)
 		if (item) out.push(item)

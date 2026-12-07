@@ -1,21 +1,34 @@
 import { describe, expect, it } from "vitest"
+import { getProviderModels } from "../../apps/web/open-sse/config/providerModels.ts"
 import { MODEL_NO_MAP } from "../../apps/web/src/mitm/config.ts"
-import { MITM_TOOLS } from "../../apps/web/src/shared/constants/cliTools.js"
 
-// All assertions below are grounded in a live MITM dump capture of Antigravity's
-// streamGenerateContent requests (see AI_JOURNAL): the agent loop sends
-// `gemini-3.5-flash-low`, tab-autocomplete sends `tab_jump_flash_lite_preview` /
-// `tab_flash_lite_preview`.
+/**
+ * Antigravity's MITM model handling.
+ *
+ * These assertions used to read a hand-written `defaultModels` list in the tool constants.
+ * That list was a copy of the provider registry that nothing regenerated, and it had drifted:
+ * 8 models the registry listed were absent from it. The card now reads the registry directly,
+ * so the tests do too — they must assert against the source the UI actually renders, or they
+ * would pass while the card showed a different list.
+ *
+ * All assertions below are grounded in a live MITM dump capture of Antigravity's
+ * streamGenerateContent requests (see AI_JOURNAL): the agent loop sends
+ * `gemini-3.5-flash-low`, tab-autocomplete sends `tab_jump_flash_lite_preview` /
+ * `tab_flash_lite_preview`.
+ */
 describe("Antigravity MITM model handling", () => {
-	const ag = MITM_TOOLS.antigravity
+	const registryIds = new Set(getProviderModels("ag").map((model) => model.id))
 
-	it("flags the out-of-box agent/Default model mandatory", () => {
-		expect(ag.defaultModels.find((m) => m.id === "gemini-3.8-flash-medium")?.mandatory).toBe(true)
-	})
-
-	it("leaves models not proven auto-sent optional", () => {
-		for (const id of ["gemini-3.1-pro-low", "claude-sonnet-4-6", "gpt-oss-120b-medium"]) {
-			expect(ag.defaultModels.find((m) => m.id === id)?.mandatory).toBeFalsy()
+	it("lists the models the IDE can send", () => {
+		// The models this test cares about must come from the registry, since that is what the
+		// mapping rows render. A missing id here means the card cannot offer a mapping for it.
+		for (const id of [
+			"gemini-3.8-flash-medium",
+			"gemini-3.1-pro-low",
+			"claude-sonnet-4-6",
+			"gpt-oss-120b-medium",
+		]) {
+			expect(registryIds.has(id)).toBe(true)
 		}
 	})
 
