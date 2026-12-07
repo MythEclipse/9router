@@ -1,6 +1,6 @@
 {
   "name": "9router",
-  "version": "30.7.0",
+  "version": "30.7.1",
   "description": "9Router — local AI routing gateway + dashboard (Kana stack)",
   "private": true,
   "type": "module",
