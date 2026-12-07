@@ -14,7 +14,6 @@ vi.mock("../../apps/web/open-sse/utils/proxyFetch.js", () => ({
 const load = () => import("../../apps/web/open-sse/services/usage.js")
 const SUPPORTED = [
 	"github",
-	"gemini-cli",
 	"antigravity",
 	"claude",
 	"codex",

@@ -69,12 +69,7 @@ export function stripSystemPromptSegments(
 			stripClaude(body, strip)
 			return changed
 		}
-		if (
-			format === FORMATS.GEMINI ||
-			format === FORMATS.GEMINI_CLI ||
-			format === FORMATS.VERTEX ||
-			format === FORMATS.ANTIGRAVITY
-		) {
+		if (format === FORMATS.GEMINI || format === FORMATS.VERTEX || format === FORMATS.ANTIGRAVITY) {
 			stripGemini(body, strip)
 			return changed
 		}

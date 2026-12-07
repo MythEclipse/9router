@@ -131,7 +131,7 @@ export { normalizeProviderId, normalizeProviderSpecificData }
  * Where the header overrides live, and the two lookups that read them.
  *
  * `resolveProviderAlias` maps the id a URL carries (`gcli`) to the canonical
- * registry id (`gemini-cli`). Keying by the raw id is what let one provider
+ * registry id. Keying by the raw id is what let one provider
  * accumulate two override entries.
  */
 export const providerOverrides = {

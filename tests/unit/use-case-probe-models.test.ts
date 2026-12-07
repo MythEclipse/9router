@@ -44,7 +44,7 @@ function harness(options: HarnessOptions = {}) {
 			usesAwsCredentialForm: () => false,
 		},
 		knownModels: () => options.known ?? [],
-		aliasOf: (provider) => (provider === "gemini" ? "gemini-cli" : provider),
+		aliasOf: (provider) => (provider === "gemini" ? "antigravity" : provider),
 		async liveModels() {
 			calls.live++
 			if (options.liveThrows) throw new Error("live list refused")
@@ -76,7 +76,7 @@ describe("run", () => {
 			connectionId: "c1",
 			results: [{ modelId: "flash", name: "flash", valid: true, kind: "llm" }],
 		})
-		expect(h.calls.probes).toEqual(["gemini-cli/flash:llm"])
+		expect(h.calls.probes).toEqual(["antigravity/flash:llm"])
 	})
 
 	it("does not fetch a live list for a built-in provider", async () => {

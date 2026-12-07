@@ -53,7 +53,6 @@ describe("Antigravity Gemini 3.8 thinking floor", () => {
 		// Guard the scope of the fix: this pattern is provider-qualified, and an
 		// unqualified `*gemini-3.8*` would silently change the gemini provider too.
 		expect(getThinkingLevels("gemini", "gemini-3.8-flash")).toContain("minimal")
-		expect(getThinkingLevels("gemini-cli", "gemini-3.8-flash")).toContain("minimal")
 	})
 
 	it("does not extend the floor to older Gemini models that do accept minimal", () => {

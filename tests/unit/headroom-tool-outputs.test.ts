@@ -98,7 +98,6 @@ function proxy(
 describe("Headroom native tool-output compression", () => {
 	it.each([
 		["gemini", false],
-		["gemini-cli", true],
 		["antigravity", true],
 		["vertex", false],
 	])(

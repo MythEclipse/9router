@@ -2,7 +2,7 @@
 // User-Agent identity headers. Keep in step with the installed CLI: the backend
 // gates catalogue entries on `minimal_client_version`, and `openai-codex` ships
 // the binary at /usr/lib/openai-codex/bin/codex (`codex --version`).
-const CODEX_CLI_VERSION = "0.172.0"
+const CODEX_CLI_VERSION = "0.174.0"
 // Levels the Codex wire accepts for every live model. "none" answers 200 but the
 // catalogue and the CLI picker both omit it, and "minimal" is a hard 400
 // ("'minimal' is not supported with the '<model>' model"), so neither is offered.

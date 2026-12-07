@@ -19,18 +19,13 @@ import { NOUS_MODELS_URL, normalizeNousModels } from "open-sse/services/nous"
 import { resolveQoderModels } from "open-sse/services/qoderModels"
 import { resolveZedModels } from "open-sse/shared/zedAuth"
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy"
-import { GEMINI_CONFIG, ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth"
+import { ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth"
 import {
 	isAnthropicCompatibleProvider,
 	isOpenAICompatibleProvider,
 } from "@/shared/constants/providers"
-import {
-	refreshCodexToken,
-	refreshGoogleToken,
-	updateProviderCredentials,
-} from "@/sse/services/tokenRefresh"
+import { refreshCodexToken, updateProviderCredentials } from "@/sse/services/tokenRefresh"
 
-const GEMINI_CLI_MODELS_URL = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"
 const CODEX_MODELS_URL = `https://chatgpt.com/backend-api/codex/models?client_version=${codexProvider.transport.cliVersion}`
 
 type FixedEndpoint = Omit<Extract<ModelListAdapter, { kind: "fixed-endpoint" }>, "kind">
@@ -159,7 +154,6 @@ function parseOpenAIStyleModels(data: unknown): unknown[] {
 /** Providers that answer through a resolver of their own. */
 const CUSTOM_RESOLVERS: readonly string[] = [
 	"codex",
-	"gemini-cli",
 	"github",
 	"nous",
 	"anthropic",
@@ -253,33 +247,6 @@ export async function resolveCustomModels(
 					}),
 				parseFn: parseCodexModels,
 				errorLabel: "Failed to fetch Codex models",
-			})(connection)
-
-		case "gemini-cli":
-			return oauthResolver({
-				refreshFn: (conn) =>
-					refreshGoogleToken(
-						conn.refreshToken as string,
-						GEMINI_CONFIG.clientId,
-						GEMINI_CONFIG.clientSecret,
-					),
-				fetchFn: (token, conn) => {
-					const projectId =
-						conn.projectId || (conn.providerSpecificData as { projectId?: string })?.projectId
-					return fetch(GEMINI_CLI_MODELS_URL, {
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
-							Authorization: `Bearer ${token}`,
-							"User-Agent": "google-api-nodejs-client/9.15.1",
-							"X-Goog-Api-Client": "google-cloud-sdk vscode_cloudshelleditor/0.1",
-						},
-						body: JSON.stringify(projectId ? { project: projectId } : {}),
-						signal: AbortSignal.timeout(timeoutMs),
-					})
-				},
-				parseFn: parseGeminiCliModels,
-				errorLabel: "Failed to fetch Gemini CLI models",
 			})(connection)
 
 		case "github":
@@ -656,31 +623,6 @@ function parseGithubModels(data: unknown): unknown[] {
 			capabilities: m.capabilities,
 			isDefault: m.model_picker_enabled === true,
 		}))
-}
-
-/**
- * Gemini CLI answers `{ models: [...] }` or `{ models: { id: entry } }`, and it
- * marks its own internal models, which must not appear in the picker.
- */
-function parseGeminiCliModels(data: unknown): unknown[] {
-	const models = (data as { models?: unknown })?.models
-	if (Array.isArray(models)) {
-		return models
-			.map((item) => {
-				const entry = item as Record<string, string>
-				const id = entry?.id || entry?.model || entry?.name
-				return id ? { id, name: entry?.displayName || entry?.name || id } : null
-			})
-			.filter((item): item is { id: string; name: string } => item !== null)
-	}
-	if (models && typeof models === "object") {
-		return Object.entries(
-			models as Record<string, { displayName?: string; name?: string; isInternal?: boolean }>,
-		)
-			.filter(([, info]) => !info?.isInternal)
-			.map(([id, info]) => ({ id, name: info?.displayName || info?.name || id }))
-	}
-	return []
 }
 
 /**

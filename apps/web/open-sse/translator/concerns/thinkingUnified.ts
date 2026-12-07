@@ -22,7 +22,6 @@ const FORMAT_TO_NATIVE = {
 	codex: "openai",
 	claude: "claude-budget",
 	gemini: "gemini-budget",
-	"gemini-cli": "gemini-budget",
 	vertex: "gemini-budget",
 	antigravity: "gemini-budget",
 	kiro: "kiro",
@@ -275,7 +274,7 @@ function geminiLevelOutputFloor(level) {
 	return GEMINI_LEVEL_OUTPUT_FLOOR[level] || GEMINI_LEVEL_OUTPUT_FLOOR.high
 }
 
-// Gemini nests thinkingConfig under generationConfig. gemini-cli / antigravity wrap
+// Gemini nests thinkingConfig under generationConfig. antigravity wraps
 // the whole request in a { request: { generationConfig } } envelope - target the
 // envelope's generationConfig when present, else the top-level one.
 function getGeminiGenerationConfig(body) {

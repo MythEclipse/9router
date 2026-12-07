@@ -9,7 +9,7 @@ import {
 	getCodexUsage,
 } from "./usage/codex.ts"
 import { getGitHubUsage } from "./usage/github.ts"
-import { getAntigravityUsage, getGeminiUsage } from "./usage/google.ts"
+import { getAntigravityUsage } from "./usage/google.ts"
 
 export { consumeClaudeResetGrant, consumeCodexRateLimitResetCredit, getCodexRateLimitResetCredits }
 
@@ -73,7 +73,6 @@ export type ProviderUsageResult = {
 
 const USAGE_HANDLERS: Record<string, (c: UsageHandlerContext) => Promise<ProviderUsageResult>> = {
 	github: (c) => getGitHubUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
-	"gemini-cli": (c) => getGeminiUsage(c.accessToken, c.providerDataWithProjectId, c.proxyOptions),
 	antigravity: (c) => getAntigravityUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
 	claude: (c) => getClaudeUsage(c.accessToken, c.proxyOptions, { force: c.force }),
 	codex: (c) => getCodexUsage(c.accessToken, c.proxyOptions),

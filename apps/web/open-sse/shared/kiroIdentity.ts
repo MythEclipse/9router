@@ -23,10 +23,10 @@ import { createHash } from "node:crypto"
 
 /**
  * Kiro IDE release this build impersonates. Kiro rejects older clients.
- * Latest IDE release per https://kiro.dev/changelog/ (1.6.2, 2026-11-30).
+ * Latest IDE release per https://kiro.dev/changelog/ (1.6.42, 2026-12-04).
  * Do not duplicate this number elsewhere — import it.
  */
-export const KIRO_IDE_VERSION = process.env.KIRO_IDE_VERSION || "1.6.2"
+export const KIRO_IDE_VERSION = process.env.KIRO_IDE_VERSION || "1.6.42"
 
 /** aws-sdk-js version the Kiro IDE embeds in its `User-Agent`. */
 export const KIRO_SDK_VERSION = "1.0.0"

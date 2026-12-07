@@ -211,17 +211,14 @@ describe("conversion audit: non-streaming", () => {
 			prompt_tokens_details: { cached_tokens: 20, cache_creation_tokens: 5 },
 		})
 	})
-	it.each(["gemini", "gemini-cli", "vertex", "antigravity"])(
-		"returns %s client response shape",
-		(format) => {
-			const raw = translateNonStreamingResponse(completion, "openai", format)
-			const out = format === "antigravity" ? raw.response : raw
-			expect(out.candidates[0].content.parts).toContainEqual({
-				functionCall: { id: "call_read", name: "read", args: { path: "a" } },
-			})
-			expect(out.usageMetadata).toMatchObject({ candidatesTokenCount: 15, thoughtsTokenCount: 5 })
-		},
-	)
+	it.each(["gemini", "vertex", "antigravity"])("returns %s client response shape", (format) => {
+		const raw = translateNonStreamingResponse(completion, "openai", format)
+		const out = format === "antigravity" ? raw.response : raw
+		expect(out.candidates[0].content.parts).toContainEqual({
+			functionCall: { id: "call_read", name: "read", args: { path: "a" } },
+		})
+		expect(out.usageMetadata).toMatchObject({ candidatesTokenCount: 15, thoughtsTokenCount: 5 })
+	})
 	it("bridges Anthropic and Gemini non-streaming via OpenAI", () => {
 		const gemini = translateNonStreamingResponse(
 			{ id: "msg_test", content: [{ type: "text", text: "hello" }], stop_reason: "end_turn" },
@@ -236,7 +233,7 @@ describe("conversion audit: non-streaming", () => {
 })
 
 describe("conversion audit: streaming", () => {
-	it.each(["gemini", "gemini-cli", "vertex", "antigravity"])(
+	it.each(["gemini", "vertex", "antigravity"])(
 		"converts fragmented tools and trailing usage for %s",
 		(format) => {
 			const state = initState(format)

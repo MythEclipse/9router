@@ -152,7 +152,7 @@ export function translateRequest(
 
 	// Capture session id from the original body (envelope still intact, e.g. antigravity request.sessionId)
 	const clientSessionId = captureSessionId(result, credentials, connectionId, targetFormat)
-	// Expose to downstream translators (gemini-cli/antigravity envelopes) that run after envelope is stripped
+	// Expose to downstream translators (antigravity envelope) that run after envelope is stripped
 	if (credentials) credentials._clientSessionId = clientSessionId
 
 	// Provider capability threaded into source-to-OpenAI translation, so cache-aware

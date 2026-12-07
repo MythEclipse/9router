@@ -22,10 +22,10 @@ const WS_IDE_NAME = "windsurf"
 // update feed, which reports both numbers:
 //   curl -s https://windsurf-stable.codeium.com/api/update/linux-x64/stable/latest
 // `name`/`productVersion` = the VS Code-derived product version (1.141.2);
-// the shipped artifact is Devin-linux-x64-<windsurfVersion>.tar.gz (3.15.14).
+// the shipped artifact is Devin-linux-x64-<windsurfVersion>.tar.gz (3.16.16).
 // The metadata fields and the User-Agent both carry the windsurf version.
-const WS_IDE_VERSION = "3.15.14"
-const WS_EXT_VERSION = "3.15.14"
+const WS_IDE_VERSION = "3.16.16"
+const WS_EXT_VERSION = "3.16.16"
 const WS_LOCALE = "en-US"
 
 // ─── Model alias map (catalog name → Windsurf wire name) ─────────────────────

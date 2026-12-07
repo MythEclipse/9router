@@ -16,7 +16,7 @@ import {
 
 it("advertises a Claude Code version accepted by Fable 5.2", () => {
 	const body = applyCloaking({ messages: [] }, "sk-ant-oat-test", "session-id")
-	expect(body.system[0].text).toMatch(/^x-anthropic-billing-header: cc_version=2.1.333\./)
+	expect(body.system[0].text).toMatch(/^x-anthropic-billing-header: cc_version=2.1.337\./)
 })
 
 describe("cloakClaudeTools", () => {

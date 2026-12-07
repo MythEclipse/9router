@@ -91,21 +91,4 @@ describe("Antigravity strips Hermes lines that trigger a fake 429", () => {
 		const original = "You are a helpful assistant. Answer concisely."
 		expect(rewritePromptText(original)).toBe(original)
 	})
-
-	it("applies the same rules on the gemini-cli lane", async () => {
-		// The filter is on Google's side, so the other cloudcode lane must rewrite
-		// too — this is what "global" means for this bug.
-		const { GeminiCLIExecutor } = await import("../../apps/web/open-sse/executors/gemini-cli.js")
-		const out = new GeminiCLIExecutor().transformRequest(
-			"gemini-3.8-flash",
-			{
-				contents: [{ role: "user", parts: [{ text: "hi" }] }],
-				systemInstruction: { parts: [{ text: TRIGGERS[0] }] },
-			},
-			true,
-			{ projectId: "p" },
-		)
-		const sent = out.request.systemInstruction.parts.map((p: { text: string }) => p.text).join("\n")
-		expect(sent).not.toContain("End Hermes runtime environment")
-	})
 })

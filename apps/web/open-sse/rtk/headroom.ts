@@ -233,9 +233,7 @@ function collectToolOutputText(body, format) {
 		for (const item of body.input) {
 			if (item?.type === RESPONSES_ITEM.FUNCTION_CALL_OUTPUT) visit(item, "output")
 		}
-	} else if (
-		[FORMATS.GEMINI, FORMATS.GEMINI_CLI, FORMATS.ANTIGRAVITY, FORMATS.VERTEX].includes(format)
-	) {
+	} else if ([FORMATS.GEMINI, FORMATS.ANTIGRAVITY, FORMATS.VERTEX].includes(format)) {
 		const contents = body.request?.contents || body.contents
 		if (!Array.isArray(contents)) return null
 		for (const content of contents) {

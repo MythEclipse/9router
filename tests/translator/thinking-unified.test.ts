@@ -130,13 +130,13 @@ describe("applyThinking per provider format", () => {
 	})
 	it("gemini-3 high thinking raises too-small maxOutputTokens", () => {
 		const out = apply(
-			"gemini-cli",
+			"antigravity",
 			"gemini-3.1-pro-preview",
 			{
 				request: { generationConfig: { maxOutputTokens: 128 } },
 				reasoning_effort: "high",
 			},
-			"gemini-cli",
+			"antigravity",
 		)
 		expect(out.request.generationConfig.thinkingConfig).toEqual({
 			thinkingLevel: "high",
@@ -151,13 +151,13 @@ describe("applyThinking per provider format", () => {
 	})
 	it("gemini-2.5 budget thinking keeps enough room for answer tokens", () => {
 		const out = apply(
-			"gemini-cli",
+			"antigravity",
 			"gemini-2.5-pro",
 			{
 				request: { generationConfig: { maxOutputTokens: 1024 } },
 				reasoning_effort: "high",
 			},
-			"gemini-cli",
+			"antigravity",
 		)
 		expect(out.request.generationConfig.thinkingConfig).toEqual({
 			thinkingBudget: 24576,
@@ -282,12 +282,12 @@ describe("applyThinking per provider format", () => {
 		expect(out.generationConfig).toBeUndefined()
 		expect(out.thinkingConfig).toBeUndefined()
 	})
-	it("Gemini model over its native format (antigravity/gemini-cli/vertex) still gets generationConfig", () => {
+	it("Gemini model over its native format (antigravity/vertex) still gets generationConfig", () => {
 		const out = apply(
-			"gemini-cli",
+			"antigravity",
 			"gemini-3.5-flash-lite",
 			{ reasoning_effort: "medium" },
-			"gemini-cli",
+			"antigravity",
 		)
 		expect(out.generationConfig.thinkingConfig.thinkingLevel).toBe("medium")
 	})

@@ -340,7 +340,7 @@ export class DefaultExecutor extends BaseExecutor {
 			(this.provider === "claude" ||
 				(this.provider?.startsWith?.("anthropic-compatible-") && isClaudeModel))
 		) {
-			headers["Anthropic-Beta"] = mergeAnthropicBeta(selectAnthropicBeta(model, body), clientBeta)
+			headers["Anthropic-Beta"] = mergeAnthropicBeta(selectAnthropicBeta(), clientBeta)
 		} else if (this.provider === "anthropic" && clientBeta) {
 			headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta)
 		}

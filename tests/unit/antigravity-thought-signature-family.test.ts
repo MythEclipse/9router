@@ -18,7 +18,7 @@ const { openaiToAntigravityRequest } = await import(
 const { geminiToOpenAIResponse } = await import(
 	"../../apps/web/open-sse/translator/response/gemini-to-openai.js"
 )
-const { DEFAULT_THINKING_GEMINI_CLI_SIGNATURE } = await import(
+const { DEFAULT_THINKING_AG_SIGNATURE } = await import(
 	"../../apps/web/open-sse/config/defaultThinkingSignature.js"
 )
 
@@ -111,7 +111,7 @@ describe("antigravity thought signatures are scoped to the model family", () => 
 		const call = uid("toolu_vrtx")
 		storeGeminiThoughtSignature(call, "CLAUDE_SIG", null, "claude-opus-4-6-thinking")
 		const req = openaiToAntigravityRequest("gemini-3.8-flash-tiered", toolHistory(call), true)
-		expect(functionCallSignatures(req)).toEqual([DEFAULT_THINKING_GEMINI_CLI_SIGNATURE])
+		expect(functionCallSignatures(req)).toEqual([DEFAULT_THINKING_AG_SIGNATURE])
 	})
 
 	it("switching Gemini -> Claude mid-conversation does not replay Gemini's signature", () => {

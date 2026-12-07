@@ -22,13 +22,12 @@ describe("antigravity oauth client (deduped)", () => {
 		expect(ag.transport.clientSecret).toBe(EXPECTED.clientSecret)
 	})
 
-	it("google client shared by gemini + gemini-cli", async () => {
-		const { GOOGLE_OAUTH_CLIENT } = await import("../../apps/web/open-sse/providers/shared")
-		expect(GOOGLE_OAUTH_CLIENT).toEqual(GOOGLE)
+	// gemini-cli was removed (deprecated in favour of antigravity); the plain
+	// `gemini` API-key provider still carries the Google OAuth client itself.
+	it("google client lives on the gemini registry entry", async () => {
 		const gemini = (await import("../../apps/web/open-sse/providers/registry/gemini")).default
-		const gc = (await import("../../apps/web/open-sse/providers/registry/gemini-cli")).default
+		expect(gemini.transport.clientId).toBe(GOOGLE.clientId)
 		expect(gemini.transport.clientSecret).toBe(GOOGLE.clientSecret)
-		expect(gc.transport.clientSecret).toBe(GOOGLE.clientSecret)
 	})
 
 	// Guard: oauth.js must spread shared clients + derive from registry (PROVIDER_OAUTH).
@@ -41,14 +40,12 @@ describe("antigravity oauth client (deduped)", () => {
 		// Import specifier stays extension-agnostic: the source tree is TypeScript now,
 		// so pinning ".js" (or ".ts") here makes the guard fail on a pure rename.
 		expect(src).toMatch(
-			/import\s*\{\s*ANTIGRAVITY_OAUTH_CLIENT,\s*GOOGLE_OAUTH_CLIENT\s*\}\s*from\s*"open-sse\/providers\/shared(\.(?:js|ts))?"/,
+			/import\s*\{\s*ANTIGRAVITY_OAUTH_CLIENT\s*\}\s*from\s*"open-sse\/providers\/shared(\.(?:js|ts))?"/,
 		)
 		expect(src).toContain("...ANTIGRAVITY_OAUTH_CLIENT")
-		expect(src).toContain("...GOOGLE_OAUTH_CLIENT")
 		// authorizeUrl now lives in registry; oauth.js derives via PROVIDER_OAUTH spread
 		expect(src).toContain('PROVIDER_OAUTH["antigravity"]')
-		expect(src).toContain('PROVIDER_OAUTH["gemini-cli"]')
+		expect(src).not.toContain('"gemini-cli"') // provider removed
 		expect(src).not.toContain(EXPECTED.clientSecret) // antigravity secret no longer hardcoded here
-		expect(src).not.toContain(GOOGLE.clientSecret) // gemini secret no longer hardcoded here
 	})
 })

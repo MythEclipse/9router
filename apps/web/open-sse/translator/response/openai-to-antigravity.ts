@@ -171,5 +171,4 @@ export function openaiToGeminiResponse(chunk, state) {
 	return openaiToAntigravityResponse(chunk, state)?.response || null
 }
 register(FORMATS.OPENAI, FORMATS.GEMINI, null, openaiToGeminiResponse)
-register(FORMATS.OPENAI, FORMATS.GEMINI_CLI, null, openaiToGeminiResponse)
 register(FORMATS.OPENAI, FORMATS.VERTEX, null, openaiToGeminiResponse)

@@ -74,9 +74,7 @@ export function translateNonStreamingResponse(
 		return openAICompletionToClaudeMessage(responseBody)
 	}
 	if (targetFormat === FORMATS.OPENAI) {
-		if (
-			[FORMATS.GEMINI, FORMATS.GEMINI_CLI, FORMATS.VERTEX, FORMATS.ANTIGRAVITY].includes(sourceFormat)
-		) {
+		if ([FORMATS.GEMINI, FORMATS.VERTEX, FORMATS.ANTIGRAVITY].includes(sourceFormat)) {
 			const choice = responseBody.choices?.[0]
 			if (!choice) return responseBody
 			const convert =
@@ -104,7 +102,6 @@ export function translateNonStreamingResponse(
 	if (
 		targetFormat === FORMATS.GEMINI ||
 		targetFormat === FORMATS.ANTIGRAVITY ||
-		targetFormat === FORMATS.GEMINI_CLI ||
 		targetFormat === FORMATS.VERTEX
 	) {
 		const response = responseBody.response || responseBody

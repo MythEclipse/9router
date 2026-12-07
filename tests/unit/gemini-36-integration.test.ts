@@ -7,7 +7,6 @@ import { getModelUpstreamId } from "../../apps/web/open-sse/config/providerModel
 import { AntigravityExecutor } from "../../apps/web/open-sse/executors/antigravity.js"
 import antigravity from "../../apps/web/open-sse/providers/registry/antigravity.js"
 import gemini from "../../apps/web/open-sse/providers/registry/gemini.js"
-import geminiCli from "../../apps/web/open-sse/providers/registry/gemini-cli.js"
 import {
 	getProjectIdForConnection,
 	removeConnection,
@@ -33,21 +32,6 @@ afterEach(() => {
 })
 
 describe("Gemini Cloud Code endpoint isolation", () => {
-	it("keeps Gemini CLI on the official cloudcode host", async () => {
-		const connectionId = "gemini-cli-endpoint-test"
-		const fetchMock = vi.fn(async () => cloudCodeResponse("gemini-project"))
-		vi.stubGlobal("fetch", fetchMock)
-
-		await getProjectIdForConnection(connectionId, "token", "gemini-cli")
-
-		expect(fetchMock).toHaveBeenCalledWith(
-			"https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
-			expect.objectContaining({ method: "POST" }),
-		)
-		expect(geminiCli.transport.baseUrl).toBe("https://cloudcode-pa.googleapis.com/v1internal")
-		removeConnection(connectionId)
-	})
-
 	it("uses the prod cloudcode host for Antigravity discovery but daily for chat", async () => {
 		const connectionId = "antigravity-endpoint-test"
 		const fetchMock = vi.fn(async () => cloudCodeResponse("antigravity-project"))

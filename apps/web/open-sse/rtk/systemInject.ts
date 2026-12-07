@@ -26,12 +26,7 @@ export function injectSystemPrompt(body, format, prompt) {
 			injectClaudeSystem(body, prompt)
 			return
 		}
-		if (
-			format === FORMATS.GEMINI ||
-			format === FORMATS.GEMINI_CLI ||
-			format === FORMATS.VERTEX ||
-			format === FORMATS.ANTIGRAVITY
-		) {
+		if (format === FORMATS.GEMINI || format === FORMATS.VERTEX || format === FORMATS.ANTIGRAVITY) {
 			// Antigravity wraps Gemini shape in body.request → injectGeminiSystem handles it
 			injectGeminiSystem(body, prompt)
 			return

@@ -65,7 +65,7 @@ describe("buildCommandCodeHeaders", () => {
 		expect(headers).toEqual({
 			"Content-Type": "application/json",
 			"User-Agent": "cli",
-			"x-command-code-version": "1.93.6",
+			"x-command-code-version": "1.95.0",
 			"x-cli-environment": "production",
 			"x-cli-surface": "cli",
 			"x-taste-learning": "false",

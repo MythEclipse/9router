@@ -7,7 +7,6 @@ import { fetchImageAsBase64, parseDataUri } from "./image.ts"
 // Targets that require inline base64 images (cannot accept remote URLs).
 const TARGETS_NEED_BASE64 = new Set([
 	FORMATS.GEMINI,
-	FORMATS.GEMINI_CLI,
 	FORMATS.VERTEX,
 	FORMATS.ANTIGRAVITY,
 	FORMATS.OLLAMA,
@@ -68,7 +67,6 @@ function collectImageRefs(body, sourceFormat) {
 			}
 			break
 		case FORMATS.GEMINI:
-		case FORMATS.GEMINI_CLI:
 		case FORMATS.VERTEX:
 			pushGemini(body.contents)
 			break

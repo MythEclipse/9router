@@ -23,15 +23,19 @@ const Claude = {
 		urlSuffix: "?beta=true",
 		headers: {
 			"Anthropic-Version": "2023-06-01",
+			// Verbatim from claude-cli 2.1.337 POST /v1/messages (captured
+			// 2026-12-07). It is model-independent: `--model opus` sends the same
+			// eight flags, so this is the CLI's own list, not a per-model guess.
 			"Anthropic-Beta":
-				"claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20,effort-2025-11-24,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12,token-efficient-tools-2026-03-28",
+				"claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24",
 			"Anthropic-Dangerous-Direct-Browser-Access": "true",
 			"User-Agent": `claude-cli/${CLAUDE_CLI_VERSION} (external, sdk-cli)`,
 			"X-App": "cli",
 			"X-Stainless-Helper-Method": "stream",
 			"X-Stainless-Retry-Count": "0",
-			"X-Stainless-Runtime-Version": "v24.14.0",
-			"X-Stainless-Package-Version": "0.80.0",
+			// Same capture: package 0.128.0 on node v26.12.1.
+			"X-Stainless-Runtime-Version": "v26.12.1",
+			"X-Stainless-Package-Version": "0.128.0",
 			"X-Stainless-Runtime": "node",
 			"X-Stainless-Lang": "js",
 			"X-Stainless-Arch": "arm64",

@@ -11,23 +11,8 @@ export const NOUS_ATTRIBUTION = {
 	tags: ["product=9router", "client=9router", "user=9router"],
 }
 
-// === Gemini CLI === derived from registry gemini-cli.transport
-export const GEMINI_CLI_VERSION = PROVIDERS["gemini-cli"]?.cliVersion
-export const GEMINI_CLI_API_CLIENT = PROVIDERS["gemini-cli"]?.apiClient
-
 // === Codex CLI === derived from registry codex.transport
 export const CODEX_CLI_VERSION = PROVIDERS["codex"]?.cliVersion
-
-// Map Node arch to Gemini CLI arch string (x64/x86/arm64/...)
-function geminiCLIArch() {
-	const a = arch()
-	if (a === "ia32") return "x86"
-	return a
-}
-
-export function geminiCLIUserAgent(model = "unknown") {
-	return `GeminiCLI/${GEMINI_CLI_VERSION}/${model || "unknown"} (${platform()}; ${geminiCLIArch()}; terminal)`
-}
 
 // === GitHub Copilot ===
 // Derived from registry github.transport.copilot
@@ -148,10 +133,6 @@ export const ANTIGRAVITY_HEADERS = {
 
 // Cloud Code Assist API endpoints differ by client ecosystem.
 export const CLOUD_CODE_API = {
-	"gemini-cli": {
-		loadCodeAssist: "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
-		onboardUser: "https://cloudcode-pa.googleapis.com/v1internal:onboardUser",
-	},
 	// Project discovery (loadCodeAssist/onboardUser) stays on PROD - the daily host
 	// rejects these auth/onboarding calls. Only chat traffic uses the daily host
 	// (see transport.apiEndpoint in registry/antigravity.js, set to bypass prod 429).
@@ -190,7 +171,7 @@ export const CLAUDE_SYSTEM_PROMPT = "You are Claude Code, Anthropic's official C
 // Rewrite rules applied to a system prompt before it reaches a Google backend.
 //
 // These used to live here as an Antigravity-only list, which was too narrow: the
-// filter is on Google's side and keys off the text, so the gemini-cli lane (same
+// filter is on Google's side and keys off the text, so any Google-backend lane (same
 // cloudcode host) hits it too. The rules — and the bisect evidence for each —
 // live in `googlePromptRewrites.ts`; this name is kept as the import point the
 // executors already use.

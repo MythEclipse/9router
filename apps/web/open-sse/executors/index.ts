@@ -9,7 +9,6 @@ import { CursorExecutor } from "./cursor.ts"
 import { DeepSeekWebExecutor } from "./deepseek-web.ts"
 import { DefaultExecutor } from "./default.ts"
 import { DevinCliExecutor } from "./devin-cli.ts"
-import { GeminiCLIExecutor } from "./gemini-cli.ts"
 import { GeminiWebExecutor } from "./gemini-web.ts"
 import { GithubExecutor } from "./github.ts"
 import { GrokCliExecutor } from "./grok-cli.ts"
@@ -35,7 +34,6 @@ import ZedExecutor from "./zed.ts"
 const executors = {
 	antigravity: new AntigravityExecutor(),
 	azure: new AzureExecutor(),
-	"gemini-cli": new GeminiCLIExecutor(),
 	github: new GithubExecutor(),
 	iflow: new IFlowExecutor(),
 	qoder: new QoderExecutor(),
@@ -113,7 +111,6 @@ export { CommandCodeExecutor } from "./commandcode.ts"
 export { CursorExecutor } from "./cursor.ts"
 export { DefaultExecutor } from "./default.ts"
 export { DevinCliExecutor } from "./devin-cli.ts"
-export { GeminiCLIExecutor } from "./gemini-cli.ts"
 export { GithubExecutor } from "./github.ts"
 export { GrokCliExecutor } from "./grok-cli.ts"
 export { IFlowExecutor } from "./iflow.ts"

@@ -142,13 +142,6 @@ function vertexRefreshHandler(c, log) {
 }
 
 const REFRESH_HANDLERS = {
-	"gemini-cli": (c, log) =>
-		refreshGoogleToken(
-			c.refreshToken,
-			PROVIDERS["gemini-cli"].clientId,
-			PROVIDERS["gemini-cli"].clientSecret,
-			log,
-		),
 	antigravity: (c, log) =>
 		refreshGoogleToken(
 			c.refreshToken,
@@ -252,7 +245,6 @@ export function formatProviderCredentials(provider, credentials, log) {
 			}
 
 		case "antigravity":
-		case "gemini-cli":
 			return {
 				accessToken: credentials.accessToken,
 				refreshToken: credentials.refreshToken,

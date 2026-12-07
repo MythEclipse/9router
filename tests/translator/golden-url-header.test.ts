@@ -30,7 +30,6 @@ const SPECIAL_CRED = {
 const SPECIALIZED = new Set([
 	"antigravity",
 	"azure",
-	"gemini-cli",
 	"github",
 	"iflow",
 	"qoder",

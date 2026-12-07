@@ -16,7 +16,11 @@ import { selectAnthropicBeta } from "../../apps/web/open-sse/providers/shared.js
 import { FORMATS } from "../../apps/web/open-sse/translator/formats.js"
 import { translateRequest } from "../../apps/web/open-sse/translator/index.js"
 
-const REDACT = "redact-thinking-2026-02-12"
+// Verbatim list the installed claude-cli 2.1.337 sends on POST /v1/messages
+// (captured 2026-12-07). It is model-independent - `--model opus` sends the same
+// eight flags - so there is no per-model branch to assert any more.
+const CAPTURED_BETA =
+	"claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24"
 const MODEL = "claude-opus-5"
 
 function toClaude(sourceFormat, body) {
@@ -35,22 +39,20 @@ const responses = (extra = {}) => ({
 })
 
 describe("Chat Completions clients", () => {
-	it("reasoning_effort asks Claude for summarized thinking and drops redact-thinking", () => {
+	it("reasoning_effort asks Claude for summarized thinking", () => {
 		const out = toClaude(FORMATS.OPENAI, chat({ reasoning_effort: "high" }))
 		expect(out.thinking.display).toBe("summarized")
-		expect(selectAnthropicBeta(MODEL, out)).not.toContain(REDACT)
+		expect(selectAnthropicBeta()).toBe(CAPTURED_BETA)
 	})
 
-	it("reasoning_effort none leaves thinking off and keeps redact-thinking", () => {
+	it("reasoning_effort none leaves thinking off", () => {
 		const out = toClaude(FORMATS.OPENAI, chat({ reasoning_effort: "none" }))
 		expect(out.thinking?.display).toBeUndefined()
-		expect(selectAnthropicBeta(MODEL, out)).toContain(REDACT)
 	})
 
 	it("no reasoning_effort changes nothing", () => {
 		const out = toClaude(FORMATS.OPENAI, chat())
 		expect(out.thinking?.display).toBeUndefined()
-		expect(selectAnthropicBeta(MODEL, out)).toContain(REDACT)
 	})
 })
 
@@ -61,18 +63,16 @@ describe("Responses API clients", () => {
 			responses({ reasoning: { effort: "high", summary: "auto" } }),
 		)
 		expect(out.thinking.display).toBe("summarized")
-		expect(selectAnthropicBeta(MODEL, out)).not.toContain(REDACT)
 	})
 
-	it("effort without summary keeps thinking text redacted, as OpenAI would", () => {
+	it("effort without summary leaves display unset, as OpenAI would", () => {
 		const out = toClaude(FORMATS.OPENAI_RESPONSES, responses({ reasoning: { effort: "high" } }))
 		expect(out.thinking?.display).toBeUndefined()
-		expect(selectAnthropicBeta(MODEL, out)).toContain(REDACT)
 	})
 })
 
 describe("Claude-format clients are untouched", () => {
-	it("thinking without display stays redacted", () => {
+	it("thinking without display stays unset", () => {
 		const out = toClaude(FORMATS.CLAUDE, {
 			model: MODEL,
 			max_tokens: 4096,
@@ -80,7 +80,6 @@ describe("Claude-format clients are untouched", () => {
 			messages: [{ role: "user", content: "Is 391 prime?" }],
 		})
 		expect(out.thinking?.display).toBeUndefined()
-		expect(selectAnthropicBeta(MODEL, out)).toContain(REDACT)
 	})
 
 	it("an explicit display is kept as sent", () => {
@@ -91,6 +90,5 @@ describe("Claude-format clients are untouched", () => {
 			messages: [{ role: "user", content: "Is 391 prime?" }],
 		})
 		expect(out.thinking.display).toBe("omitted")
-		expect(selectAnthropicBeta(MODEL, out)).toContain(REDACT)
 	})
 })

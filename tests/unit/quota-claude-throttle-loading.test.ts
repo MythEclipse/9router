@@ -10,7 +10,7 @@ const connections = [
 	{ id: "claude-1", provider: "claude" },
 	{ id: "codex-1", provider: "codex" },
 	{ id: "claude-2", provider: "claude" },
-	{ id: "gemini-1", provider: "gemini-cli" },
+	{ id: "antigravity-1", provider: "antigravity" },
 ]
 const claudeEvery = Math.round(CLAUDE_REFRESH_INTERVAL_MS / REFRESH_INTERVAL_MS)
 const ids = (list) => list.map((connection) => connection.id)
@@ -18,7 +18,10 @@ const ids = (list) => list.map((connection) => connection.id)
 describe("quota auto-refresh Claude throttle", () => {
 	it("skips Claude on ticks that are not a multiple of the Claude interval", () => {
 		for (let tick = 1; tick < claudeEvery; tick += 1) {
-			expect(ids(selectConnectionsToRefresh(connections, { tick }))).toEqual(["codex-1", "gemini-1"])
+			expect(ids(selectConnectionsToRefresh(connections, { tick }))).toEqual([
+				"codex-1",
+				"antigravity-1",
+			])
 		}
 	})
 
@@ -44,6 +47,6 @@ describe("quota auto-refresh Claude throttle", () => {
 		expect(loading["claude-1"]).toBeUndefined()
 		expect(loading["claude-2"]).toBeUndefined()
 		expect(loading["codex-1"]).toBe(true)
-		expect(loading["gemini-1"]).toBe(true)
+		expect(loading["antigravity-1"]).toBe(true)
 	})
 })

@@ -97,7 +97,7 @@ startCacheCleanup()
 export async function getProjectIdForConnection(
 	connectionId,
 	accessToken,
-	provider = "gemini-cli",
+	provider = "antigravity",
 ) {
 	if (!connectionId || !accessToken) return null
 
@@ -175,7 +175,7 @@ export function removeConnection(connectionId) {
  * @returns {Promise<string|null>}
  */
 async function fetchProjectId(accessToken, signal, provider) {
-	const endpoints = CLOUD_CODE_API[provider] || CLOUD_CODE_API["gemini-cli"]
+	const endpoints = CLOUD_CODE_API[provider] || CLOUD_CODE_API["antigravity"]
 	const headers =
 		provider === "antigravity" ? ANTIGRAVITY_LOAD_CODE_ASSIST_HEADERS : LOAD_CODE_ASSIST_HEADERS
 	const response = await fetch(endpoints.loadCodeAssist, {

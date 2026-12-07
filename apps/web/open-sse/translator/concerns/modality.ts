@@ -122,7 +122,7 @@ function stripResponses(body, caps) {
 	})
 }
 
-// Gemini / gemini-cli contents[].parts[] (inlineData / fileData by mime).
+// Gemini contents[].parts[] (inlineData / fileData by mime).
 function stripGeminiParts(contents, caps) {
 	if (!Array.isArray(contents)) return
 	const last = contents.length - 1
@@ -171,7 +171,6 @@ export function stripUnsupportedModalities(body, sourceFormat, caps) {
 			stripResponses(body, caps)
 			break
 		case FORMATS.GEMINI:
-		case FORMATS.GEMINI_CLI:
 		case FORMATS.VERTEX:
 			stripGeminiParts(body.contents, caps)
 			break

@@ -128,9 +128,9 @@ describe("provider overrides", () => {
 				writes.push(next)
 				overrides = next
 			},
-			resolveAlias: (id) => (id === "gcli" ? "gemini-cli" : id),
+			resolveAlias: (id) => (id === "gcli" ? "antigravity" : id),
 			builtinHeaders: (canonical): Record<string, string> =>
-				canonical === "gemini-cli" ? { "x-builtin": "1" } : {},
+				canonical === "antigravity" ? { "x-builtin": "1" } : {},
 		})
 		return { useCase, writes, current: () => overrides }
 	}
@@ -144,7 +144,7 @@ describe("provider overrides", () => {
 	})
 
 	it("resolves an alias before reading", async () => {
-		const h = harness({ "gemini-cli": { headers: { "x-a": "1" } } })
+		const h = harness({ antigravity: { headers: { "x-a": "1" } } })
 		const result = await h.useCase.get("gcli")
 		expect(result.headers).toEqual({ "x-a": "1" })
 	})
@@ -152,7 +152,7 @@ describe("provider overrides", () => {
 	it("writes under the canonical id, not the alias", async () => {
 		const h = harness()
 		await h.useCase.set("gcli", { headers: { "x-a": "1" } })
-		expect(h.current()).toEqual({ "gemini-cli": { headers: { "x-a": "1" } } })
+		expect(h.current()).toEqual({ antigravity: { headers: { "x-a": "1" } } })
 	})
 
 	it("refuses an invalid header with a validation message", async () => {

@@ -11,7 +11,7 @@
  *   - Media-only (tts/stt/…) → drop `models`+chat baseUrl, fill media{serviceKinds, *Config}.
  */
 
-// import { CLAUDE_API_HEADERS, GOOGLE_OAUTH_CLIENT, OPENAI_COMPAT_BASE } from "./shared";
+// import { CLAUDE_API_HEADERS, OPENAI_COMPAT_BASE } from "./shared";
 
 const REGISTRYTEMPLATE = {
 	// ── identity ────────────────────────────────────────────────────────────

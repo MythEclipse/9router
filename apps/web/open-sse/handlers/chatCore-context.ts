@@ -160,17 +160,14 @@ export async function prepareChatCoreContext(options: ChatCoreOptions) {
 	if (preTranslateRtkLine) console.log(preTranslateRtkLine)
 
 	const clientRequestedStreaming =
-		body.stream === true ||
-		sourceFormat === FORMATS.ANTIGRAVITY ||
-		sourceFormat === FORMATS.GEMINI ||
-		sourceFormat === FORMATS.GEMINI_CLI
+		body.stream === true || sourceFormat === FORMATS.ANTIGRAVITY || sourceFormat === FORMATS.GEMINI
 	const providerRequiresStreaming = PROVIDERS[provider]?.forceStream === true
 	let stream = providerRequiresStreaming ? true : prefersStreaming(sourceFormat, body)
 
 	// Image generation models require non-streaming (Google v1internal:generateContent)
 	const modelType = getModelType(alias, model)
 	const isImageGenModel = modelType === "imageGen" || /image|imagen|image-generation/i.test(model)
-	if (isImageGenModel && (provider === "antigravity" || provider === "gemini-cli")) {
+	if (isImageGenModel && provider === "antigravity") {
 		stream = false
 	}
 

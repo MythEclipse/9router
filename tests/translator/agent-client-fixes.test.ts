@@ -296,18 +296,15 @@ describe("thinking display is preserved for Claude-format upstreams", () => {
 	})
 })
 
-describe("redact-thinking beta follows the client's display request", () => {
-	it("keeps redact-thinking by default and drops it for summarized display", () => {
-		expect(selectAnthropicBeta("claude-sonnet-5")).toContain("redact-thinking-2026-02-12")
-		expect(
-			selectAnthropicBeta("claude-sonnet-5", { thinking: { type: "adaptive", display: "omitted" } }),
-		).toContain("redact-thinking-2026-02-12")
-		const summarized = selectAnthropicBeta("claude-sonnet-5", {
-			thinking: { type: "adaptive", display: "summarized" },
-		})
-		expect(summarized).not.toContain("redact-thinking-2026-02-12")
-		expect(summarized).toContain("interleaved-thinking-2025-05-14")
-		expect(summarized).toContain("effort-2025-11-24")
+describe("Anthropic beta list mirrors the installed CLI", () => {
+	// claude-cli 2.1.337 sends one fixed list regardless of model or body
+	// (captured 2026-12-07, `claude --model opus` included). redact-thinking is
+	// no longer part of it, and neither is any per-request branch.
+	it("sends the captured flag set verbatim", () => {
+		expect(selectAnthropicBeta()).toBe(
+			"claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24",
+		)
+		expect(selectAnthropicBeta()).not.toContain("redact-thinking")
 	})
 })
 

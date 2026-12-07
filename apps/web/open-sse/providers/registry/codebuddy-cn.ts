@@ -1,3 +1,10 @@
+// CodeBuddy CLI release this provider impersonates. Single source for the
+// User-Agent / X-IDE-Version pair, the oauth `userAgent` and the request body's
+// harnessMetadata.harnessVersion — keep them level with the published CLI.
+// Source: `npm view @tencent-ai/codebuddy-code version` (2.189.0 on 2026-12-07)
+// and the installed CLI's own wire capture.
+export const CODEBUDDY_CLI_VERSION = "2.189.0"
+
 const CodebuddyCn = {
 	id: "codebuddy-cn",
 	// Short model prefix (cbcn/glm-5.2). "cbcn" = CodeBuddy CN; reserve "cbai"
@@ -26,15 +33,34 @@ const CodebuddyCn = {
 		// not its vendor-native thinking shape. Force the openai thinking format.
 		thinkingFormat: "openai",
 		headers: {
-			// @tencent-ai/codebuddy-code@2.188.0 (npm latest) builds this as
-			// `${Vo}/${version}` with Vo === "CLI" — a single slash-separated
-			// segment. The old "CLI/<v> CodeBuddy/<v>" two-token form is gone.
-			"User-Agent": "CLI/2.188.0",
+			// @tencent-ai/codebuddy-code@2.189.0 (npm latest) sends
+			// `${brand}/${version} CodeBuddy/${version}` — TWO tokens. Captured
+			// verbatim from the installed CLI's POST /v2/chat/completions
+			// (2026-12-07): "CLI/2.189.0 CodeBuddy/2.189.0". The single-token
+			// "CLI/<v>" form this registry used before does not occur on the wire.
+			"User-Agent": `CLI/${CODEBUDDY_CLI_VERSION} CodeBuddy/${CODEBUDDY_CLI_VERSION}`,
 			"X-Product": "SaaS",
 			"X-IDE-Type": "CLI",
 			"X-IDE-Name": "CLI",
+			"X-IDE-Version": CODEBUDDY_CLI_VERSION,
+			// Agent-plane identity the CLI always carries. Without these the
+			// gateway still answers, but the request is not attributable to the
+			// CLI lane and quota/telemetry attribution differs from a real client.
+			"X-Agent-Core": "agent-cli",
+			"X-Agent-Intent": "craft",
+			"X-Agent-Purpose": "conversation",
+			"X-Agent-Runtime": "other",
+			"X-Agent-Type": "main",
+			"X-Feature-Module": "cli_local",
+			"X-Private-Data": "false",
 			"x-requested-with": "XMLHttpRequest",
 			"x-codebuddy-request": "1",
+			// Stainless SDK fingerprint the CLI's bundled @anthropic-ai/sdk emits.
+			// Package version is the CLI's own pinned SDK, not a guess.
+			"X-Stainless-Lang": "js",
+			"X-Stainless-Package-Version": "7.39.0",
+			"X-Stainless-Retry-Count": "0",
+			"X-Stainless-Runtime": "node",
 		},
 		auth: {
 			combined: true,
@@ -81,7 +107,7 @@ const CodebuddyCn = {
 		stateUrl: "https://copilot.tencent.com/v2/plugin/auth/state",
 		tokenUrl: "https://copilot.tencent.com/v2/plugin/auth/token",
 		refreshUrl: "https://copilot.tencent.com/v2/plugin/auth/token/refresh",
-		userAgent: "CLI/2.63.2 CodeBuddy/2.63.2",
+		userAgent: `CLI/${CODEBUDDY_CLI_VERSION} CodeBuddy/${CODEBUDDY_CLI_VERSION}`,
 		platform: "CLI",
 		pollInterval: 5000,
 	},

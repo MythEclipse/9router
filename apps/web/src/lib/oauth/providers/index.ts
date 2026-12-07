@@ -11,7 +11,6 @@ import codebuddyCn from "./codebuddy-cn.ts"
 import codebuddyIntl from "./codebuddy-intl.ts"
 import codex from "./codex.ts"
 import cursor from "./cursor.ts"
-import geminiCli from "./gemini-cli.ts"
 import github from "./github.ts"
 import gitlab from "./gitlab.ts"
 import glm from "./glm.ts"
@@ -40,7 +39,6 @@ const PROVIDERS = {
 	xai,
 	"grok-cli": grokCli,
 	muse,
-	"gemini-cli": geminiCli,
 	antigravity,
 	iflow,
 	qoder,

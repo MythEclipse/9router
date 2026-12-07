@@ -40,10 +40,28 @@ export function mapStainlessArch() {
 export const ANTHROPIC_API_VERSION = "2023-06-01"
 // Floor version only; the live value comes from npm (utils/claudeCliVersion.js)
 // and outbound claude-cli/x.y.z headers are rewritten in proxyAwareFetch.
-// Kept level with the installed CLI (2.1.333) so a failed lookup still sends a
+// Kept level with the installed CLI (2.1.337) so a failed lookup still sends a
 // version Anthropic accepts.
-export const CLAUDE_CLI_VERSION = "2.1.333"
+export const CLAUDE_CLI_VERSION = "2.1.337"
 setClaudeCliFallback(CLAUDE_CLI_VERSION)
+
+// Verbatim from the installed CLI (claude-cli 2.1.337, captured 2026-12-07 on
+// POST /v1/messages): the real client sends this exact eight-flag list, in this
+// order, for every model. Flags this registry used to add on its own
+// (oauth-2025-04-20, prompt-caching-scope-2026-01-05, structured-outputs,
+// fast-mode, redact-thinking, token-efficient-tools) never appear on the wire
+// from a CLI-authenticated request, and a set that no shipped client emits is
+// itself a relay fingerprint.
+const ANTHROPIC_BETA_BASE = [
+	"claude-code-20250219",
+	"interleaved-thinking-2025-05-14",
+	"context-management-2025-06-27",
+	"per-turn-control-2026-07-01",
+	"mid-conversation-tool-changes-2026-07-01",
+	"thinking-token-count-2026-05-13",
+	"advanced-tool-use-2025-11-20",
+	"effort-2025-11-24",
+]
 
 // Shared Claude-compatible API headers (reused across claude-format providers)
 export const CLAUDE_API_HEADERS = {
@@ -51,18 +69,21 @@ export const CLAUDE_API_HEADERS = {
 	"Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14",
 }
 
-// Full Claude CLI fingerprint - required by providers that gate on client identity (e.g. agentrouter)
+// Full Claude CLI fingerprint - required by providers that gate on client identity (e.g. agentrouter).
+// Every value below is what claude-cli 2.1.337 puts on POST /v1/messages
+// (captured 2026-12-07): beta list = ANTHROPIC_BETA_BASE verbatim, Stainless
+// package 0.128.0, runtime node v26.12.1. The previous 0.80.0 / v24.14.0 pair
+// and the extra beta flags were stale - no shipped CLI sends them.
 export const CLAUDE_CLI_SPOOF_HEADERS = {
 	"Anthropic-Version": ANTHROPIC_API_VERSION,
-	"Anthropic-Beta":
-		"claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20,effort-2025-11-24,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12,token-efficient-tools-2026-03-28",
+	"Anthropic-Beta": ANTHROPIC_BETA_BASE.join(","),
 	"Anthropic-Dangerous-Direct-Browser-Access": "true",
 	"User-Agent": `claude-cli/${CLAUDE_CLI_VERSION} (external, sdk-cli)`,
 	"X-App": "cli",
 	"X-Stainless-Helper-Method": "stream",
 	"X-Stainless-Retry-Count": "0",
-	"X-Stainless-Runtime-Version": "v24.14.0",
-	"X-Stainless-Package-Version": "0.80.0",
+	"X-Stainless-Runtime-Version": "v26.12.1",
+	"X-Stainless-Package-Version": "0.128.0",
 	"X-Stainless-Runtime": "node",
 	"X-Stainless-Lang": "js",
 	"X-Stainless-Arch": mapStainlessArch(),
@@ -70,35 +91,12 @@ export const CLAUDE_CLI_SPOOF_HEADERS = {
 	"X-Stainless-Timeout": "600",
 }
 
-const ANTHROPIC_BETA_BASE = [
-	"claude-code-20250219",
-	"oauth-2025-04-20",
-	"interleaved-thinking-2025-05-14",
-	"context-management-2025-06-27",
-	"prompt-caching-scope-2026-01-05",
-	"structured-outputs-2025-12-15",
-	"fast-mode-2026-02-01",
-	"redact-thinking-2026-02-12",
-	"token-efficient-tools-2026-03-28",
-]
-const ANTHROPIC_BETA_HEAVY_AGENT = ["advanced-tool-use-2025-11-20", "effort-2025-11-24"]
-
-// Heavy-agent beta flags are gated to opus/sonnet - cheaper models don't need them.
-// `redact-thinking` asks Anthropic to return signature-only thinking blocks, which
-// is right for clients that never render thinking but blanks the summaries a
-// client explicitly requested with `thinking.display: "summarized"`.
-const ANTHROPIC_BETA_REDACT_THINKING = "redact-thinking-2026-02-12"
-
-export function wantsThinkingSummaries(body) {
-	return body?.thinking?.display === "summarized"
-}
-
-export function selectAnthropicBeta(model = "", body = null) {
-	const flags = ANTHROPIC_BETA_BASE.filter(
-		(flag) => flag !== ANTHROPIC_BETA_REDACT_THINKING || !wantsThinkingSummaries(body),
-	)
-	if (/^claude-(opus|sonnet)/.test(model)) flags.push(...ANTHROPIC_BETA_HEAVY_AGENT)
-	return flags.join(",")
+// The captured CLI sends one fixed list for every model - opus included (verified
+// with `claude --model opus` -> claude-opus-5-5 on 2026-12-07), so there is no
+// per-model gating left to do. `advanced-tool-use` and `effort` are already part
+// of ANTHROPIC_BETA_BASE, which is why no model branch remains.
+export function selectAnthropicBeta() {
+	return ANTHROPIC_BETA_BASE.join(",")
 }
 
 export function mergeAnthropicBeta(...values) {
@@ -127,10 +125,4 @@ export const ANTIGRAVITY_IDE_USER_AGENT = buildAntigravityUserAgent(ANTIGRAVITY_
 export const ANTIGRAVITY_OAUTH_CLIENT = {
 	clientId: "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
 	clientSecret: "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",
-}
-
-// Gemini (Google) OAuth client credentials (public CLI client - shared by gemini, gemini-cli, src/lib/oauth)
-export const GOOGLE_OAUTH_CLIENT = {
-	clientId: "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com",
-	clientSecret: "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",
 }

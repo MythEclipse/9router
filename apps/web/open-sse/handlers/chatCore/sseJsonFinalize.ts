@@ -107,11 +107,7 @@ export async function buildClientFormatResponse(ctx) {
 	}))
 	const hasToolCalls = toolCalls.length > 0
 
-	if (
-		sourceFormat === FORMATS.ANTIGRAVITY ||
-		sourceFormat === FORMATS.GEMINI ||
-		sourceFormat === FORMATS.GEMINI_CLI
-	) {
+	if (sourceFormat === FORMATS.ANTIGRAVITY || sourceFormat === FORMATS.GEMINI) {
 		finalResp = {
 			response: {
 				candidates: [

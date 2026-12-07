@@ -421,7 +421,7 @@ export default function OAuthModal({
 				redirectUri = "http://localhost:1455/auth/callback"
 			} else if (provider === "xai") {
 				redirectUri = "http://127.0.0.1:56121/callback"
-			} else if (provider === "antigravity" || provider === "gemini-cli") {
+			} else if (provider === "antigravity") {
 				// Google Client ID is registered only with localhost redirect_uri
 				redirectUri = `http://localhost:${appPort}/callback`
 			} else {
@@ -516,7 +516,7 @@ export default function OAuthModal({
 				if (!popupRef.current) {
 					setStep("input")
 				}
-			} else if (!isLocalhost && (provider === "antigravity" || provider === "gemini-cli")) {
+			} else if (!isLocalhost && provider === "antigravity") {
 				// Remote host with Google OAuth (Antigravity/Gemini): show manual copy-paste instructions
 				setStep("input")
 				window.open(data.authUrl, "_blank")

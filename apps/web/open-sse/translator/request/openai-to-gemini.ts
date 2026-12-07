@@ -1,7 +1,4 @@
-import {
-	DEFAULT_THINKING_AG_SIGNATURE,
-	DEFAULT_THINKING_GEMINI_CLI_SIGNATURE,
-} from "../../config/defaultThinkingSignature.ts"
+import { DEFAULT_THINKING_AG_SIGNATURE } from "../../config/defaultThinkingSignature.ts"
 import { getGeminiThoughtSignatureSync } from "../../services/thoughtSignatureStore.ts"
 import { openaiToolConfig } from "../concerns/geminiConfig.ts"
 import { FORMATS } from "../formats.ts"
@@ -367,13 +364,13 @@ export function openaiToGeminiRequest(model, body, stream, credentials = null) {
 	)
 }
 
-// OpenAI -> Gemini CLI (Cloud Code Assist)
-export function openaiToGeminiCLIRequest(model, body, stream, credentials = null) {
+// OpenAI -> Gemini body shaped for the Antigravity Cloud Code envelope
+export function openaiToCloudCodeBody(model, body, stream, credentials = null) {
 	const gemini = openaiToGeminiBase(
 		model,
 		body,
 		stream,
-		DEFAULT_THINKING_GEMINI_CLI_SIGNATURE,
+		DEFAULT_THINKING_AG_SIGNATURE,
 		credentials?._clientSessionId,
 	)
 	// Thinking is normalized centrally by applyThinking (thinkingUnified.js) after translation.
@@ -397,8 +394,8 @@ export function openaiToGeminiCLIRequest(model, body, stream, credentials = null
 	return gemini
 }
 
-// Wrap Gemini CLI format in Cloud Code wrapper
-function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigravity = false) {
+// Wrap a Gemini-format body in the Antigravity Cloud Code envelope
+function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null) {
 	const projectId = credentials?.projectId || generateProjectId()
 
 	const envelope: {
@@ -418,14 +415,12 @@ function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigra
 	} = {
 		project: projectId,
 		model: model,
-		userAgent: isAntigravity ? "antigravity" : "gemini-cli",
-		requestId: isAntigravity ? `agent-${generateUUID()}` : generateRequestId(),
+		userAgent: "antigravity",
+		requestId: `agent-${generateUUID()}`,
 		request: {
 			sessionId:
 				toNumericSessionId(credentials?._clientSessionId) ||
-				(isAntigravity
-					? deriveSessionId(credentials?.email || credentials?.connectionId)
-					: generateSessionId()),
+				deriveSessionId(credentials?.email || credentials?.connectionId),
 			contents: geminiCLI.contents,
 			systemInstruction: geminiCLI.systemInstruction,
 			generationConfig: geminiCLI.generationConfig,
@@ -433,14 +428,9 @@ function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigra
 		},
 	}
 
-	// Antigravity specific fields.
 	// NOTE: the official Antigravity client omits `requestType` entirely on the
 	// agent (chat) path. Sending `requestType: "agent"` triggers a detail-free
 	// 429 RESOURCE_EXHAUSTED even with quota available.
-	if (!isAntigravity) {
-		// Keep safetySettings for Gemini CLI
-		envelope.request.safetySettings = geminiCLI.safetySettings
-	}
 
 	if (geminiCLI.toolConfig) {
 		envelope.request.toolConfig = geminiCLI.toolConfig
@@ -626,17 +616,10 @@ export function openaiToAntigravityRequest(model, body, stream, credentials = nu
 		return wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials)
 	}
 
-	const geminiCLI = openaiToGeminiCLIRequest(model, body, stream)
-	return wrapInCloudCodeEnvelope(model, geminiCLI, credentials, true)
+	const cloudCodeBody = openaiToCloudCodeBody(model, body, stream)
+	return wrapInCloudCodeEnvelope(model, cloudCodeBody, credentials)
 }
 
 // Register
 register(FORMATS.OPENAI, FORMATS.GEMINI, openaiToGeminiRequest, null)
-register(
-	FORMATS.OPENAI,
-	FORMATS.GEMINI_CLI,
-	(model, body, stream, credentials) =>
-		wrapInCloudCodeEnvelope(model, openaiToGeminiCLIRequest(model, body, stream), credentials),
-	null,
-)
 register(FORMATS.OPENAI, FORMATS.ANTIGRAVITY, openaiToAntigravityRequest, null)

@@ -55,7 +55,6 @@ import p49 from "./firecrawl.ts"
 import p50 from "./fireworks.ts"
 import p51 from "./fish-audio.ts"
 import p52 from "./gemini.ts"
-import p53 from "./gemini-cli.ts"
 import p54 from "./gemini-web.ts"
 import p55 from "./github.ts"
 import p56 from "./gitlab.ts"
@@ -208,7 +207,6 @@ export default [
 	p50,
 	p51,
 	p52,
-	p53,
 	p54,
 	p55,
 	p56,
