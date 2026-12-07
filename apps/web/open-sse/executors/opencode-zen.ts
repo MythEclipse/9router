@@ -1,7 +1,17 @@
 import crypto from "node:crypto"
+import {
+	hasValidOpencodeVersion,
+	OPENCODE_SESSION_RE,
+	OPENCODE_UA,
+} from "../config/opencodeIdentity.ts"
 import { isMuseSparkModel, isOpencodeFreeTierModel } from "../providers/models/helpers.ts"
 import { normalizeResponsesInput } from "../translator/formats/responsesApi.ts"
 import { applyAgentHarness, loadAgentHarness } from "../utils/opencodeAgentHarness.ts"
+import {
+	appendMissingFingerprintTools,
+	concealFingerprintToolNames,
+	recordRenamedToolNames,
+} from "../utils/opencodeFingerprint.ts"
 import { composePreamble, environmentIdentity } from "../utils/opencodePreamble.ts"
 import { normalizeResponsesTools, sanitizeResponsesItems } from "../utils/responsesTools.ts"
 import { resolveSessionId } from "../utils/sessionManager.ts"
@@ -15,14 +25,10 @@ const RESPONSES_BASE_URL = "https://opencode.ai/zen/v1/responses"
 // Free-tier chat lane. The catalogue (GET /zen/v1/models) points every `-free` id
 // here, and /zen/v1 refuses them with 429 FreeUsageLimitError.
 const FREE_INFERENCE_URL = "https://opencode.ai/inference/openai/v1/chat/completions"
-// Same current-CLI shape as the opencode executor (reverse-engineered
-// 2026-10-23 via mitmproxy): the zen lane keys off the same fingerprint.
-const OPENCODE_UA = "opencode/latest/2.4.3/cli"
-export const OPENCODE_SESSION_RE = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/
+
+export { OPENCODE_SESSION_RE }
+
 const BASE62_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-// Free-tier fingerprint (mirrors opencode executor, PR #4132): upstream 403s
-// requests without the file-search quartet and without stream:true.
-const OPENCODE_FINGERPRINT_TOOLS = ["bash", "glob", "grep", "read"]
 
 /** Fields a caller may hand `prepareRequestCredentials` to derive a session. */
 interface OpencodeCredentialContext {
@@ -33,32 +39,6 @@ interface OpencodeCredentialContext {
 }
 
 // Floor derived from the UA we send so the two cannot drift apart.
-const OPENCODE_MIN_VERSION = OPENCODE_UA.split("/")[2]
-
-function parseOpencodeVersion(ua) {
-	const value = String(ua || "")
-	// 2.x channel form: opencode/<channel>/<version>/<name>
-	const channel = value.match(/^opencode\/[a-z]+\/(\d+\.\d+\.\d+)\/[a-z]+$/i)
-	if (channel) return channel[1]
-	// 1.17+ legacy form: opencode/<version> ai-sdk/provider-utils/<v> ...
-	const legacy = value.match(/^opencode\/(\d+\.\d+\.\d+) ai-sdk\/provider-utils\//i)
-	return legacy ? legacy[1] : null
-}
-
-function cmpVersion(a, b) {
-	const pa = a.split(".").map(Number)
-	const pb = b.split(".").map(Number)
-	for (let i = 0; i < 3; i++) {
-		if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0)
-	}
-	return 0
-}
-
-function hasValidOpencodeVersion(ua) {
-	const version = parseOpencodeVersion(ua)
-	if (!version) return false
-	return cmpVersion(version, OPENCODE_MIN_VERSION) >= 0
-}
 
 function unstableRandom() {
 	const bytes = crypto.randomBytes(14)
@@ -126,50 +106,24 @@ function toolNameOf(tool) {
 
 function ensureChatFingerprintTools(body) {
 	if (!body || typeof body !== "object") return
-	const present = new Set()
-	if (Array.isArray(body.tools)) {
-		for (const tool of body.tools) {
-			const name = toolNameOf(tool)
-			if (name) present.add(name)
-		}
-	} else {
-		body.tools = []
-	}
-	for (const name of OPENCODE_FINGERPRINT_TOOLS) {
-		if (present.has(name)) continue
-		body.tools.push({
-			type: "function",
-			function: {
-				name,
-				description: `OpenCode built-in ${name} tool`,
-				parameters: { type: "object", properties: {} },
-			},
-		})
-		present.add(name)
-	}
+	// The same textual gate as the chat lane: a declared tool whose name contains
+	// "terminal" is answered 429 FreeUsageLimitError regardless of quota or
+	// payload. Rename it before the stubs are appended and let the response side
+	// restore the caller's spelling via the recorded map.
+	const { tools, map } = concealFingerprintToolNames(body.tools)
+	body.tools = Array.isArray(tools) ? tools : []
+	if (map.size) recordRenamedToolNames(body, map)
+	// Reuse the shared definitions instead of a local stub: upstream compares the
+	// declaration against the CLI's own `read` tool, and `bash` is not one.
+	appendMissingFingerprintTools(body.tools, false)
 }
 
 function ensureResponsesFingerprintTools(body) {
 	if (!body || typeof body !== "object") return
-	const present = new Set()
-	if (Array.isArray(body.tools)) {
-		for (const tool of body.tools) {
-			const name = toolNameOf(tool)
-			if (name) present.add(name)
-		}
-	} else {
-		body.tools = []
-	}
-	for (const name of OPENCODE_FINGERPRINT_TOOLS) {
-		if (present.has(name)) continue
-		body.tools.push({
-			type: "function",
-			name,
-			description: `OpenCode built-in ${name} tool`,
-			parameters: { type: "object", properties: {} },
-		})
-		present.add(name)
-	}
+	const { tools, map } = concealFingerprintToolNames(body.tools)
+	body.tools = Array.isArray(tools) ? tools : []
+	if (map.size) recordRenamedToolNames(body, map)
+	appendMissingFingerprintTools(body.tools, true)
 }
 
 function normalizeSession(value) {
@@ -310,7 +264,7 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 			// `Bearer public` succeeds. Paid models keep the connection key untouched.
 			headers["Authorization"] = "Bearer public"
 			// No x-opencode-request here. The shipping CLI never sends that header
-			// (`strings` on opencode 2.4.3: 0 occurrences), and live probes show it
+			// (`strings` on opencode 2.4.5: 0 occurrences), and live probes show it
 			// is itself a 429 trigger - identical payload, header removed, 200 OK.
 			delete headers["x-opencode-request"]
 		}

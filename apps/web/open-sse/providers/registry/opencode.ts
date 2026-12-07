@@ -1,3 +1,5 @@
+import { OPENCODE_CLIENT, OPENCODE_UA } from "../../config/opencodeIdentity.ts"
+
 const Opencode = {
 	id: "opencode",
 	priority: 40,
@@ -17,7 +19,7 @@ const Opencode = {
 		baseUrl: "https://opencode.ai",
 		timeoutMs: 45000,
 		headers: {
-			"x-opencode-client": "cli",
+			"x-opencode-client": OPENCODE_CLIENT,
 		},
 		forceStream: true,
 		noAuth: true,
@@ -71,8 +73,8 @@ const Opencode = {
 		// own client id - `desktop` contradicts a UA that ends in "/cli".
 		baseUrl: "https://opencode.ai/inference/systemone/v1",
 		headers: {
-			"x-opencode-client": "cli",
-			"User-Agent": "opencode/latest/2.4.3/cli",
+			"x-opencode-client": OPENCODE_CLIENT,
+			"User-Agent": OPENCODE_UA,
 		},
 	},
 	modelsFetcher: { url: "https://opencode.ai/inference/v1/models", type: "opencode-free" },

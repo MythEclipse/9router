@@ -71,12 +71,12 @@ describe("OpenCodeZenExecutor free-tier auth", () => {
 		expect(headers["Authorization"]).toBe("Bearer public")
 		expect(headers["x-opencode-session"]).toMatch(OPENCODE_SESSION_RE)
 		// Not sent: the shipping CLI has no such header (`strings` on opencode
-		// 2.4.3 -> 0 hits) and it is a 429 trigger on its own.
+		// 2.4.5 -> 0 hits) and it is a 429 trigger on its own.
 		expect(headers["x-opencode-request"]).toBeUndefined()
 		// The CLI sets UA and this header from one field; a UA ending in "/cli"
 		// while the header says "desktop" is a contradiction the gate can flag.
 		expect(headers["x-opencode-client"]).toBe("cli")
-		expect(headers["User-Agent"]).toBe("opencode/latest/2.4.3/cli")
+		expect(headers["User-Agent"]).toBe("opencode/latest/2.4.5/cli")
 	})
 
 	it("does the same for responses-endpoint free models", () => {
@@ -90,5 +90,60 @@ describe("OpenCodeZenExecutor free-tier auth", () => {
 		expect(headers["Authorization"]).toBe("Bearer oc_sk_test_key")
 		expect(headers["x-opencode-request"]).toBeUndefined()
 		expect(headers["x-opencode-session"]).toMatch(OPENCODE_SESSION_RE)
+	})
+})
+
+// Live probe 2026-12-07: the same body answers 429 FreeUsageLimitError on both
+// /inference and /zen/v1 whenever a declared tool name contains "terminal"
+// (case-insensitive), independent of quota, session or payload size; renaming
+// only that tool answers 200. The chat lane already concealed it through
+// applyFingerprintTools, the zen lane did not — a Hermes client carrying its own
+// `terminal` tool was therefore rejected with the stub definitions in place.
+describe("OpenCodeZenExecutor gated tool names", () => {
+	const call = (tools: unknown[]) => {
+		const executor = new OpenCodeZenExecutor()
+		executor.harness = null
+		const body = executor.transformRequest(
+			"mimo-v2.6-flash-free",
+			{
+				model: "mimo-v2.6-flash-free",
+				stream: true,
+				messages: [{ role: "user", content: "hi" }],
+				tools,
+			},
+			true,
+			{},
+		)
+		return (body.tools || []).map((entry: any) => entry?.function?.name ?? entry?.name)
+	}
+
+	const tool = (name: string) => ({
+		type: "function",
+		function: {
+			name,
+			description: "Caller tool.",
+			parameters: { type: "object", properties: { a: { type: "string" } }, required: [] },
+		},
+	})
+
+	it("renames a declared tool whose name contains terminal", () => {
+		const names = call([tool("terminal"), tool("read_file")])
+		expect(names.some((name: string) => /terminal/i.test(name))).toBe(false)
+		expect(names).toContain("run_command")
+		expect(names).toContain("read_file")
+	})
+
+	it("is case-insensitive and catches substrings", () => {
+		for (const name of ["Terminal", "MY_TERMINAL", "run_terminal_cmd"]) {
+			const names = call([tool(name)])
+			expect(names.some((sent: string) => /terminal/i.test(sent))).toBe(false)
+		}
+	})
+
+	it("leaves names without the gate substring untouched", () => {
+		const names = call([tool("read_file"), tool("shell_exec")])
+		expect(names).toContain("read_file")
+		expect(names).toContain("shell_exec")
+		expect(names).not.toContain("run_command")
 	})
 })

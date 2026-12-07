@@ -1,4 +1,9 @@
 import crypto from "node:crypto"
+import {
+	hasValidOpencodeVersion,
+	OPENCODE_CLIENT,
+	OPENCODE_UA,
+} from "../config/opencodeIdentity.ts"
 import { PROVIDERS } from "../config/providers.ts"
 import { MEMORY_CONFIG } from "../config/runtimeConfig.ts"
 import { isMuseSparkModel } from "../providers/models/helpers.ts"
@@ -14,17 +19,9 @@ import { normalizeResponsesTools, sanitizeResponsesItems } from "../utils/respon
 import { resolveSessionId } from "../utils/sessionManager.ts"
 import { BaseExecutor } from "./base.ts"
 
-// Upstream UA shape: "opencode/<version> ai-sdk/provider-utils/<v> runtime/bun/<v>".
-// OpenCode's older "opencode/<channel>/<version>/<client>" form and the
-// "opencode/1.18.x" form are both rejected with 403 FreeTierError since
-// 2026-10-14. Shape as of the 1.19.x CLI (reverse-engineered 2026-10-23 via
-// mitmproxy); it pairs with x-opencode-client: cli, x-opencode-project, and a
-// per-message x-opencode-request: msg_<...>. This executor has to keep
-// mirroring whatever the current CLI sends: a stale UA is how the free tier
-// tells a relay apart from the real client (upstream #5107).
-const OPENCODE_UA = "opencode/latest/2.4.3/cli"
-const OPENCODE_CLIENT = "cli"
-
+// Identity constants (UA, client name, version floor) live in
+// config/opencodeIdentity.ts so both lanes and the registry entries share one
+// value. A stale UA is how the free tier tells a relay from the real client.
 // The CLI's project identity is one value per directory: it creates a project row
 // for the directory it runs in and reports that row's id, so the id is stable for
 // an install and changes only when the install moves. Mirroring that as
@@ -100,40 +97,9 @@ const MAX_TRANSLATED_SESSIONS = 5000
 
 // Version we advertise. A downstream UA older than this is replaced rather than
 // forwarded: upstream treats an outdated client as a relay, so the floor has to
-// move with the CLI and is parsed from OPENCODE_UA instead of being a second
-// constant that can drift.
-const OPENCODE_MIN_VERSION = OPENCODE_UA.split("/")[2]
+// move with the CLI; config/opencodeIdentity.ts derives it from the UA so the
+// two cannot drift apart.
 
-function parseOpencodeVersion(ua) {
-	// 2.x: "opencode/<channel>/<version>/<name>" (binary builds the UA as
-	// `opencode/${channel}/${version}/${name}` and passes it as
-	// --user-agent=opencode/latest/<ver>/cli).
-	// 1.17+: "opencode/<version> ai-sdk/provider-utils/<v> runtime/bun/<v>" —
-	// still accepted because those clients are in the wild, and the 2.4.3
-	// binary no longer contains a provider-utils segment at all.
-	const value = String(ua || "")
-	const channel = value.match(/^opencode\/[a-z]+\/(\d+\.\d+\.\d+)\/[a-z]+$/i)
-	if (channel) return channel[1]
-	const legacy = value.match(
-		/^opencode\/(\d+\.\d+\.\d+) ai-sdk\/provider-utils\/[\d.]+ runtime\/bun\/[\d.]+$/i,
-	)
-	return legacy ? legacy[1] : null
-}
-
-function cmpVersion(a, b) {
-	const pa = a.split(".").map(Number)
-	const pb = b.split(".").map(Number)
-	for (let i = 0; i < 3; i++) {
-		if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0)
-	}
-	return 0
-}
-
-function hasValidOpencodeVersion(ua) {
-	const version = parseOpencodeVersion(ua)
-	if (!version) return false
-	return cmpVersion(version, OPENCODE_MIN_VERSION) >= 0
-}
 const MESSAGES_MODELS = new Set(["union-alpha"])
 
 let lastTimestamp = 0

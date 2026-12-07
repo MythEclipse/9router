@@ -1,3 +1,5 @@
+import { OPENCODE_CLIENT, OPENCODE_UA } from "../../config/opencodeIdentity.ts"
+
 const OpencodeZen = {
 	id: "opencode-zen",
 	priority: 205,
@@ -285,8 +287,8 @@ const OpencodeZen = {
 	systemoneConfig: {
 		baseUrl: "https://opencode.ai/zen/v1/systemone",
 		headers: {
-			"x-opencode-client": "cli",
-			"User-Agent": "opencode/latest/2.4.3/cli",
+			"x-opencode-client": OPENCODE_CLIENT,
+			"User-Agent": OPENCODE_UA,
 		},
 	},
 	modelsFetcher: { url: "https://opencode.ai/zen/v1/models", type: "opencode-free" },
