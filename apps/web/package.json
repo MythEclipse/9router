@@ -1,6 +1,6 @@
 {
   "name": "9router-web",
-  "version": "32.0.1",
+  "version": "32.1.0",
   "description": "9Router web dashboard + gateway host",
   "private": true,
   "type": "module",
