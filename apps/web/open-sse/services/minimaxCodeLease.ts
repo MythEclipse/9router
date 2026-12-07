@@ -102,7 +102,10 @@ export function readCapability(dataDir) {
 	const { capabilityFile } = resolveLeaseEndpoint(dataDir)
 	let cap
 	try {
-		cap = fs.readFileSync(capabilityFile, "utf8").trim()
+		// The capability file lives under the caller's data dir, which is only known at runtime, so
+		// Turbopack cannot scope it and would otherwise trace the whole project into the server
+		// bundle. The read is a single small file, not a glob, so opting out of tracing is correct.
+		cap = fs.readFileSync(/*turbopackIgnore: true*/ capabilityFile, "utf8").trim()
 	} catch (error) {
 		throw new AuthLeaseError(
 			"BROKER_UNAVAILABLE",
