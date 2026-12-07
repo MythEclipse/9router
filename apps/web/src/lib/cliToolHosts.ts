@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
+import { getPricingForModel } from "@9router/pricing"
 import type { ToolConfigPort } from "9router-api/application/cli-tools/manage-tool-settings"
 import type {
 	DevinInstallPort,
@@ -13,6 +14,10 @@ import {
 	type ModelEntry,
 	mergeModelEntries,
 } from "9router-api/domain/cli-tool-settings"
+import {
+	catalogueFromModelIds,
+	withCodebuddyModels,
+} from "9router-api/domain/codebuddy-product-config"
 import { devinBinCandidates } from "9router-api/domain/devin-binary"
 import {
 	applyGrokBuildConfig,
@@ -1778,5 +1783,97 @@ export const devinVersionPort: DevinVersionPort = {
 		} catch {
 			return null
 		}
+	},
+}
+
+/**
+ * CodeBuddy's model catalogue lives in a product config file, not in the tool's own settings.
+ *
+ * `ACC_PRODUCT_CONFIG_PATH` is the documented way to point the CLI at one: when it is set the
+ * client reads that file instead of the `product.json` it ships with, and that file's `models`
+ * array is what the `/model` picker renders. Writing there is the only way to make the picker
+ * show this install's models with real prices.
+ *
+ * The default location is CodeBuddy's own config directory so the screen works without the
+ * operator having to export anything first; the env var wins when it is set, because that is
+ * the file the running client will actually read.
+ */
+const CODEBUDDY_CONFIG_DIR = () => path.join(os.homedir(), ".codebuddy")
+const CODEBUDDY_PRODUCT_CONFIG_PATH = () =>
+	process.env.ACC_PRODUCT_CONFIG_PATH || path.join(CODEBUDDY_CONFIG_DIR(), "product.json")
+
+export const isCodebuddyInstalled = async (): Promise<boolean> => {
+	try {
+		const isWindows = os.platform() === "win32"
+		await execAsync(isWindows ? "where codebuddy" : "which codebuddy", { windowsHide: true })
+		return true
+	} catch {
+		try {
+			await fs.access(CODEBUDDY_CONFIG_DIR())
+			return true
+		} catch {
+			return false
+		}
+	}
+}
+
+/**
+ * Writes only the `models` array, merging into whatever the file already holds.
+ *
+ * The shipped `product.json` carries the endpoint, authentication, agents, prompts and tools
+ * as well; a write that replaced the document would leave a client that cannot start. Reading
+ * the existing file and spreading it keeps every key this screen does not own.
+ *
+ * `readForWrite` refuses on an unparseable file rather than starting from `{}` — that is the
+ * difference between "no file yet" and "corrupt file", and starting from `{}` on the second
+ * would drop the whole product config.
+ */
+export const codebuddyProductConfig: ToolConfigPort = {
+	path: CODEBUDDY_PRODUCT_CONFIG_PATH(),
+	format: "json",
+	read: async () => {
+		const raw = await readText(CODEBUDDY_PRODUCT_CONFIG_PATH())
+		if (raw === null) return null
+		try {
+			const parsed = JSON.parse(raw)
+			return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null
+		} catch {
+			return null
+		}
+	},
+	readForWrite: async () => {
+		const raw = await readText(CODEBUDDY_PRODUCT_CONFIG_PATH())
+		if (raw === null) return {}
+		const parsed = JSON.parse(raw)
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			throw new Error(`${CODEBUDDY_PRODUCT_CONFIG_PATH()} is not a JSON object`)
+		}
+		return parsed as Record<string, unknown>
+	},
+	write: async (text) => {
+		await fs.mkdir(path.dirname(CODEBUDDY_PRODUCT_CONFIG_PATH()), { recursive: true })
+		await fs.writeFile(CODEBUDDY_PRODUCT_CONFIG_PATH(), text, "utf-8")
+	},
+	baseUrlSuffix: "with-v1",
+	// The catalogue is the whole point of this screen; a write without models changes nothing.
+	required: ["baseUrl", "models"],
+	resolveApiKey: (requested) => resolveCliApiKey(requested || null),
+	installKeys: ["models"],
+	storedBaseUrl: () => null,
+	apply: (config, input) => {
+		const requested = Array.isArray(input.models) ? input.models : []
+		// The card sends bare ids; anything already in CodeBuddy's shape passes through so a
+		// caller that built entries itself is not second-guessed here.
+		const isEntry = (m: unknown): m is Record<string, unknown> =>
+			Boolean(m) && typeof m === "object" && typeof (m as { id?: unknown }).id === "string"
+		const alreadyBuilt = requested.filter(isEntry)
+		const ids = requested.filter((m) => typeof m === "string") as string[]
+		const models = ids.length
+			? catalogueFromModelIds(ids, {
+					capabilities: (provider, model) => getCapabilitiesForModel(provider, model),
+					pricing: (provider, model) => getPricingForModel(provider, model),
+				})
+			: (alreadyBuilt as never)
+		return withCodebuddyModels(config, models)
 	},
 }

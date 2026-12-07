@@ -30,6 +30,17 @@ import { EndpointField } from "./CardField.tsx"
 import { matchKnownEndpoint } from "./cliEndpointMatch.ts"
 import { rememberEndpoint } from "./cliEndpointPresets.ts"
 
+/**
+ * Tools whose config holds a *list* of models rather than one selected model.
+ *
+ * `pi` writes a list of entries into its own JSON; CodeBuddy writes a list into its product
+ * config, where each entry also carries the Cost text its `/model` picker renders. Both are
+ * edited by the same multi-model picker below, so they share the branch rather than each
+ * getting a near-identical copy of this 900-line card.
+ */
+const LIST_MODEL_TOOLS = new Set(["pi", "codebuddy"])
+const usesModelList = (toolId: string) => LIST_MODEL_TOOLS.has(toolId)
+
 export default function GenericCliToolCard({
 	tool,
 	isExpanded,
@@ -78,7 +89,7 @@ export default function GenericCliToolCard({
 					if (active) {
 						setStatus(data)
 						const cfg = data?.config
-						if (tool.id === "pi") {
+						if (usesModelList(tool.id)) {
 							const pi = readPiModels(cfg)
 							if (pi) {
 								setSelectedModels(pi.ids)
@@ -126,7 +137,7 @@ export default function GenericCliToolCard({
 			const data = await res.json()
 			setStatus(data)
 			const cfg = data?.config
-			if (tool.id === "pi") {
+			if (usesModelList(tool.id)) {
 				const pi = readPiModels(cfg)
 				if (pi) {
 					setSelectedModels(pi.ids)
@@ -199,7 +210,11 @@ export default function GenericCliToolCard({
 				apiKey: keyToUse,
 			}
 
-			if (tool.id === "pi") {
+			if (tool.id === "codebuddy") {
+				// Bare ids: the server resolves caps and rates, so the Cost text in the picker
+				// comes from the pricing table the gateway is actually charging against.
+				;(payload as any).models = selectedModels.length > 0 ? selectedModels : ["provider/model-id"]
+			} else if (tool.id === "pi") {
 				;(payload as any).models =
 					selectedModels.length > 0
 						? selectedModels.map((id) => buildPiModelEntry(id, selectedModelCaps[id]))
@@ -248,7 +263,7 @@ export default function GenericCliToolCard({
 	}
 
 	const handleSelectModel = (model) => {
-		if (tool.id === "pi") {
+		if (usesModelList(tool.id)) {
 			if (!selectedModels.includes(model.value)) {
 				setSelectedModels((prev) => [...prev, model.value])
 				// /api/models knows nothing about live-catalogue-only models (commandcode,
@@ -671,8 +686,8 @@ export default function GenericCliToolCard({
 									/>
 								</div>
 
-								{/* Models selector cho Pi (multi-models) */}
-								{tool.id === "pi" && (
+								{/* Models selector for tools that keep a model list */}
+								{usesModelList(tool.id) && (
 									<div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-start sm:gap-2">
 										<span className="text-xs font-semibold text-text-main sm:text-right sm:text-sm mt-1">
 											Models
@@ -686,7 +701,7 @@ export default function GenericCliToolCard({
 											<div className="flex flex-wrap gap-1.5 min-h-[36px] p-2 bg-surface rounded border border-border">
 												{selectedModels.length === 0 ? (
 													<span className="text-xs text-text-muted italic">
-														No models selected. Add models to use in Pi.
+														No models selected. Add models to use in {tool.name || tool.id}.
 													</span>
 												) : (
 													selectedModels.map((modelId) => (

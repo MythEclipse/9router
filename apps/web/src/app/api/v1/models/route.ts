@@ -1,3 +1,4 @@
+import { getPricingForModel, type ModelPricing } from "@9router/pricing"
 import { getModelKind, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from "@/shared/constants/models"
 import { resolveModelDisplayName } from "@/shared/utils/modelDisplayName"
 
@@ -375,6 +376,12 @@ type ModelEntry = {
 	context_length?: number
 	max_completion_tokens?: number
 	thinking_levels?: string[]
+	/** Rates in $/1M tokens, resolved from @9router/pricing. Null when no single rate applies. */
+	pricing?: ModelPricing | null
+	/** True when the model bills $0, so a client can show "free" without reading rates. */
+	is_free?: boolean
+	/** Set for combos: the cost depends on which member the fallback chain selects. */
+	pricing_varies?: boolean
 }
 
 export type BuildModelsListOptions = {
@@ -895,8 +902,27 @@ export async function buildModelsList(kindFilter: string[], options: BuildModels
 		dedupedModels.push(model)
 	}
 
+	// Rates are resolved once here, after every source has contributed, so combos,
+	// connected providers, static fallbacks and live catalogues all report the same way.
+	// `owned_by` is the provider alias the entry was published under, which is what the
+	// pricing tables key on; the id keeps its `alias/model` form for the pattern tables.
+	const withPricing = dedupedModels.map((model) => {
+		const provider = typeof model.owned_by === "string" ? model.owned_by : null
+		// A combo routes to whichever member the fallback chain picks, so it has no single
+		// rate. Pricing it would fall through to DEFAULT_PRICING and state a number that is
+		// wrong for every member — worse than saying the cost varies.
+		if (provider === "combo") {
+			return { ...model, pricing: null, is_free: false, pricing_varies: true }
+		}
+		const pricing = getPricingForModel(provider, model.id)
+		// A rate of zero on both directions is the catalog's way of saying "bills nothing".
+		// Keeping it explicit lets a client render "free" without re-deriving it.
+		const isFree = Boolean(pricing && pricing.input === 0 && pricing.output === 0)
+		return { ...model, pricing, is_free: isFree }
+	})
+
 	// Same patterns the request gate applies: an unrestricted key still sees everything.
-	const withCreated = dedupedModels.map((model) => ({
+	const withCreated = withPricing.map((model) => ({
 		...model,
 		created: Number.isInteger(model.created) ? model.created : 0,
 	}))

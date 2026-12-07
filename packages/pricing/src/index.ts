@@ -43,6 +43,22 @@ export function isFreeModel(model: string | null | undefined): boolean {
 }
 
 /**
+ * True when the model's own id marks it as free-tier, by the unambiguous `free` marker only.
+ *
+ * Deliberately narrower than the fallback pattern below, which also matches `contributor`,
+ * `community`, `opencode` and `zen`. Those words appear in *paid* model ids too — Muse's
+ * `meta/muse-spark-1.3-contributor` bills at its published rate — so they may only be
+ * consulted when nothing canonical matched. `free` is unambiguous, and it has to be checked
+ * before the canonical lookup: stripping `oc/deepseek-v4.1-flash-free` down to
+ * `deepseek-v4.1-flash` would otherwise find the paid table entry and quote a price for a
+ * model that costs nothing.
+ */
+export function isFreeTierName(model: string | null | undefined): boolean {
+	if (!model) return false
+	return /(^|[-_/])(free|preview-?free)([-_]|$)/i.test(String(model))
+}
+
+/**
  * Canonical model pricing - provider-agnostic.
  * Cover all known models; deduplicated across providers.
  */
@@ -1293,6 +1309,12 @@ export function getPricingForModel(
 	// 2. Free namespaces bill $0 regardless of the model name behind them.
 	if (isFreeModel(model)) return ZERO_PRICING
 
+	// 2b. A model whose own id says it is free bills $0, whatever paid model its name
+	//     otherwise resembles. This must run before the canonical lookup: stripping
+	//     "oc/deepseek-v4.1-flash-free" to "deepseek-v4.1-flash" would otherwise find the
+	//     paid table entry and report a price for a model that costs nothing.
+	if (isFreeTierName(model)) return ZERO_PRICING
+
 	// 3. Canonical model pricing (strip vendor prefix if needed: "deepseek/deepseek-chat" → "deepseek-chat")
 	const baseModel = (model.includes("/") ? model.split("/").pop() : model) ?? model
 	const modelTable = MODEL_PRICING as Record<string, unknown>
@@ -1306,8 +1328,10 @@ export function getPricingForModel(
 		}
 	}
 
-	// 4. Free-tier / community models - priced at zero so they're distinguishable from unknown
-	if (/(^|[-_/])(free|contributor|community|opencode|zen|preview-?free)([-_]|$)/i.test(model)) {
+	// 4b. Free-tier / community models that nothing canonical matched — priced at zero so
+	//     they stay distinguishable from unknown. This is the fallback, not the primary rule:
+	//     `contributor` and `community` appear in paid ids too, so they only count here.
+	if (/(^|[-_/])(contributor|community|opencode|zen)([-_]|$)/i.test(model)) {
 		return { input: 0, output: 0, cached: 0, reasoning: 0, cache_creation: 0 }
 	}
 

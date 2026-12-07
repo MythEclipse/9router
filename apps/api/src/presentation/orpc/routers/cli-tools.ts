@@ -18,9 +18,10 @@ import { ORPCError } from "@orpc/server"
 import { z } from "zod"
 import { authed } from "../base.ts"
 
-/** The sixteen tools that speak the generic settings flow. */
+/** The tools that speak the generic settings flow. */
 export const CLI_TOOL_NAMES = [
 	"cline",
+	"codebuddy",
 	"codewhale",
 	"codex",
 	"copilot",

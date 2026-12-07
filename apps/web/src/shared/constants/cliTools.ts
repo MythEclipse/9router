@@ -677,6 +677,33 @@ amp --model "{{model}}"
 			},
 		],
 	},
+	codebuddy: {
+		id: "codebuddy",
+		name: "CodeBuddy",
+		image: "/providers/codebuddy-intl.png",
+		color: "#0F62FE",
+		description: "Tencent CodeBuddy CLI — model catalogue with live 9Router pricing",
+		docsUrl: "https://www.codebuddy.ai/docs/cli",
+		configType: "custom",
+		defaultCommand: "codebuddy",
+		notes: [
+			{
+				type: "info",
+				text:
+					"CodeBuddy's /model picker reads its model list from a product config file, not from /v1/models. 9Router writes this install's catalogue into that file so every model it can route appears in the picker.",
+			},
+			{
+				type: "info",
+				text:
+					"The Cost column shows each model's real rate: FREE when it bills nothing, otherwise the $/1M input and output prices. Combos show 'varies by model' because the cost depends on which member the fallback chain picks.",
+			},
+			{
+				type: "warning",
+				text:
+					"Config path: $ACC_PRODUCT_CONFIG_PATH when set, otherwise ~/.codebuddy/product.json. Existing product keys (endpoint, authentication, agents, prompts) are preserved — only the models array is replaced.",
+			},
+		],
+	},
 	jcode: {
 		id: "jcode",
 		name: "jcode",

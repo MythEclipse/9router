@@ -37,6 +37,7 @@ const TOOL_CARD_REGISTRY = {
 	jcode: JcodeToolCard,
 	"grok-build": GrokBuildToolCard,
 	pi: GenericCliToolCard,
+	codebuddy: GenericCliToolCard,
 	omp: GenericCliToolCard,
 	crush: GenericCliToolCard,
 	forge: GenericCliToolCard,

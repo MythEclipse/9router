@@ -18,6 +18,7 @@
 import type { ToolSettingsDeps } from "9router-api/application/cli-tools/manage-tool-settings"
 import {
 	clineSettingsConfig,
+	codebuddyProductConfig,
 	codewhaleSettingsConfig,
 	codexSettingsConfig,
 	copilotSettingsConfig,
@@ -27,6 +28,7 @@ import {
 	forgeSettingsConfig,
 	grokBuildSettingsConfig,
 	isClineInstalled,
+	isCodebuddyInstalled,
 	isCodewhaleInstalled,
 	isCodexInstalled,
 	isCopilotInstalled,
@@ -77,6 +79,7 @@ import {
  */
 export const CLI_TOOL_NAMES = [
 	"cline",
+	"codebuddy",
 	"codewhale",
 	"codex",
 	"copilot",
@@ -113,6 +116,16 @@ const HOSTS: Readonly<Record<CliToolName, () => ToolSettingsDeps>> = {
 		notInstalledMessage: "Cline CLI is not installed",
 		appliedMessage: "Cline settings applied successfully!",
 		resetMessage: "9Router settings removed from Cline",
+	}),
+
+	codebuddy: () => ({
+		isInstalled: isCodebuddyInstalled,
+		config: codebuddyProductConfig,
+		// CodeBuddy reads the catalogue from this file, so "not installed" is the only thing
+		// that can block the screen — a missing file is exactly what this screen creates.
+		notInstalledMessage: "CodeBuddy CLI is not installed",
+		appliedMessage: "CodeBuddy model catalogue written successfully!",
+		resetMessage: "9Router models removed from CodeBuddy",
 	}),
 
 	codewhale: () => ({
