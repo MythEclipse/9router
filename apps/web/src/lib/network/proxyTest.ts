@@ -10,6 +10,26 @@ import { ProxyAgent, fetch as undiciFetch } from "undici"
 import { normalizeConfigString as normalizeString } from "@/lib/network/normalizeConfigString"
 
 const DEFAULT_TEST_URL = "https://google.com/"
+/**
+ * Reached-in-order hosts for the reach probe.
+ *
+ * One host is not enough. A VPN exit can reach some sites promptly and stall on others — a
+ * single exit was measured answering `example.com` in 2.7s and `api.ipify.org` in 3.8s while
+ * `google.com` never answered inside the budget — and the probe reported that as a dead
+ * proxy. The operator's proxy was carrying traffic the whole time.
+ *
+ * The first host that answers decides. `DEFAULT_TEST_URL` stays first so a healthy path
+ * costs one request and behaves exactly as before.
+ */
+const REACH_PROBE_URLS = [DEFAULT_TEST_URL, "https://example.com/", "https://www.cloudflare.com/"]
+/**
+ * Per-candidate reach budget.
+ *
+ * Deliberately smaller than the caller's timeout: the point of the list is that a stalled
+ * host does not consume the whole window. A healthy exit answers well inside this; a stalled
+ * one is abandoned early enough for the next candidate to have a real chance.
+ */
+const REACH_CANDIDATE_TIMEOUT_MS = 4000
 const DEFAULT_TIMEOUT_MS = 8000
 /** The egress lookup is a second request through the same proxy; it gets its own budget. */
 const EGRESS_TIMEOUT_MS = 6000
@@ -166,23 +186,46 @@ export async function testProxyUrl({
 			}
 		}
 
-		const controller = new AbortController()
 		const startedAt = Date.now()
-		const timer = setTimeout(() => controller.abort(), normalizedTimeoutMs)
 
 		try {
-			const res = await proxiedFetch(
-				normalizedTestUrl,
-				{
-					method: "HEAD",
-					dispatcher,
-					signal: controller.signal,
-					headers: {
-						"User-Agent": "9Router",
-					},
-				},
-				normalizedProxyUrl,
-			)
+			// Walk the candidates until one answers. A caller-supplied `testUrl` is a deliberate
+			// choice, so it stands alone; the fallbacks only apply to the default.
+			const candidates = normalizeString(testUrl) ? [normalizedTestUrl] : REACH_PROBE_URLS
+			// Each candidate gets its own budget rather than a slice of one shared deadline.
+			// Slicing meant a host that stalls still consumed its share and could leave the
+			// next with too little: google.com stalled past a third of the budget and the
+			// fallback then had ~2.6s, which this same exit needs ~2.7s to answer. A shared
+			// outer deadline has the same flaw — the first stall spends it all — so the
+			// per-candidate timer is the only limit, and the walk is bounded by the list.
+			let res = null
+			let reachedUrl = normalizedTestUrl
+			let lastError = null
+			for (const candidate of candidates) {
+				const candidateController = new AbortController()
+				const candidateTimer = setTimeout(() => candidateController.abort(), REACH_CANDIDATE_TIMEOUT_MS)
+				try {
+					res = await proxiedFetch(
+						candidate,
+						{
+							method: "HEAD",
+							dispatcher,
+							signal: candidateController.signal,
+							headers: {
+								"User-Agent": "9Router",
+							},
+						},
+						normalizedProxyUrl,
+					)
+					reachedUrl = candidate
+					break
+				} catch (err) {
+					lastError = err
+				} finally {
+					clearTimeout(candidateTimer)
+				}
+			}
+			if (!res) throw lastError ?? new Error("No probe host answered")
 
 			const elapsedMs = Date.now() - startedAt
 
@@ -204,7 +247,7 @@ export async function testProxyUrl({
 					ok: res.ok,
 					status: res.status,
 					statusText: res.statusText,
-					url: normalizedTestUrl,
+					url: reachedUrl,
 					elapsedMs,
 					egressIp: egress.ip,
 					egressIpError: egress.error,
@@ -215,8 +258,6 @@ export async function testProxyUrl({
 		} catch (err) {
 			const message = err?.name === "AbortError" ? "Proxy test timed out" : getErrorMessage(err)
 			return { ok: false, status: 500, error: message }
-		} finally {
-			clearTimeout(timer)
 		}
 	} finally {
 		try {
