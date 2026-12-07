@@ -16,7 +16,6 @@ import { IFlowExecutor } from "./iflow.ts"
 import { KimchiExecutor } from "./kimchi.ts"
 import { KimiWebExecutor } from "./kimi-web.ts"
 import { KiroExecutor } from "./kiro.ts"
-import { MimoFreeExecutor } from "./mimo-free.ts"
 import { MinimaxCodeExecutor } from "./minimax-code.ts"
 import { OllamaLocalExecutor } from "./ollama-local.ts"
 import { OpenCodeExecutor } from "./opencode.ts"
@@ -66,10 +65,6 @@ const executors = {
 	commandcode: new CommandCodeExecutor(),
 	"xiaomi-tokenplan": new XiaomiTokenplanExecutor(),
 	"xiaomi-mimo": new XiaomiMimoExecutor(),
-	mimocode: new MimoFreeExecutor(), // MiMoCode free channel (anonymous JWT)
-	"mimocode-free": new MimoFreeExecutor(), // Alias for mimocode
-	mmf: new MimoFreeExecutor(), // Retired id for the same channel
-	"mimo-free": new MimoFreeExecutor(),
 	"codebuddy-cn": new CodeBuddyExecutor(),
 	"codebuddy-intl": new CodeBuddyIntlExecutor(),
 	trae: new TraeExecutor(),
@@ -116,7 +111,6 @@ export { GrokCliExecutor } from "./grok-cli.ts"
 export { IFlowExecutor } from "./iflow.ts"
 export { KimchiExecutor } from "./kimchi.ts"
 export { KiroExecutor } from "./kiro.ts"
-export { MimoFreeExecutor } from "./mimo-free.ts"
 export { OllamaLocalExecutor } from "./ollama-local.ts"
 export { OpenCodeExecutor } from "./opencode.ts"
 export { OpenCodeGoExecutor } from "./opencode-go.ts"

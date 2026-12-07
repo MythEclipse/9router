@@ -79,7 +79,6 @@ import p74 from "./kiro.ts"
 import p75 from "./linkup.ts"
 import p76 from "./llm7.ts"
 import p77 from "./local-device.ts"
-import p78 from "./mimocode.ts"
 import p79 from "./minimax.ts"
 import p80 from "./minimax-cn.ts"
 import p81 from "./minimax-code.ts"
@@ -106,7 +105,6 @@ import p143 from "./perchai.ts"
 import p99 from "./perplexity.ts"
 import p100 from "./perplexity-agent.ts"
 import p101 from "./playht.ts"
-import p102 from "./poolside.ts"
 import p103 from "./qoder.ts"
 import p104 from "./qoder-cn.ts"
 import p154 from "./qwencloud.ts"
@@ -231,7 +229,6 @@ export default [
 	p75,
 	p76,
 	p77,
-	p78,
 	p79,
 	p80,
 	p81,
@@ -255,7 +252,6 @@ export default [
 	p99,
 	p100,
 	p101,
-	p102,
 	p103,
 	p104,
 	p105,

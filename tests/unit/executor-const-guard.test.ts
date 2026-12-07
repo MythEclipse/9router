@@ -6,7 +6,6 @@ import {
 } from "../../apps/web/open-sse/config/runtimeConfig.js"
 import { OpenCodeExecutor } from "../../apps/web/open-sse/executors/opencode.js"
 import antigravity from "../../apps/web/open-sse/providers/registry/antigravity.js"
-import mimocode from "../../apps/web/open-sse/providers/registry/mimocode.js"
 import opencode from "../../apps/web/open-sse/providers/registry/opencode.js"
 import {
 	ANTHROPIC_API_VERSION,
@@ -34,9 +33,6 @@ describe("default token limits", () => {
 })
 
 describe("provider baseUrl const (full path, no trailing slash)", () => {
-	it("mimocode full path", () => {
-		expect(mimocode.transport.baseUrl).toBe("https://api.xiaomimimo.com/api/free-ai/openai/chat")
-	})
 	it("opencode no trailing slash", () => {
 		expect(opencode.transport.baseUrl).toBe("https://opencode.ai")
 	})

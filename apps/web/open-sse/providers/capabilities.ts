@@ -1333,22 +1333,7 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			maxOutput: 393216,
 		},
 	},
-	// Poolside Laguna — OpenAI-compatible, all reasoning-capable (32K max output).
-	poolside: {
-		"laguna-s-2.1": {
-			reasoning: true,
-			thinkingFormat: "openai",
-			contextWindow: 1000000,
-			maxOutput: 32000,
-		},
-		"laguna-xs-2.1": {
-			reasoning: true,
-			thinkingFormat: "openai",
-			contextWindow: 200000,
-			maxOutput: 32000,
-		},
-	},
-	// Ollama Cloud — the generic *deepseek-v4* pattern misses the vision badge
+	// Poolside Laguna — OpenAI-compatible, all reasoning-capable (32K max output).	// Ollama Cloud — the generic *deepseek-v4* pattern misses the vision badge
 	// the library page publishes for this model (text+image in, 1M context).
 	// ponytail: thinkingFormat stays "deepseek" to preserve today's body shape;
 	// Ollama's native toggle is the top-level `think` field (bool or

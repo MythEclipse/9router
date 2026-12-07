@@ -1994,8 +1994,6 @@ exports[`capability resolution: pinned so the tables can be restructured safely 
   "opencode-go/kimi-k3.1-pro": "1048576/131072/kimi",
   "opencode-go/mimo-v2.5": "1048576/131072/deepseek",
   "opencode/deepseek-v4.1-flash-free": "330000/128000/deepseek",
-  "poolside/laguna-s-2.1": "1000000/32000/openai",
-  "poolside/laguna-xs-2.1": "200000/32000/openai",
   "qoder-cn/cmodel": "200000/64000/-",
   "qoder-cn/dmodel": "200000/64000/-",
   "qoder-cn/gmodel": "200000/64000/-",
