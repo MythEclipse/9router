@@ -33,6 +33,14 @@ export interface CLIToolEntry {
 	modelAliases?: string[]
 	settingsFile?: string
 	defaultModels?: CLIDefaultModel[]
+	/**
+	 * Ids the tool's own client sends that are not models in the provider catalogue.
+	 *
+	 * A request mode (`auto`, `simple-task`) has no registry entry but still needs a mappable
+	 * slot, so it cannot be derived. Kept apart from `defaultModels` so the static list holds
+	 * only what the provider cannot supply.
+	 */
+	sentinelModels?: CLIDefaultModel[]
 	/** Model slots the tool exposes besides its default model (e.g. Hermes roles). */
 	roles?: CLIToolRole[]
 	[key: string]: unknown
@@ -101,6 +109,22 @@ export const MITM_TOOLS: Record<string, CLIToolEntry> = {
 		description: "Kiro IDE with MITM",
 		configType: "mitm",
 		mitmDomain: "runtime.us-east-1.kiro.dev",
+		/**
+		 * Ids Kiro's IDE sends that are not models in the provider catalogue.
+		 *
+		 * `auto` is what the agent/"vibe" mode sends for the main turn and `simple-task` what
+		 * it sends for background sub-tasks (verified via MITM request dump of
+		 * generateAssistantResponse). Both need a mappable slot — without one
+		 * `getMappedModel` returns null and the request is passed through to AWS instead of
+		 * being routed to the chosen provider.
+		 *
+		 * These cannot come from the registry, because the registry lists models and these are
+		 * request modes. Everything else on this card is read from the registry.
+		 */
+		sentinelModels: [
+			{ id: "auto", name: "Auto (Kiro Agent)", alias: "auto" },
+			{ id: "simple-task", name: "Simple Task (Kiro background)", alias: "simple-task" },
+		],
 	},
 	// cursor: {
 	//   id: "cursor",

@@ -46,7 +46,10 @@ export default function MitmToolCard({
 	 * stops being offered. If the fetch fails the prop is kept — a stale list is worse than a
 	 * current one but better than an empty card.
 	 */
-	const [catalogueModels, setCatalogueModels] = useState(tool.defaultModels || [])
+	const [catalogueModels, setCatalogueModels] = useState([
+		...(tool.sentinelModels || []),
+		...(tool.defaultModels || []),
+	])
 
 	const loadSavedMappings = useCallback(async () => {
 		try {
@@ -100,13 +103,14 @@ export default function MitmToolCard({
 				const data = await res.json()
 				const models = Array.isArray(data?.models) ? data.models : []
 				if (cancelled || models.length === 0) return
-				setCatalogueModels(
-					models.map((model) => ({
+				setCatalogueModels([
+					...(tool.sentinelModels || []),
+					...models.map((model) => ({
 						id: model.id,
 						name: model.name,
 						alias: model.id,
 					})),
-				)
+				])
 			} catch {
 				/* keep the prop's list */
 			}

@@ -24,8 +24,16 @@ const { CLI_TOOL_NAMES, cliToolHost, isCliToolName } = await import(
 )
 
 describe("every registered tool resolves to a usable host bundle", () => {
-	test("the registry names sixteen tools", () => {
-		expect(CLI_TOOL_NAMES.length).toBe(16)
+	test("the registry names every tool it declares a host for", () => {
+		// A count asserted nothing: adding a tool was a test failure with no defect behind it,
+		// which teaches the next person to bump the number rather than check the wiring. What
+		// matters is that the list and the host table cannot disagree — the per-tool cases
+		// below then prove each host is usable.
+		expect(CLI_TOOL_NAMES.length).toBeGreaterThan(0)
+		expect(new Set(CLI_TOOL_NAMES).size).toBe(CLI_TOOL_NAMES.length)
+		for (const tool of CLI_TOOL_NAMES) {
+			expect(isCliToolName(tool)).toBe(true)
+		}
 	})
 
 	for (const tool of CLI_TOOL_NAMES) {

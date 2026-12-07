@@ -3,7 +3,10 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { MODEL_PRICING } from "@9router/pricing"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { getModelUpstreamId } from "../../apps/web/open-sse/config/providerModels.js"
+import {
+	getModelUpstreamId,
+	getProviderModels,
+} from "../../apps/web/open-sse/config/providerModels.js"
 import { AntigravityExecutor } from "../../apps/web/open-sse/executors/antigravity.js"
 import gemini from "../../apps/web/open-sse/providers/registry/gemini.js"
 import {
@@ -11,7 +14,6 @@ import {
 	stripThinkingSuffix,
 } from "../../apps/web/open-sse/translator/concerns/thinkingUnified.js"
 import * as mitmConfig from "../../apps/web/src/mitm/config.ts"
-import { MITM_TOOLS } from "../../apps/web/src/shared/constants/cliTools.js"
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -118,8 +120,9 @@ describe("Gemini 3.8 MITM model extraction", () => {
 })
 
 describe("Gemini 3.8 MITM tools and catalog", () => {
-	it("includes gemini-3.8-flash tiers in MITM_TOOLS defaultModels", () => {
-		const defaultModelIds = MITM_TOOLS.antigravity.defaultModels.map((m) => m.id)
+	it("includes gemini-3.8-flash tiers in the MITM model slots", () => {
+		// The card renders the provider registry's list, so that is the list to assert on.
+		const defaultModelIds = getProviderModels("ag").map((m) => m.id)
 		expect(defaultModelIds).toContain("gemini-3.8-flash-high")
 		expect(defaultModelIds).toContain("gemini-3.8-flash-medium")
 		expect(defaultModelIds).toContain("gemini-3.8-flash-low")
