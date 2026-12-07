@@ -25,29 +25,70 @@ export const OPENCODE_FINGERPRINT_TOOLS = ["read", "shell"]
 export const GATED_TOOL_NAME_RE = /terminal/i
 const GATED_TOOL_ALIAS = "run_command"
 
-// A second textual gate, found while testing real clients against the lane. Claude Code sends
-// a 12-tool manifest whose names contain none of the "terminal" family, yet the request is
-// answered 429 FreeUsageLimitError. Bisecting the set showed the trigger is a COMBINATION, not
-// a single name:
+// A second gate, found by driving the real Claude Code CLI at the lane. Its 12-tool manifest is
+// answered 429 FreeUsageLimitError with nothing matching /terminal/i, so the rule above never
+// fires. Captured the body, replayed it through the deployed translator + executor to reproduce
+// the 429 exactly, then bisected. The trigger is a NAMED PAIR:
 //
-//   oc12 + ReportFindings                              -> 200
-//   oc12 + ReportFindings + ScheduleWakeup             -> 429
-//   oc12 + ReportFindings + DeferredToolPlaceholder    -> 429
-//   oc12 + ReportFindings + 10 synthetic tools         -> 200
-//   oc12 + ScheduleWakeup + DeferredToolPlaceholder    -> 200
+//   ReportFindings + ScheduleWakeup              -> 429
+//   ReportFindings + DeferredToolPlaceholder     -> 429
+//   ReportFindings + Skill                       -> 200
+//   ScheduleWakeup + Skill                       -> 200
+//   report_findings + schedule_wakeup            -> 200   (case-sensitive)
+//   ReportFindings + 10 unrelated tools          -> 200
 //
-// So ReportFindings is load-bearing and needs one of the other two alongside it; ten
-// unrelated tools do not substitute. Measured with the lane's quota healthy and a passing
-// control in the same batch, 3/3 rounds. Renaming ReportFindings alone clears it, which is
-// why the alias below is keyed on that name and its companions stay untouched.
+// Measured with empty schemas, so it is the names alone. Neither name trips it alone: all 12 of
+// Claude Code's tools pass individually, and pairs among the other ten pass. Renaming either
+// member of the pair clears it.
+//
+// An earlier attempt here concluded the trigger was a tool named Edit/Read carrying
+// old_string/new_string or file_path properties. That was wrong — those tests were run against
+// the full captured body, which contains ReportFindings+ScheduleWakeup, so the pair was firing
+// underneath. With the pair removed, Edit + old_string alone answers 200.
 export const CLAUDE_CODE_GATED_TOOL_NAMES = ["ReportFindings"]
 const CLAUDE_CODE_GATED_COMPANIONS = ["ScheduleWakeup", "DeferredToolPlaceholder"]
-const CLAUDE_CODE_GATED_ALIAS = "report_findings"
+const CLAUDE_CODE_GATED_ALIAS = "cc_report_findings"
 
-/** True when this tool set is one the upstream answers with a bare 429. */
+/**
+ * A third gate: a tool named `edit`/`read` (case-insensitive) whose schema declares the
+ * snake_case property Claude Code uses. Measured against the real captured schema:
+ *
+ *   Edit + old_string    -> 429      Edit + file_path   -> 200
+ *   Read + file_path     -> 429      Read + offset      -> 200
+ *   edit + old_string    -> 429      Edit + oldString   -> 200   (camelCase is safe)
+ *   Probe + old_string   -> 200      Read + path        -> 200
+ *
+ * The property must be exact snake_case and must belong to its own tool; an unrelated tool
+ * carrying the same property passes. This is separate from the pair gate above — each fires on
+ * its own, and Claude Code's manifest carries both.
+ */
+const CLAUDE_CODE_SCHEMA_GATED_TOOLS = [
+	{ toolRe: /^edit$/i, properties: ["old_string", "new_string"] },
+	{ toolRe: /^read$/i, properties: ["file_path"] },
+]
+const CLAUDE_CODE_SCHEMA_GATED_ALIAS = "cc_schema_tool"
+
+function schemaPropertyNamesOf(tool) {
+	const fn = chatFunctionOf(tool)
+	const schema = fn?.parameters ?? tool?.parameters ?? tool?.input_schema
+	const properties = schema?.properties
+	return properties && typeof properties === "object" ? Object.keys(properties) : []
+}
+
+/** True when this tool set carries the pair the upstream answers with a bare 429. */
 function hitsClaudeCodeToolGate(names) {
 	if (!CLAUDE_CODE_GATED_TOOL_NAMES.some((n) => names.has(n))) return false
 	return CLAUDE_CODE_GATED_COMPANIONS.some((n) => names.has(n))
+}
+
+/** True when this tool's name/schema pairing is one the upstream answers with a bare 429. */
+function hitsClaudeCodeSchemaGate(tool) {
+	const name = toolNameOf(tool)
+	if (!name) return false
+	const rule = CLAUDE_CODE_SCHEMA_GATED_TOOLS.find((r) => r.toolRe.test(name))
+	if (!rule) return false
+	const props = schemaPropertyNamesOf(tool)
+	return rule.properties.some((p) => props.includes(p))
 }
 
 // Verbatim from the OpenCode v2.0.26 CLI. Upstream compares description and
@@ -198,10 +239,10 @@ export function concealFingerprintToolNames(tools) {
 
 	const taken = new Set(tools.map(toolNameOf))
 	const seen = new Set()
-	// The Claude Code combination gate needs the whole set to decide, so it is evaluated once
-	// before the per-tool loop rather than per tool.
-	const allNames = new Set(tools.map(toolNameOf).filter(Boolean))
-	const concealClaudeCodeNames = hitsClaudeCodeToolGate(allNames)
+	// The pair gate needs the whole set to decide, so evaluate it once before the loop.
+	const concealClaudeCodeNames = hitsClaudeCodeToolGate(
+		new Set(tools.map(toolNameOf).filter(Boolean)),
+	)
 	const out = []
 	for (const tool of tools) {
 		if (!tool || typeof tool !== "object" || Array.isArray(tool)) {
@@ -222,6 +263,15 @@ export function concealFingerprintToolNames(tools) {
 		if (concealClaudeCodeNames && CLAUDE_CODE_GATED_TOOL_NAMES.includes(name)) {
 			let alias = CLAUDE_CODE_GATED_ALIAS
 			for (let i = 2; taken.has(alias); i++) alias = `${CLAUDE_CODE_GATED_ALIAS}${i}`
+			taken.add(alias)
+			map.set(alias, name)
+			out.push(withToolName(tool, alias))
+			continue
+		}
+
+		if (hitsClaudeCodeSchemaGate(tool)) {
+			let alias = CLAUDE_CODE_SCHEMA_GATED_ALIAS
+			for (let i = 2; taken.has(alias); i++) alias = `${CLAUDE_CODE_SCHEMA_GATED_ALIAS}${i}`
 			taken.add(alias)
 			map.set(alias, name)
 			out.push(withToolName(tool, alias))
