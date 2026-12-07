@@ -25,9 +25,21 @@ describe("proxyProbeFailureStatus", () => {
 })
 
 describe("proxyProbeAnswer", () => {
-	test("success passes the probe's fields through unchanged", () => {
+	test("success passes the probe's fields through, plus the egress judgement", () => {
 		const result = { ok: true, status: 200, statusText: "OK", url: "https://x", elapsedMs: 12 }
-		expect(proxyProbeAnswer(result)).toEqual({ status: 200, body: result })
+		// `egressChanged` is derived, not observed: null when the host's address is
+		// unknown, because "unchanged" is a claim that needs both sides.
+		expect(proxyProbeAnswer(result)).toEqual({
+			status: 200,
+			body: { ...result, egressChanged: null },
+		})
+	})
+
+	test("says whether the proxy actually changed the egress address", () => {
+		const result = { ok: true, status: 200, url: "https://x", elapsedMs: 12, egressIp: "203.0.113.7" }
+		expect(proxyProbeAnswer(result, "198.51.100.4").body.egressChanged).toBe(true)
+		// Same address as the host: the proxy answered but did not carry the traffic.
+		expect(proxyProbeAnswer(result, "203.0.113.7").body.egressChanged).toBe(false)
 	})
 
 	test("failure reports ok:false and keeps the probe's status", () => {

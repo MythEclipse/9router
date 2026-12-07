@@ -246,6 +246,9 @@ export interface PoolTestOutcome {
 	readonly statusText?: string | null
 	readonly error?: string | null
 	readonly elapsedMs?: number | null
+	/** The address the target saw. A pool answering 200 from the host's own IP is not carrying traffic. */
+	readonly egressIp?: string | null
+	readonly egressIpError?: string | null
 }
 
 /** The host a relay is asked to fetch, and the marker its answer carries. */
@@ -307,6 +310,10 @@ export function poolTestView(outcome: PoolTestOutcome, testedAt: string): Record
 		statusText: outcome.statusText || null,
 		error: outcome.error || null,
 		elapsedMs: outcome.elapsedMs || 0,
+		// The address the target saw. A pool that answers 200 from the host's own
+		// address is not carrying traffic, and this is the only field that shows it.
+		egressIp: outcome.egressIp || null,
+		egressIpError: outcome.egressIpError || null,
 		testedAt,
 	}
 }

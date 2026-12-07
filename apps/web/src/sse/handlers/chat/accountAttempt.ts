@@ -1,5 +1,6 @@
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig"
 import { handleChatCore } from "open-sse/handlers/chatCore"
+import { shouldRotateProxy } from "open-sse/services/accountFallback"
 import { getProjectIdForConnection } from "open-sse/services/projectId"
 import { detectFormatByEndpoint } from "open-sse/translator/formats"
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders"
@@ -254,13 +255,57 @@ export async function tryNextAccount(ctx: AccountAttemptContext): Promise<Attemp
 	const proxyPoolId = credentials.providerSpecificData?.connectionProxyPoolId || null
 	const failureHeaders = upstreamResponseHeaders(failure.response?.headers)
 
+	// A rotatable pool (one fronting a VPN) has an axis the pool list cannot express: the
+	// exit behind it. Two things follow, and both have to happen BEFORE the generic
+	// fallback below decides what to exclude.
+	//
+	// First, the exit is re-dialled on a limit. The pool did not fail — the address it
+	// left from did — and with a single pool, excluding it leaves nothing to retry while
+	// a fresh exit was one re-dial away.
+	//
+	// Second, the pool must be SPARED from exclusion, otherwise the retry cannot reach
+	// the exit that was just dialled and the rotation buys nothing. This is a decision
+	// about the pool, so it is taken here and the normal fallback runs unchanged: the
+	// connection is still excluded and the session rotation below still happens.
+	//
+	// opencode's FreeUsageLimitError is NOT gated off. An earlier version of this code
+	// skipped it on the theory that the limit followed the session id — that theory came
+	// from rotating the exit three times with an identical payload and reading the
+	// identical 429 as proof the address was irrelevant. It was not proof: with the
+	// payload held fixed, a spent session and a rejected payload predict exactly the same
+	// result. Holding each variable in turn showed the real cause is `stream: false` in
+	// the body, which the gate answers with this same 429 (see the note on
+	// transformRequest). So the error text alone cannot distinguish "quota spent" from
+	// "payload rejected", and the address stays a variable worth rotating.
+	let sparedPoolId: string | null = null
+	if (proxyPoolId && shouldRotateProxy(failure.status ?? 0, failure.error ?? "")) {
+		const { getProxyPoolById } = await import("@/models")
+		const { isRotatablePool, rotateVpnExit } = await import("@/lib/network/vpnRotation")
+		const pool = await getProxyPoolById(proxyPoolId).catch(() => null)
+		if (isRotatablePool(pool)) {
+			const rotated = await rotateVpnExit(pool, `rate_limit_${failure.status}`)
+			if (rotated) {
+				sparedPoolId = proxyPoolId
+				log.warn(
+					"FALLBACK",
+					`⇄ ACC:${credentials.connectionName} LIMIT (${failure.status}) → VPN EXIT ROTATED, pool kept`,
+				)
+			} else {
+				log.warn(
+					"FALLBACK",
+					`⇄ ACC:${credentials.connectionName} LIMIT (${failure.status}) → VPN rotation unavailable, excluding pool`,
+				)
+			}
+		}
+	}
+
 	// A spent free-tier session: rotate it, then keep rotating accounts/pools.
 	// Carries the same deadline as the generic failure path below: past the
 	// caller's budget every further proxy answers the same spent-quota 429 into
 	// a void, so hand back the last error now.
 	if (isOpencodeFreeUsageSpent(provider, failure.status, failure.error)) {
 		return await rotateOpencodeSessionForAttempt(ctx, credentials, refreshedCredentials, failure, {
-			proxyPoolId,
+			proxyPoolId: sparedPoolId ? null : proxyPoolId,
 			headers: failureHeaders,
 		})
 	}
@@ -280,7 +325,7 @@ export async function tryNextAccount(ctx: AccountAttemptContext): Promise<Attemp
 						resetsAtMs,
 						{
 							excludePoolIds: state.excludePoolIds,
-							proxyPoolId,
+							proxyPoolId: sparedPoolId ? null : proxyPoolId,
 						},
 					)
 				).shouldFallback
@@ -292,7 +337,7 @@ export async function tryNextAccount(ctx: AccountAttemptContext): Promise<Attemp
 		)
 		ctx.loop.rotatePastFailure({
 			connectionId: credentials.connectionId,
-			proxyPoolId,
+			proxyPoolId: sparedPoolId ? null : proxyPoolId,
 			status: failure.status ?? null,
 			error: failure.error ?? null,
 			headers: failureHeaders,

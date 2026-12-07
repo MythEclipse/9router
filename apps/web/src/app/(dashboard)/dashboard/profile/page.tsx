@@ -320,9 +320,20 @@ export default function ProfilePage() {
 
 			const data = await res.json()
 			if (res.ok && data?.ok) {
+				// The egress address is the evidence the proxy is actually carrying
+				// traffic; a status alone can be a direct dial that ignored the config.
+				// `egressChanged === false` is the case a status code cannot see: the
+				// proxy answered, and the request still left from this host.
+				const egress = data?.egressIp
+					? data?.egressChanged === false
+						? ` — egress ${data.egressIp} (unchanged: the proxy is not carrying this)`
+						: ` — egress ${data.egressIp}`
+					: data?.egressIpError
+						? ` — egress unknown (${data.egressIpError})`
+						: ""
 				setProxyStatus({
-					type: "success",
-					message: `Proxy test OK (${data.status}) in ${data.elapsedMs}ms`,
+					type: data?.egressChanged === false ? "error" : "success",
+					message: `Proxy test OK (${data.status}) in ${data.elapsedMs}ms${egress}`,
 				})
 			} else {
 				setProxyStatus({

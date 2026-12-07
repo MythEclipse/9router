@@ -257,8 +257,19 @@ describe("poolTestView", () => {
 			statusText: null,
 			error: null,
 			elapsedMs: 12,
+			// The egress address is part of the view on every test, present or not: a
+			// field that only appears when known makes "unknown" indistinguishable
+			// from "not reported".
+			egressIp: null,
+			egressIpError: null,
 			testedAt: "t",
 		})
+	})
+
+	it("carries the egress address the probe observed", () => {
+		const view = poolTestView({ ok: true, status: 200, elapsedMs: 12, egressIp: "203.0.113.7" }, "t")
+		expect(view.egressIp).toBe("203.0.113.7")
+		expect(view.egressIpError).toBeNull()
 	})
 })
 

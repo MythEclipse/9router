@@ -8,10 +8,12 @@ import registry from "../../apps/web/open-sse/providers/registry/codebuddy-intl"
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, "../..")
 
-// The identity values below are the ones the official WorkBuddy AI 5.8.4
-// desktop client puts on POST /v2/chat/completions (mitmproxy capture +
-// client source cross-check).
-const CAPTURED_UA = "WorkBuddy/5.8.4 workbuddy-ai/5.8.4 CLI/2.161.0"
+// The identity values below are the ones the official WorkBuddy AI desktop
+// client puts on POST /v2/chat/completions. Re-verified 2026-12-07 against
+// workbuddy.ai/v2/update (desktop 5.12.3.45607466) and the macOS arm64 package
+// it serves, whose bundled CLI reports 2.181.0. The desktop build pins its own
+// CLI, so the CLI segment tracks the package, not npm.
+const CAPTURED_UA = "WorkBuddy/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0"
 
 const CONVERSATION_HEADERS = [
 	"X-Conversation-ID",
@@ -54,7 +56,7 @@ describe("codebuddy-intl outbound identity (#4946)", () => {
 		it("identifies as WorkBuddy, not IDE", () => {
 			expect(registry.transport.headers["X-IDE-Type"]).toBe("WorkBuddy")
 			expect(registry.transport.headers["X-IDE-Name"]).toBe("WorkBuddy")
-			expect(registry.transport.headers["X-IDE-Version"]).toBe("5.8.4")
+			expect(registry.transport.headers["X-IDE-Version"]).toBe("5.12.3")
 		})
 
 		it("carries the captured product and agent headers", () => {

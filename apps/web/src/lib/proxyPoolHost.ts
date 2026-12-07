@@ -2,6 +2,7 @@ import type {
 	ProxyPoolDeps,
 	StoredPool,
 } from "9router-api/application/proxy-pools/manage-proxy-pools"
+import { egressIpFrom } from "9router-api/domain/proxy-egress"
 import {
 	RELAY_PROBE_PATH,
 	RELAY_PROBE_TARGET,
@@ -35,6 +36,38 @@ interface RelayProbe {
 	statusText?: string
 	elapsedMs: number
 	error?: string
+	egressIp?: string | null
+	egressIpError?: string | null
+}
+
+/**
+ * Ask the relay what address it egresses from.
+ *
+ * A relay that answers with the target's body has proven it proxied *something*, but not
+ * that it proxied from the address the operator wanted. Asking it to fetch an IP-echo
+ * endpoint answers that: the address in the reply is the relay deployment's own egress,
+ * which is the address every relayed request will carry.
+ *
+ * A failure here is reported, never thrown: the relay already answered, so an unreachable
+ * IP endpoint says the address is unknown, not that the relay is broken.
+ */
+async function relayEgressIp(
+	relayUrl: string,
+	signal: AbortSignal,
+): Promise<{ ip: string | null; error: string | null }> {
+	try {
+		const res = await undiciFetch(relayUrl, {
+			method: "GET",
+			headers: { "x-relay-target": "https://httpbin.org", "x-relay-path": "/ip" },
+			signal,
+		})
+		if (!res.ok) return { ip: null, error: `relay answered ${res.status} for the egress probe` }
+		const ip = egressIpFrom(await res.text())
+		return ip ? { ip, error: null } : { ip: null, error: "relay answered without an address" }
+	} catch (error) {
+		const reason = error instanceof Error && error.name === "AbortError" ? "timed out" : String(error)
+		return { ip: null, error: reason }
+	}
 }
 
 async function probeRelay(relayUrl: string): Promise<RelayProbe> {
@@ -55,11 +88,27 @@ async function probeRelay(relayUrl: string): Promise<RelayProbe> {
 		// function serves its own source with 200, and a captive portal serves a login
 		// page. Only the probe target's own answer proves the hop happened.
 		const proxied = relayProxied(await res.text())
+
+		// The address the relay egresses from, asked through the same relay. Only
+		// meaningful once the hop is proven, so it is skipped when it is not.
+		let egress: { ip: string | null; error: string | null } = { ip: null, error: null }
+		if (proxied) {
+			const egressController = new AbortController()
+			const egressTimer = setTimeout(() => egressController.abort(), RELAY_TIMEOUT_MS)
+			try {
+				egress = await relayEgressIp(relayUrl, egressController.signal)
+			} finally {
+				clearTimeout(egressTimer)
+			}
+		}
+
 		return {
 			ok: proxied,
 			status: res.status,
 			statusText: res.statusText,
 			elapsedMs,
+			egressIp: egress.ip,
+			egressIpError: proxied ? egress.error : null,
 			...(proxied ? {} : { error: "Relay answered without proxying the target" }),
 		}
 	} catch (error) {
@@ -143,6 +192,10 @@ export function createProxyPoolDeps(): ProxyPoolDeps {
 				statusText: result?.statusText ?? null,
 				error: result?.error ?? null,
 				elapsedMs: result?.elapsedMs ?? null,
+				// The address the target saw. A pool that answers 200 from the host's own
+				// address is not carrying traffic, and only this field shows that.
+				egressIp: result?.egressIp ?? null,
+				egressIpError: result?.egressIpError ?? null,
 			}
 		},
 	}

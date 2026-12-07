@@ -1,9 +1,16 @@
 // CodeBuddy CLI release this provider impersonates. Single source for the
 // User-Agent / X-IDE-Version pair, the oauth `userAgent` and the request body's
 // harnessMetadata.harnessVersion — keep them level with the published CLI.
-// Source: `npm view @tencent-ai/codebuddy-code version` (2.189.0 on 2026-12-07)
-// and the installed CLI's own wire capture.
-export const CODEBUDDY_CLI_VERSION = "2.189.0"
+// Source: `npm view @tencent-ai/codebuddy-code version` (2.190.0 on 2026-12-07)
+// and the installed CLI's own wire capture. The constants live in
+// shared/codebuddyIdentity.ts so the intl lane derives from the same module.
+import {
+	CODEBUDDY_CN_CLI_VERSION,
+	CODEBUDDY_CN_UA,
+	CODEBUDDY_STAINLESS,
+} from "../../shared/codebuddyIdentity.ts"
+
+export const CODEBUDDY_CLI_VERSION = CODEBUDDY_CN_CLI_VERSION
 
 const CodebuddyCn = {
 	id: "codebuddy-cn",
@@ -33,12 +40,12 @@ const CodebuddyCn = {
 		// not its vendor-native thinking shape. Force the openai thinking format.
 		thinkingFormat: "openai",
 		headers: {
-			// @tencent-ai/codebuddy-code@2.189.0 (npm latest) sends
+			// @tencent-ai/codebuddy-code@2.190.0 (npm latest) sends
 			// `${brand}/${version} CodeBuddy/${version}` — TWO tokens. Captured
 			// verbatim from the installed CLI's POST /v2/chat/completions
-			// (2026-12-07): "CLI/2.189.0 CodeBuddy/2.189.0". The single-token
+			// (2026-12-07): "CLI/2.190.0 CodeBuddy/2.190.0". The single-token
 			// "CLI/<v>" form this registry used before does not occur on the wire.
-			"User-Agent": `CLI/${CODEBUDDY_CLI_VERSION} CodeBuddy/${CODEBUDDY_CLI_VERSION}`,
+			"User-Agent": CODEBUDDY_CN_UA,
 			"X-Product": "SaaS",
 			"X-IDE-Type": "CLI",
 			"X-IDE-Name": "CLI",
@@ -56,11 +63,15 @@ const CodebuddyCn = {
 			"x-requested-with": "XMLHttpRequest",
 			"x-codebuddy-request": "1",
 			// Stainless SDK fingerprint the CLI's bundled @anthropic-ai/sdk emits.
-			// Package version is the CLI's own pinned SDK, not a guess.
-			"X-Stainless-Lang": "js",
-			"X-Stainless-Package-Version": "7.39.0",
-			"X-Stainless-Retry-Count": "0",
-			"X-Stainless-Runtime": "node",
+			// Package version is the CLI's own pinned SDK, not a guess; the arch/os
+			// pair is what the SDK derives from the runtime it is on.
+			"X-Stainless-Lang": CODEBUDDY_STAINLESS.lang,
+			"X-Stainless-Package-Version": CODEBUDDY_STAINLESS.packageVersion,
+			"X-Stainless-Retry-Count": CODEBUDDY_STAINLESS.retryCount,
+			"X-Stainless-Runtime": CODEBUDDY_STAINLESS.runtime,
+			"X-Stainless-Runtime-Version": CODEBUDDY_STAINLESS.runtimeVersion,
+			"X-Stainless-Arch": CODEBUDDY_STAINLESS.arch,
+			"X-Stainless-OS": CODEBUDDY_STAINLESS.os,
 		},
 		auth: {
 			combined: true,

@@ -14,6 +14,8 @@
  * (`testProxyUrl`) stays where it is — it owns sockets and undici, and neither belongs here.
  */
 
+import { egressChanged } from "./proxy-egress"
+
 /** What a completed probe reports. Every field is optional because the probe is a network call. */
 export interface ProxyProbeResult {
 	readonly ok?: boolean
@@ -22,6 +24,17 @@ export interface ProxyProbeResult {
 	readonly url?: string
 	readonly elapsedMs?: number
 	readonly error?: string
+	/**
+	 * The address the target saw, when the probe could obtain it.
+	 *
+	 * A status code says the hop completed; it does not say the request left from the
+	 * proxy. A proxy that is silently not applied answers `200` from the host's own
+	 * address, and the operator configured a proxy precisely to change that address — so
+	 * this field, not the status, is the evidence the proxy is doing its job.
+	 */
+	readonly egressIp?: string | null
+	/** Why the address could not be obtained, when it could not. */
+	readonly egressIpError?: string | null
 }
 
 /** What the route answers: a body and the status to send it with. */
@@ -44,9 +57,29 @@ export function proxyProbeFailureStatus(result: ProxyProbeResult | null | undefi
 	return typeof status === "number" ? status : PROBE_FAILURE_FALLBACK_STATUS
 }
 
-/** Turn a probe result into the response the route sends. */
-export function proxyProbeAnswer(result: ProxyProbeResult | null | undefined): ProxyProbeAnswer {
-	if (result?.ok) return { status: 200, body: { ...result } }
+/**
+ * Turn a probe result into the response the route sends.
+ *
+ * The body is the probe's own fields plus one derived judgement: whether the reported
+ * egress address differs from the host's. That comparison is why the probe reports the
+ * address at all — a proxy whose traffic still leaves from the host's own IP has not done
+ * the one thing it was configured for, and the operator should not have to compare two
+ * addresses by eye to notice. `null` when either address is unknown, because "unchanged"
+ * is a claim that needs both.
+ */
+export function proxyProbeAnswer(
+	result: ProxyProbeResult | null | undefined,
+	hostIp?: string | null,
+): ProxyProbeAnswer {
+	if (result?.ok) {
+		return {
+			status: 200,
+			body: {
+				...result,
+				egressChanged: egressChanged(result.egressIp, hostIp),
+			},
+		}
+	}
 	return {
 		status: proxyProbeFailureStatus(result),
 		body: { ok: false, error: result?.error || PROBE_FAILURE_FALLBACK_MESSAGE },

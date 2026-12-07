@@ -11,6 +11,7 @@ import {
 } from "../providers/shared.ts"
 import { resolveOpenAICompatibleApiType } from "../services/provider.ts"
 import { buildClineHeaders } from "../shared/clineAuth.ts"
+import { applyCodebuddyChatHeaders } from "../shared/codebuddyHeaders.ts"
 import {
 	assertDeepAiCodeContextFits,
 	buildDeepAiCodeHeaders,
@@ -65,18 +66,12 @@ const HEADER_HOOKS = {
 	// from an official client" — the request never reaches the model.
 	// The same request WITH these headers passes channel verification and gets
 	// as far as the real rate limiter (429 / 6004).
-	codebuddyHeaders: (h) => {
-		// Fill in only what is missing. A caller (or the intl executor, which
-		// owns the same ids with its own casing rules) may already have set
-		// them; writing a second key that differs only in case would leave the
-		// gateway reading one and the test seeing the other.
-		const has = (name) => Object.keys(h).some((key) => key.toLowerCase() === name.toLowerCase())
-		const requestId = randomUUID()
-		if (!has("X-Request-ID")) h["X-Request-ID"] = requestId
-		if (!has("X-Conversation-ID")) h["X-Conversation-ID"] = randomUUID()
-		if (!has("X-Conversation-Request-ID")) h["X-Conversation-Request-ID"] = requestId
-		if (!has("X-Conversation-Message-ID")) h["X-Conversation-Message-ID"] = requestId
-	},
+	//
+	// The full family (conversation ids, trace pair, user id) lives in
+	// shared/codebuddyHeaders.ts: a real client sends all of it as one
+	// fingerprint, and splitting it across this hook and the intl executor is
+	// how the two lanes drifted apart before.
+	codebuddyHeaders: (h, c) => applyCodebuddyChatHeaders(h, c),
 	// Stable device_id from OAuth connection (CLIProxyAPI KimiTokenStorage.DeviceID)
 	kimiHeaders: (h, c) => Object.assign(h, buildKimiHeaders(c?.providerSpecificData?.deviceId)),
 	// DeepAI Code: the key rides Api-Key (applied by auth), and every call also

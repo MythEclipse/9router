@@ -1,5 +1,8 @@
 import { createHash, randomBytes } from "node:crypto"
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
+import { applyCodebuddyBodyDefaults, parseCodebuddyError } from "../shared/codebuddyChat.ts"
+import { applyCodebuddyChatHeaders } from "../shared/codebuddyHeaders.ts"
+import { CODEBUDDY_INTL_CLI_VERSION } from "../shared/codebuddyIdentity.ts"
 import { composeSystemPrompt } from "../shared/nativeSystemPrompt.ts"
 import { DefaultExecutor } from "./default.ts"
 
@@ -89,7 +92,7 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 	 *
 	 * plus the W3C/B3 trace family, which the client derives from the same
 	 * traceparent. Upstream keeps no history under the conversation id — a fresh
-	 * id per call is accepted (verified against the 5.8.4 capture), so no
+	 * id per call is accepted (verified against a live client capture), so no
 	 * cross-request session state is needed here.
 	 */
 	buildHeaders(credentials, stream = true, url, model, body = null) {
@@ -147,9 +150,6 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 		const existingMsgId = getHeaderValue("X-Conversation-Message-ID")
 		const msgId = existingMsgId ?? uuid7().replace(/-/g, "")
 
-		const trace = uuid7().replace(/-/g, "")
-		const span = randomBytes(8).toString("hex")
-
 		// Preserve the caller's key casing for plain-object headers; canonical
 		// uppercase for Headers objects or when no caller header existed.
 		const convKey = headerExists("X-Conversation-ID")
@@ -168,19 +168,18 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 		headers["X-Root-Request-ID"] = convReqId
 		headers["X-Request-ID"] = msgId
 
-		headers["X-Trace-ID"] = trace
-		headers["traceparent"] = `00-${trace}-${span}-01`
-		headers["b3"] = `${trace}-${span}-1`
-		headers["X-B3-TraceId"] = trace
-		headers["X-B3-SpanId"] = span
-		headers["X-B3-Sampled"] = "1"
+		// Trace family and user id are the same on both lanes, so they come from
+		// the shared builder rather than a second copy here. It derives the W3C
+		// traceparent, the B3 twin, baggage and X-User-Id, and leaves anything
+		// already set alone.
+		applyCodebuddyChatHeaders(headers, credentials)
 
 		return headers
 	}
 
 	transformRequest(model, body, stream, credentials) {
 		const transformed = super.transformRequest(model, body, stream, credentials)
-		transformed.stream = true
+		applyCodebuddyBodyDefaults(transformed, { cliVersion: CODEBUDDY_INTL_CLI_VERSION })
 
 		const eff = transformed.reasoning_effort
 		if (eff === "none" || eff === "off") {
@@ -225,35 +224,7 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 		return transformed
 	}
 	parseError(response, bodyText) {
-		if (bodyText) {
-			try {
-				const data = JSON.parse(bodyText)
-				const msg = data?.msg || data?.message || data?.error?.message || ""
-				if (data?.code === 6004 || /超出频率限制|frequency limit|限额/i.test(msg)) {
-					let resetsAtMs = null
-					const match = msg.match(/(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\s*UTC\+?([0-9:]+))?/i)
-					if (match) {
-						const dp = match[1]
-						const tp = match[2]
-						const tz = match[3]
-							? match[3].includes(":")
-								? match[3].startsWith("+")
-									? match[3]
-									: `+${match[3]}`
-								: `+${match[3].padStart(2, "0")}:00`
-							: "+08:00"
-						const dt = new Date(`${dp}T${tp}${tz}`)
-						if (!Number.isNaN(dt.getTime())) resetsAtMs = dt.getTime()
-					}
-					return {
-						status: 429,
-						message: msg || "CodeBuddy frequency limit (6004)",
-						resetsAtMs,
-					}
-				}
-			} catch {}
-		}
-		return super.parseError(response, bodyText)
+		return parseCodebuddyError(response, bodyText) || super.parseError(response, bodyText)
 	}
 }
 

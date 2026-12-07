@@ -1,4 +1,6 @@
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
+import { applyCodebuddyBodyDefaults, parseCodebuddyError } from "../shared/codebuddyChat.ts"
+import { CODEBUDDY_CN_CLI_VERSION } from "../shared/codebuddyIdentity.ts"
 import { composeSystemPrompt } from "../shared/nativeSystemPrompt.ts"
 import { DefaultExecutor } from "./default.ts"
 
@@ -18,7 +20,7 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 
 	transformRequest(model, body, stream, credentials) {
 		const transformed = super.transformRequest(model, body, stream, credentials)
-		transformed.stream = true
+		applyCodebuddyBodyDefaults(transformed, { cliVersion: CODEBUDDY_CN_CLI_VERSION })
 
 		// Tencent's filter rejects third-party CLI agent identities, so the system
 		// prompt is rebuilt from CodeBuddy's own captured prompt. Whatever the client
@@ -58,36 +60,9 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 		// filter and return an error (#2071).
 		return transformed
 	}
+
 	parseError(response, bodyText) {
-		if (bodyText) {
-			try {
-				const data = JSON.parse(bodyText)
-				const msg = data?.msg || data?.message || data?.error?.message || ""
-				if (data?.code === 6004 || /超出频率限制|frequency limit|限额/i.test(msg)) {
-					let resetsAtMs = null
-					const match = msg.match(/(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\s*UTC\+?([0-9:]+))?/i)
-					if (match) {
-						const dp = match[1]
-						const tp = match[2]
-						const tz = match[3]
-							? match[3].includes(":")
-								? match[3].startsWith("+")
-									? match[3]
-									: `+${match[3]}`
-								: `+${match[3].padStart(2, "0")}:00`
-							: "+08:00"
-						const dt = new Date(`${dp}T${tp}${tz}`)
-						if (!Number.isNaN(dt.getTime())) resetsAtMs = dt.getTime()
-					}
-					return {
-						status: 429,
-						message: msg || "CodeBuddy frequency limit (6004)",
-						resetsAtMs,
-					}
-				}
-			} catch {}
-		}
-		return super.parseError(response, bodyText)
+		return parseCodebuddyError(response, bodyText) || super.parseError(response, bodyText)
 	}
 }
 

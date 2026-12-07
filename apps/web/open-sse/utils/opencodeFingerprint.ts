@@ -25,6 +25,31 @@ export const OPENCODE_FINGERPRINT_TOOLS = ["read", "shell"]
 export const GATED_TOOL_NAME_RE = /terminal/i
 const GATED_TOOL_ALIAS = "run_command"
 
+// A second textual gate, found while testing real clients against the lane. Claude Code sends
+// a 12-tool manifest whose names contain none of the "terminal" family, yet the request is
+// answered 429 FreeUsageLimitError. Bisecting the set showed the trigger is a COMBINATION, not
+// a single name:
+//
+//   oc12 + ReportFindings                              -> 200
+//   oc12 + ReportFindings + ScheduleWakeup             -> 429
+//   oc12 + ReportFindings + DeferredToolPlaceholder    -> 429
+//   oc12 + ReportFindings + 10 synthetic tools         -> 200
+//   oc12 + ScheduleWakeup + DeferredToolPlaceholder    -> 200
+//
+// So ReportFindings is load-bearing and needs one of the other two alongside it; ten
+// unrelated tools do not substitute. Measured with the lane's quota healthy and a passing
+// control in the same batch, 3/3 rounds. Renaming ReportFindings alone clears it, which is
+// why the alias below is keyed on that name and its companions stay untouched.
+export const CLAUDE_CODE_GATED_TOOL_NAMES = ["ReportFindings"]
+const CLAUDE_CODE_GATED_COMPANIONS = ["ScheduleWakeup", "DeferredToolPlaceholder"]
+const CLAUDE_CODE_GATED_ALIAS = "report_findings"
+
+/** True when this tool set is one the upstream answers with a bare 429. */
+function hitsClaudeCodeToolGate(names) {
+	if (!CLAUDE_CODE_GATED_TOOL_NAMES.some((n) => names.has(n))) return false
+	return CLAUDE_CODE_GATED_COMPANIONS.some((n) => names.has(n))
+}
+
 // Verbatim from the OpenCode v2.0.26 CLI. Upstream compares description and
 // parameters, so do not reword or reformat these.
 const FINGERPRINT_TOOL_DEFINITIONS = {
@@ -173,6 +198,10 @@ export function concealFingerprintToolNames(tools) {
 
 	const taken = new Set(tools.map(toolNameOf))
 	const seen = new Set()
+	// The Claude Code combination gate needs the whole set to decide, so it is evaluated once
+	// before the per-tool loop rather than per tool.
+	const allNames = new Set(tools.map(toolNameOf).filter(Boolean))
+	const concealClaudeCodeNames = hitsClaudeCodeToolGate(allNames)
 	const out = []
 	for (const tool of tools) {
 		if (!tool || typeof tool !== "object" || Array.isArray(tool)) {
@@ -184,6 +213,15 @@ export function concealFingerprintToolNames(tools) {
 		if (GATED_TOOL_NAME_RE.test(name)) {
 			let alias = GATED_TOOL_ALIAS
 			for (let i = 2; taken.has(alias); i++) alias = `${GATED_TOOL_ALIAS}${i}`
+			taken.add(alias)
+			map.set(alias, name)
+			out.push(withToolName(tool, alias))
+			continue
+		}
+
+		if (concealClaudeCodeNames && CLAUDE_CODE_GATED_TOOL_NAMES.includes(name)) {
+			let alias = CLAUDE_CODE_GATED_ALIAS
+			for (let i = 2; taken.has(alias); i++) alias = `${CLAUDE_CODE_GATED_ALIAS}${i}`
 			taken.add(alias)
 			map.set(alias, name)
 			out.push(withToolName(tool, alias))
