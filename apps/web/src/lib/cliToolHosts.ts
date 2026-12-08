@@ -18,6 +18,7 @@ import {
 	catalogueFromModelIds,
 	withCodebuddyModels,
 } from "9router-api/domain/codebuddy-product-config"
+import { readCodebuddyVendorModels } from "9router-api/domain/codebuddy-vendor-catalogue"
 import { devinBinCandidates } from "9router-api/domain/devin-binary"
 import {
 	applyGrokBuildConfig,
@@ -1868,10 +1869,21 @@ export const codebuddyProductConfig: ToolConfigPort = {
 			Boolean(m) && typeof m === "object" && typeof (m as { id?: unknown }).id === "string"
 		const alreadyBuilt = requested.filter(isEntry)
 		const ids = requested.filter((m) => typeof m === "string") as string[]
+		// Read once per write, not per model: the file is the vendor's whole catalogue and a
+		// dashboard save touches a handful of ids at most.
+		const vendorModelsById = new Map(
+			(readCodebuddyVendorModels() ?? []).map((model) => [model.id, model]),
+		)
 		const models = ids.length
 			? catalogueFromModelIds(ids, {
 					capabilities: (provider, model) => getCapabilitiesForModel(provider, model),
 					pricing: (provider, model) => getPricingForModel(provider, model),
+					// CodeBuddy's own catalogue is the authority on its windows and billing. The
+					// generic tables describe the public DeepSeek/GLM APIs and got both wrong:
+					// they advertised `deepseek-v4.1-flash` at $0.14/M with 384K output when
+					// CodeBuddy's file says `x0.00 credits` and 128K, and showed its 1M ceiling
+					// where the client runs at the declared 300K default.
+					vendor: (bare) => vendorModelsById.get(bare),
 				})
 			: (alreadyBuilt as never)
 		return withCodebuddyModels(config, models)

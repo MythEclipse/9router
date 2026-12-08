@@ -965,6 +965,18 @@ const DEVIN_CLI_GPT_CAPS = {
 }
 
 /**
+ * Registry alias → provider id, for the override tables below.
+ *
+ * The tables key on the registry id, but a request can address a provider by its short
+ * registry alias. Only aliases that actually differ from the id are listed, each copied from
+ * that provider's registry file (`alias:` field) rather than guessed.
+ */
+const PROVIDER_CAPABILITY_ALIASES: Record<string, string> = {
+	cbai: "codebuddy-intl",
+	cbcn: "codebuddy-cn",
+}
+
+/**
  * Provider-specific capability overrides. Keyed by provider alias/id.
  */
 export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelCapabilities>>> = {
@@ -1185,28 +1197,31 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 		"gpt-5.5-medium": DEVIN_CLI_GPT_CAPS,
 		"gpt-5.5-low": DEVIN_CLI_GPT_CAPS,
 	},
-	// CodeBuddy.cn — authoritative per-model metadata from the gateway's model
-	// config (contextWindow=maxInputTokens, maxOutput=maxOutputTokens, vision=
-	// supportsImages). Every model reasons via OpenAI-style reasoning_effort
-	// (see registry thinkingFormat). For thinkingCanDisable use the server's
-	// reasoning.canDisableThinking flag — see the note in the codebuddy-cn block
-	// below; it is NOT the inverse of onlyReasoning.
+	// CodeBuddy speaks the unified OpenAI reasoning_effort shape, so every model needs
+	// `thinkingFormat: "openai"`. Without an entry here they fall through to the generic
+	// `*deepseek-v4*` pattern, which sets `thinkingFormat: "deepseek"` — the wrong body shape.
+	//
+	// Only shape flags live here: vision, reasoning, thinkingFormat, thinkingCanDisable. The
+	// context window and output limit are NOT declared, because CodeBuddy publishes those in
+	// its own product config and this table's copies had drifted from it — glm-5.2 was 131072
+	// output against the vendor's 48000, deepseek-v4.1-flash 393216 against 128000, glm-5.3
+	// 1000000 context against a 300000 default. Those numbers are read from the vendor file
+	// (domain/codebuddy-vendor-catalogue.ts) so there is one source and it cannot drift.
+	//
+	// `thinkingCanDisable` maps to the server's reasoning.canDisableThinking — it is NOT the
+	// inverse of onlyReasoning.
 	"codebuddy-cn": {
 		"glm-5.2": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: true,
-			contextWindow: 1000000,
-			maxOutput: 131072,
 		},
 		"glm-5.1": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 200000,
-			maxOutput: 48000,
 		},
 		"glm-5.0": { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 48000 },
 		// maxOutput 64000 per both the plugin-baked fallback and the live server
@@ -1217,38 +1232,28 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 512000,
-			maxOutput: 524288,
 		},
 		"kimi-k2.5": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 164000,
-			maxOutput: 32000,
 		},
 		"hy3-preview": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 192000,
-			maxOutput: 64000,
 		},
 		"deepseek-v4-flash": {
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 1000000,
-			maxOutput: 50000,
 		},
 		"deepseek-v3-2-volc": {
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 96000,
-			maxOutput: 32000,
 		},
 		// Per-model values mirror the server's product-config payload (the plugin
 		// fetches it from copilot.tencent.com; the `models[]` entries carry
@@ -1265,40 +1270,30 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 192000,
-			maxOutput: 64000,
 		},
 		"hy4-preview": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 1000000,
-			maxOutput: 64000,
 		},
 		"glm-5.3": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: true,
-			contextWindow: 1000000,
-			maxOutput: 131072,
 		},
 		"glm-5.3-flash": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: true,
-			contextWindow: 1000000,
-			maxOutput: 131072,
 		},
 		"kimi-k3-1": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: false,
-			contextWindow: 1000000,
-			maxOutput: 1048576,
 		},
 		// contextWindow is the server's contextWindow.defaultLength (300000), NOT
 		// maxInputTokens — k2.8 publishes supportedLengths [300000, 1000000] and the
@@ -1310,16 +1305,12 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: true,
-			contextWindow: 300000,
-			maxOutput: 131072,
 		},
 		"deepseek-v4-pro": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: true,
-			contextWindow: 1000000,
-			maxOutput: 393216,
 		},
 		// deepseek-v4.1-flash replaced v4-flash on the server list. The 2026-09-30
 		// snapshot raised maxOutput to 393216 (matching v4-pro) and changed the
@@ -1329,11 +1320,121 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			reasoning: true,
 			thinkingFormat: "openai",
 			thinkingCanDisable: true,
-			contextWindow: 1000000,
-			maxOutput: 393216,
 		},
 	},
-	// Poolside Laguna — OpenAI-compatible, all reasoning-capable (32K max output).	// Ollama Cloud — the generic *deepseek-v4* pattern misses the vision badge
+	"codebuddy-intl": {
+		"glm-5.2": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: true,
+		},
+		"glm-5.1": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		"glm-5.0": { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 48000 },
+		// maxOutput 64000 per both the plugin-baked fallback and the live server
+		// table (the old 38000 had no source and truncated output).
+		"glm-4.7": { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 48000 },
+		"minimax-m3": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		"kimi-k2.5": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		"hy3-preview": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		"deepseek-v4-flash": {
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		"deepseek-v3-2-volc": {
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		// Per-model values mirror the server's product-config payload (the plugin
+		// fetches it from copilot.tencent.com; the `models[]` entries carry
+		// maxInputTokens/maxOutputTokens/supportsImages). contextWindow =
+		// maxInputTokens, maxOutput = maxOutputTokens. Where the server and the
+		// plugin-baked fallback disagree, the server table wins.
+		// ⚠️ thinkingCanDisable maps to the server's reasoning.canDisableThinking —
+		// it is NOT the inverse of onlyReasoning. onlyReasoning means "thinking is
+		// on by default"; canDisableThinking means "it CAN be turned off". glm-5.3
+		// and glm-5.3-flash are onlyReasoning:true BUT canDisableThinking:true, so
+		// their thinking is switchable; the hy* models are forced always-on.
+		hy3: {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		"hy4-preview": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		"glm-5.3": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: true,
+		},
+		"glm-5.3-flash": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: true,
+		},
+		"kimi-k3-1": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: false,
+		},
+		// contextWindow is the server's contextWindow.defaultLength (300000), NOT
+		// maxInputTokens — k2.8 publishes supportedLengths [300000, 1000000] and the
+		// gateway only gives 1M when the request opts in (this executor never does).
+		// Using 1000000 here would let the capacity adapter budget history for a
+		// window the model doesn't actually have.
+		"kimi-k2.8-preview": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: true,
+		},
+		"deepseek-v4-pro": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: true,
+		},
+		// deepseek-v4.1-flash replaced v4-flash on the server list. The 2026-09-30
+		// snapshot raised maxOutput to 393216 (matching v4-pro) and changed the
+		// published efforts from low/high/xhigh to low/high/max.
+		"deepseek-v4.1-flash": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			thinkingCanDisable: true,
+		},
+	},
+	// Ollama Cloud — the generic *deepseek-v4* pattern misses the vision badge
 	// the library page publishes for this model (text+image in, 1M context).
 	// ponytail: thinkingFormat stays "deepseek" to preserve today's body shape;
 	// Ollama's native toggle is the top-level `think` field (bool or
@@ -2529,9 +2630,18 @@ export function getCapabilitiesForModel(
 
 	// 1. Provider-specific override
 	if (provider) {
-		const providerCaps = PROVIDER_CAPABILITIES[provider]
-		if (providerCaps?.[model]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[model] }
-		if (providerCaps?.[baseModel]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] }
+		// A provider can be addressed by its registry alias (`cbai`) or its id
+		// (`codebuddy-intl`), and the override tables key on the id. Trying only the id meant
+		// `cbai/deepseek-v4.1-flash` missed this table entirely and fell through to the generic
+		// `*deepseek-v4*` pattern, which set thinkingFormat "deepseek" and a 1M window for a
+		// model CodeBuddy runs at 300K. Both spellings resolve to the same entry.
+		const providerAlias = PROVIDER_CAPABILITY_ALIASES[provider]
+		const candidates = providerAlias ? [provider, providerAlias] : [provider]
+		for (const key of candidates) {
+			const providerCaps = PROVIDER_CAPABILITIES[key]
+			if (providerCaps?.[model]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[model] }
+			if (providerCaps?.[baseModel]) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] }
+		}
 	}
 
 	// 2. Canonical exact, then catalog overlay so provider-scoped models.dev

@@ -18,6 +18,7 @@
  * column — the one place the operator looks. `description` is left to the caller.
  */
 import type { ModelPricing } from "@9router/pricing"
+import type { CodebuddyVendorModel } from "./codebuddy-vendor-catalogue"
 
 /** One entry of CodeBuddy's `models` array, as far as the picker reads it. */
 export interface CodebuddyModelEntry {
@@ -42,6 +43,15 @@ export interface CatalogueModel {
 	readonly capabilities?: Record<string, unknown>
 	readonly pricing?: ModelPricing | null
 	readonly isFree?: boolean
+	/**
+	 * The vendor's own cost text, when the vendor is the authority on its pricing.
+	 *
+	 * CodeBuddy publishes a `credits` string per model in its product config, and that string
+	 * is what its picker renders. Where it exists it replaces a resolved rate: the generic
+	 * pricing tables describe the public model APIs, not CodeBuddy's billing, and quoted a
+	 * model it gives away free as $0.14/M.
+	 */
+	readonly vendorCredits?: string
 	/** Set for combos, whose cost depends on the member the fallback chain picks. */
 	readonly pricingVaries?: boolean
 }
@@ -66,10 +76,16 @@ export const CODEBUDDY_DEFAULT_MAX_OUTPUT = 24_000
  */
 export function formatCredits(
 	pricing: ModelPricing | null | undefined,
-	options: { varies?: boolean } = {},
+	options: { varies?: boolean; vendorCredits?: string } = {},
 ): string {
 	// A combo has no single rate; saying "varies" is true, where a number would be a guess.
 	if (options.varies) return "varies by model"
+	// The vendor's own text wins where it exists. It is the only statement of what this
+	// vendor actually bills, and the generic tables describe the public model API instead —
+	// they priced `deepseek-v4.1-flash` at $0.14/M when CodeBuddy gives it away.
+	if (typeof options.vendorCredits === "string" && options.vendorCredits.trim()) {
+		return options.vendorCredits.trim()
+	}
 	if (!pricing) return "unknown"
 	const { input, output } = pricing
 	if (input === 0 && output === 0) return "FREE"
@@ -101,7 +117,10 @@ export function toCodebuddyEntry(
 	return {
 		id: model.id,
 		name: model.name || model.id,
-		credits: formatCredits(model.pricing, { varies: model.pricingVaries }),
+		credits: formatCredits(model.pricing, {
+			varies: model.pricingVaries,
+			vendorCredits: model.vendorCredits,
+		}),
 		maxInputTokens,
 		maxOutputTokens,
 		supportsToolCall: caps.tools !== false,
@@ -135,6 +154,17 @@ export function catalogueFromModelIds(
 	deps: {
 		readonly capabilities: (provider: string, model: string) => Record<string, unknown> | undefined
 		readonly pricing: (provider: string, model: string) => ModelPricing | null | undefined
+		/**
+		 * CodeBuddy's own catalogue, keyed by bare model id.
+		 *
+		 * When an id is present here, its window and cost text replace whatever the generic
+		 * tables resolved. Those tables describe the public DeepSeek/GLM APIs, not what
+		 * CodeBuddy charges or allows — measured 2026-12-08, they quoted
+		 * `deepseek-v4.1-flash` at $0.14/M with 384K output where CodeBuddy's file says
+		 * `x0.00 credits` and 128K, and reported its 1M ceiling where the client actually
+		 * runs at the declared 300K default.
+		 */
+		readonly vendor?: (bareModelId: string) => CodebuddyVendorModel | undefined
 	},
 ): CodebuddyModelEntry[] {
 	const seen = new Set<string>()
@@ -149,10 +179,31 @@ export function catalogueFromModelIds(
 		// key on. An id with no slash is used whole, matching how the gateway routes it.
 		const slash = id.indexOf("/")
 		const provider = slash > 0 ? id.slice(0, slash) : id
+		const bare = slash > 0 ? id.slice(slash + 1) : id
 		const caps = deps.capabilities(provider, id) ?? {}
 		// A combo has no single rate — the fallback chain decides — so it is flagged rather
 		// than priced from whichever member happened to match first.
 		const isCombo = provider === "combo"
+		const vendorModel = isCombo ? undefined : deps.vendor?.(bare)
+
+		if (vendorModel) {
+			models.push({
+				id,
+				name: vendorModel.name,
+				contextLength: vendorModel.effectiveContextWindow || undefined,
+				maxOutput: vendorModel.maxOutputTokens || undefined,
+				capabilities: {
+					...caps,
+					tools: vendorModel.supportsToolCall,
+					vision: vendorModel.supportsImages,
+					reasoning: vendorModel.supportsReasoning,
+				},
+				pricing: null,
+				vendorCredits: vendorModel.credits,
+			})
+			continue
+		}
+
 		models.push({
 			id,
 			contextLength: typeof caps.contextWindow === "number" ? caps.contextWindow : undefined,

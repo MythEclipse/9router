@@ -1,4 +1,5 @@
-import { getPricingForModel, type ModelPricing } from "@9router/pricing"
+import { getPricingForModel, type ModelPricing, ZERO_PRICING } from "@9router/pricing"
+import { readCodebuddyVendorModels } from "9router-api/domain/codebuddy-vendor-catalogue"
 import { getModelKind, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from "@/shared/constants/models"
 import { resolveModelDisplayName } from "@/shared/utils/modelDisplayName"
 
@@ -238,6 +239,15 @@ const INTERNAL_MODELS_FETCH_HEADER = "x-9r-internal-models-fetch"
 
 // LLM kind sentinel - combos/models with no explicit kind default to LLM
 const LLM_KIND = "llm"
+
+/**
+ * Providers whose billing is stated by their own product config, not by our pricing tables.
+ *
+ * Both CodeBuddy hosts publish a `credits` string per model, and that string is what their
+ * pickers render. The generic tables describe the public DeepSeek/GLM APIs, so they quoted
+ * `deepseek-v4.1-flash` at $0.14/M where CodeBuddy gives it away free.
+ */
+const CODEBUDDY_PROVIDER_ALIASES = new Set(["cbai", "codebuddy-intl", "codebuddy-cn"])
 
 // Map per-model `type` field (in PROVIDER_MODELS) to service kind.
 // Models without `type` are treated as LLM.
@@ -906,6 +916,24 @@ export async function buildModelsList(kindFilter: string[], options: BuildModels
 	// connected providers, static fallbacks and live catalogues all report the same way.
 	// `owned_by` is the provider alias the entry was published under, which is what the
 	// pricing tables key on; the id keeps its `alias/model` form for the pattern tables.
+	// CodeBuddy publishes what it charges per model in its product config, and that file is
+	// the only statement of its own billing — the generic tables describe the public
+	// DeepSeek/GLM APIs instead. Read once per request, lazily: every other provider's
+	// listing never touches this file.
+	let vendorCatalogue: Map<string, string> | null | undefined
+	const vendorCreditsFor = (provider: string | null, modelId: string): string | undefined => {
+		if (!provider || !CODEBUDDY_PROVIDER_ALIASES.has(provider)) return undefined
+		if (vendorCatalogue === undefined) {
+			const models = readCodebuddyVendorModels()
+			vendorCatalogue = models
+				? new Map(models.filter((m) => m.credits).map((m) => [m.id, m.credits]))
+				: null
+		}
+		if (!vendorCatalogue) return undefined
+		const bare = modelId.includes("/") ? modelId.split("/").pop() : modelId
+		return bare ? vendorCatalogue.get(bare) : undefined
+	}
+
 	const withPricing = dedupedModels.map((model) => {
 		const provider = typeof model.owned_by === "string" ? model.owned_by : null
 		// A combo routes to whichever member the fallback chain picks, so it has no single
@@ -913,6 +941,19 @@ export async function buildModelsList(kindFilter: string[], options: BuildModels
 		// wrong for every member — worse than saying the cost varies.
 		if (provider === "combo") {
 			return { ...model, pricing: null, is_free: false, pricing_varies: true }
+		}
+		// A vendor that publishes its own billing is the authority on it. The generic tables
+		// describe the public model API, not this vendor's plan: they priced CodeBuddy's
+		// `deepseek-v4.1-flash` at $0.14/M where its own product config says it is free.
+		const vendorCredits = vendorCreditsFor(provider, model.id)
+		if (vendorCredits !== undefined) {
+			const isFree = /\bx?0(?:\.0+)?\s*credits?\b/i.test(vendorCredits)
+			return {
+				...model,
+				pricing: isFree ? { ...ZERO_PRICING } : null,
+				is_free: isFree,
+				vendor_credits: vendorCredits,
+			}
 		}
 		const pricing = getPricingForModel(provider, model.id)
 		// A rate of zero on both directions is the catalog's way of saying "bills nothing".
