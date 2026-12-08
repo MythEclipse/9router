@@ -38,8 +38,8 @@ import {
 } from "9router-api/domain/omp-models-yml"
 import { parseTOML, stringifyTOML } from "confbox"
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities"
-import { getThinkingLevels } from "open-sse/providers/thinkingLevels"
 import { resolveCliApiKey } from "@/app/api/cli-tools/resolveApiKey"
+import { resolveThinkingLevels } from "@/lib/thinkingLevelsHost"
 import { PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models"
 import { ALIAS_TO_ID } from "@/shared/constants/providers"
 import { resolveModelDisplayName } from "@/shared/utils/modelDisplayName"
@@ -756,7 +756,7 @@ const buildEffortVariants = (fullModelId: string) => {
 	const slash = fullModelId.indexOf("/")
 	if (slash <= 0) return null
 	const alias = fullModelId.slice(0, slash)
-	const levels = getThinkingLevels(
+	const levels = resolveThinkingLevels(
 		(ALIAS_TO_PROVIDER_ID as Record<string, string>)[alias] || alias,
 		fullModelId.slice(slash + 1),
 	)

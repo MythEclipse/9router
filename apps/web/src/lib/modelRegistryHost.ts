@@ -27,12 +27,12 @@ import {
 	getCapabilitiesForModel,
 } from "open-sse/providers/capabilities"
 import { CATALOG_FILE } from "open-sse/providers/catalogOverride"
-import { getThinkingLevels } from "open-sse/providers/thinkingLevels"
 import { resolveProviderAlias } from "open-sse/services/model"
 import { pingModelByKind } from "@/app/api/models/test/ping"
 import { fetchSuggestedModelsServer, onlyFree } from "@/app/api/providers/suggested-models/filters"
 import { disableModels, enableModels, getDisabledModels } from "@/lib/disabledModelsDb"
 import { getSyncState, syncModelCatalog } from "@/lib/modelCatalog/sync"
+import { resolveThinkingLevels } from "@/lib/thinkingLevelsHost"
 import {
 	addCustomModel,
 	createProviderNode,
@@ -144,7 +144,7 @@ export const catalogueHost: CatalogueHost = {
 		)
 	},
 	capabilities: (provider, model) => getCapabilitiesForModel(provider, model),
-	thinkingLevels: (provider, model) => getThinkingLevels(provider, model),
+	thinkingLevels: (provider, model) => resolveThinkingLevels(provider, model),
 	providerIdOf: (alias) => ALIAS_TO_ID[alias] || getProviderAlias(alias) || alias,
 	aggregateCombo: (members, byName, contextWindow) =>
 		aggregateComboCapabilities(members, byName, null, 0, contextWindow),

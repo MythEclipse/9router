@@ -1,4 +1,9 @@
 import { createHash, randomBytes } from "node:crypto"
+import {
+	bareCodebuddyModelId,
+	clampCodebuddyEffort,
+	readCodebuddyThinkingDeclarations,
+} from "9router-api/domain/codebuddy-thinking"
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
 import { applyCodebuddyBodyDefaults, parseCodebuddyError } from "../shared/codebuddyChat.ts"
 import { applyCodebuddyChatHeaders } from "../shared/codebuddyHeaders.ts"
@@ -181,11 +186,23 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 		const transformed = super.transformRequest(model, body, stream, credentials)
 		applyCodebuddyBodyDefaults(transformed, { cliVersion: CODEBUDDY_INTL_CLI_VERSION })
 
+		// CodeBuddy surfaces reasoning only when the request carries reasoning_effort plus
+		// reasoning_summary. The summary value and the honoured effort set come from the
+		// model's own contract in CodeBuddy's product config — an effort outside
+		// `supportedEfforts` is clamped upstream without saying so, so clamp here instead.
+		const declaration = readCodebuddyThinkingDeclarations()?.get(bareCodebuddyModelId(model)) ?? null
 		const eff = transformed.reasoning_effort
 		if (eff === "none" || eff === "off") {
-			delete transformed.reasoning_effort
+			delete transformed.reasoning_effort // CodeBuddy has no "none" effort - omit it
 		} else if (eff) {
-			transformed.reasoning_summary = "auto"
+			// Clamp here, using the model's declared set. CodeBuddy rewrites an unsupported
+			// effort upstream without saying so, so a request for "max" would run at "high"
+			// and the caller would never learn. Clamping on this side keeps what was sent and
+			// what ran in agreement.
+			transformed.reasoning_effort = clampCodebuddyEffort(eff, declaration)
+			// `reasoning_summary` is what makes CodeBuddy emit the reasoning text at all; its
+			// value is the model's own declared summary mode, defaulting to "auto".
+			transformed.reasoning_summary = declaration?.summary || "auto"
 		}
 
 		// CodeBuddy rejects plain OpenAI shape (11101 invalid request): needs a

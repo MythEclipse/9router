@@ -594,6 +594,11 @@ export function applyThinking(targetFormat, model, body, provider = null, intent
 	if (!cfg) return body
 
 	const fmt = resolveFormat(targetFormat, cleanModel, provider)
+	// A provider that publishes its own effort set is the authority on what it will honour.
+	// CodeBuddy declares `reasoning.supportedEfforts` per model, and the static table had
+	// drifted from it on 11 of 16 models, so an effort outside that set would be sent and then
+	// silently clamped upstream — the request would say "max" and run at "high". Reading the
+	// declaration here makes the clamp happen on our side, where the level is visible.
 	const supportedLevels = getThinkingLevels(provider, cleanModel)
 	// Anthropic's `display` (summarized | omitted) decides whether thinking text
 	// comes back at all; keep what the client asked for instead of resetting it.

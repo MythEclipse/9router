@@ -110,11 +110,14 @@ const PATTERN_THINKING = [
 	// DeepSeek v4.* (Alibaba MaaS, probed live): effort low|medium|high|xhigh|max
 	// all 200 via output_config.effort; "none" is a 400 on the anthropic route
 	// (disable thinking instead). none kept for the picker = disable.
-	// ⚠️ The codebuddy-cn exact ids below MUST stay above this unqualified glob —
-	// PATTERN_THINKING is first-match-wins, so a later provider-qualified entry
-	// would never fire for dotted ids like deepseek-v4.1-flash.
-	{ provider: "codebuddy-cn", pattern: "deepseek-v4-pro", levels: ["low", "high", "xhigh"] },
-	{ provider: "codebuddy-cn", pattern: "deepseek-v4.1-flash", levels: ["low", "high", "max"] },
+	// ⚠️ CodeBuddy's per-model effort sets are NOT listed here. It publishes
+	// `reasoning.supportedEfforts` per model in its product config, and these hand-written
+	// copies had drifted from it on 11 of 16 models (glm-5.2 offered minimal/low/medium that
+	// the gateway clamps away, hy4-preview offered five levels where it declares one,
+	// gpt-5.5 was switchable when it is not). Server callers read that file and pass the
+	// declaration to getThinkingLevels; the dashboard receives the same set as
+	// `thinking_levels` on its catalogue row. Models the file does not list (glm-5.1,
+	// minimax-m3, kimi-k3-1, deepseek-v4-pro) fall through to the format default below.
 	// OpenCode free deepseek-v4.1-flash-free serves exactly low|high|max — pinned
 	// ahead of the *deepseek-v4.* catch-all so its declared set wins. Matches both
 	// the bare id and the oc/ prefixed id chatCore hands in, including the
@@ -128,21 +131,6 @@ const PATTERN_THINKING = [
 	},
 	{ provider: "ocz", pattern: "*deepseek-v4.1-flash-free*", levels: ["low", "high", "max"] },
 	{ pattern: "*deepseek-v4.*", levels: ["none", "low", "medium", "high", "xhigh", "max"] },
-	// codebuddy-cn per-model effort sets — the server's product-config payload
-	// publishes `reasoning.supportedEfforts` per model. NOTE: the chat endpoint
-	// accepts any level you send (probed none/minimal/low/medium/high/xhigh/max
-	// → all 200), but values outside a model's supportedEfforts are silently
-	// clamped, so the declared set stays authoritative for the picker. Models
-	// that publish no supportedEfforts (glm-5.1 / kimi-k3-1 / minimax-m3)
-	// fall through to the openai format default.
-	{ provider: "codebuddy-cn", pattern: "glm-5.3", levels: ["low", "high", "max"] },
-	{ provider: "codebuddy-cn", pattern: "glm-5.3-flash", levels: ["low", "high", "max"] },
-	{ provider: "codebuddy-cn", pattern: "glm-5.2", levels: ["high", "xhigh"] },
-	{ provider: "codebuddy-cn", pattern: "kimi-k2.8-preview", levels: ["low", "medium", "high"] },
-	{ provider: "codebuddy-cn", pattern: "hy3", levels: ["low", "high"] },
-	{ provider: "codebuddy-cn", pattern: "hy4-preview", levels: ["high"] },
-	// codebuddy-intl rides the same gateway catalog, so its deepseek levels match.
-	{ provider: "codebuddy-intl", pattern: "deepseek-v4*", levels: ["low", "high", "xhigh"] },
 	// MiniMax Code (mcode) — adaptive effort via output_config.effort. M3.1
 	// always thinks (no none); M3 is switchable with none/high only, per the
 	// magpie static catalog. M2.7 pair falls through to the claude-adaptive
@@ -161,13 +149,82 @@ const PATTERN_THINKING = [
 	{ provider: "minimax-code-global", pattern: "MiniMax-M3", levels: ["none", "high"] },
 ]
 
+/**
+ * A provider's published thinking contract for one model.
+ *
+ * Mirrors `capabilities.ts`'s `setCatalogSource` pattern: this module is bundled into the
+ * browser (the dashboard imports it), so it must stay free of `node:fs`. The server installs
+ * the reader and passes a map in; the client gets the same values as `thinking_levels` on its
+ * catalogue rows instead.
+ */
+export interface ThinkingContract {
+	readonly supportedEfforts?: readonly string[]
+	readonly canDisableThinking?: boolean
+	/** A pinned effort, for models that declare one instead of a set. */
+	readonly fixedEffort?: string | null
+}
+
+let thinkingContracts: Map<string, ThinkingContract> | null = null
+let thinkingContractProviders: Set<string> = new Set()
+
+/**
+ * Install the map of published contracts (server only).
+ *
+ * `providers` limits which providers the map applies to. Without it the lookup is by bare model
+ * id alone, so a `glm-5.2` served by a different provider would inherit CodeBuddy's contract —
+ * the same id can be a different model with a different effort set elsewhere.
+ */
+export function setThinkingContracts(
+	contracts: Map<string, ThinkingContract> | null,
+	providers: Iterable<string> = [],
+): void {
+	thinkingContracts = contracts
+	thinkingContractProviders = new Set(providers)
+}
+
+/** A model's published contract, or null when its provider publishes none. */
+export function publishedThinkingContract(
+	provider: string,
+	model: string,
+): ThinkingContract | null {
+	if (!thinkingContracts) return null
+	if (!thinkingContractProviders.has(String(provider || ""))) return null
+	const bare = String(model || "")
+		.split("/")
+		.pop()
+	return (bare && thinkingContracts.get(bare)) || null
+}
+
 // Returns valid thinking levels for a model, or null when the model has no reasoning.
-export function getThinkingLevels(provider, model) {
+//
+// `declaration` lets a caller pass the model's own published thinking contract. CodeBuddy
+// ships one per model in its product config, and the hand-written entries below had drifted
+// from it — glm-5.2 offered minimal/low/medium that CodeBuddy clamps away, hy4-preview offered
+// five levels where CodeBuddy declares exactly one. Server callers install that contract with
+// setThinkingContracts; the dashboard is a client component and cannot touch the filesystem, so
+// it receives the same set as `thinking_levels` on the catalogue row instead.
+export function getThinkingLevels(provider, model, declaration = null) {
+	// Fall back to an installed contract when the caller did not pass one, so the server path
+	// (which installs the map once) gets vendor values without threading it through every call.
+	if (!declaration) declaration = publishedThinkingContract(provider, model)
 	// "ag" is the Antigravity alias; normalize once so provider-scoped pattern entries match either spelling.
 	const normalizedProvider = provider === "ag" ? "antigravity" : provider
 	if (normalizedProvider === "kiro" && resolveKiroEffortPath(model) === null) return null
 	const caps = getCapabilitiesForModel(normalizedProvider, model)
 	if (!caps.reasoning) return null
+	// A published contract is the authority: it is the set the gateway will actually honour,
+	// and the gateway is the one clamping. "none" is offered only when thinking can be
+	// switched off — the same rule the format tables get applied below.
+	if (declaration?.supportedEfforts?.length) {
+		const levels = [...declaration.supportedEfforts]
+		if (declaration.canDisableThinking !== false) levels.unshift("none")
+		return levels
+	}
+	// A model that pins one effort (`{ effort: "high" }`) declares no selectable set, and
+	// CodeBuddy will run it at that effort whatever the client asks. Returning null hides the
+	// picker, which is the honest rendering: there is nothing to choose. Falling through to the
+	// table here would offer five levels that are all silently replaced upstream.
+	if (declaration?.fixedEffort) return null
 	const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "")
 	const modelLevels =
 		normalizedProvider === "codex"

@@ -11,7 +11,6 @@ import {
 	capabilitiesFromServiceKind,
 	getCapabilitiesForModel,
 } from "open-sse/providers/capabilities"
-import { getThinkingLevels } from "open-sse/providers/thinkingLevels"
 import { resolveClineModels, resolveClinepassModels } from "open-sse/services/clinepassModels"
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels"
 import { resolveCopilotModels } from "open-sse/services/copilotModels"
@@ -31,6 +30,7 @@ import {
 	getStudioModels,
 } from "@/lib/localDb"
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy"
+import { resolveThinkingLevels } from "@/lib/thinkingLevelsHost"
 import {
 	AI_PROVIDERS,
 	FREE_PROVIDERS,
@@ -821,7 +821,7 @@ export async function buildModelsList(kindFilter: string[], options: BuildModels
 					// Selectable reasoning levels (the set the dashboard picker shows) so clients
 					// can build their effort selector from the gateway instead of keeping a
 					// per-model table. Omitted when the model has no reasoning.
-					const thinkingLevels = getThinkingLevels(providerId, modelId)
+					const thinkingLevels = resolveThinkingLevels(providerId, modelId)
 					if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0)
 						model.thinking_levels = thinkingLevels
 				}

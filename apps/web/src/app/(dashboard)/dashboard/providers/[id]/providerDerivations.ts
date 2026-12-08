@@ -9,6 +9,28 @@
 type ThinkingLevelsOf = (providerId: string, modelId: string) => string[] | null | undefined
 
 /**
+ * Levels for a model, preferring the set the server resolved for it.
+ *
+ * `GET /api/providers/[id]/models` sends `thinking_levels` per row, computed where the vendor's
+ * own contract can be read. CodeBuddy publishes `reasoning.supportedEfforts` in its product
+ * config and the static tables had drifted from it on 11 of 16 models, so trusting the local
+ * table here would offer levels the gateway clamps away (`minimal` on glm-5.2) and hide ones it
+ * serves (`max` on gpt-5.6-sol). A row without the field — a static model, or a provider that
+ * publishes nothing — falls back to the local tables, which is what it did before.
+ */
+export function levelsForModel(
+	model: { id: string; thinking_levels?: unknown } | null | undefined,
+	providerId: string,
+	getThinkingLevels: ThinkingLevelsOf,
+): string[] | null | undefined {
+	const published = model?.thinking_levels
+	if (Array.isArray(published) && published.length > 0) {
+		return published.filter((level): level is string => typeof level === "string")
+	}
+	return model?.id ? getThinkingLevels(providerId, model.id) : null
+}
+
+/**
  * The `(level)` suffix to append to a model id, or null when there is none.
  *
  * `auto` means "let the router choose", so it never produces a suffix even though
@@ -20,9 +42,13 @@ export function resolveThinkingSuffix(
 	thinkingMode: string | null | undefined,
 	providerId: string,
 	getThinkingLevels: ThinkingLevelsOf,
+	publishedLevels?: unknown,
 ): string | null {
 	if (!thinkingMode || thinkingMode === "auto") return null
-	const levels = getThinkingLevels(providerId, modelId)
+	const levels =
+		Array.isArray(publishedLevels) && publishedLevels.length > 0
+			? (publishedLevels as string[])
+			: getThinkingLevels(providerId, modelId)
 	return levels && levels.includes(thinkingMode) ? thinkingMode : null
 }
 
@@ -34,8 +60,8 @@ export interface CustomModelEntry {
 }
 
 export interface ThinkingLevelSource {
-	/** The catalog models for this provider. */
-	models: Array<{ id: string }>
+	/** The catalog models for this provider, with the levels the server resolved for each. */
+	models: Array<{ id: string; thinking_levels?: unknown }>
 	/** Models from the free-tier catalog, unioned in. */
 	freeModels?: Array<{ id: string }>
 	/** Every custom model across providers; filtered here by alias and kind. */
@@ -60,10 +86,16 @@ export function providerThinkingLevels(
 	const set = new Set<string>()
 	const seen = new Set<string>()
 
-	const addLevels = (modelId: string | undefined) => {
+	const addLevels = (modelId: string | undefined, published?: unknown) => {
 		if (!modelId || seen.has(modelId)) return
 		seen.add(modelId)
-		const levels = getThinkingLevels(providerId, modelId)
+		// The row's server-resolved set wins; a model with no published set uses the local
+		// tables. CodeBuddy publishes per-model efforts, so without this the picker's union
+		// would include levels no model on that provider actually serves.
+		const levels =
+			Array.isArray(published) && published.length > 0
+				? (published as string[])
+				: getThinkingLevels(providerId, modelId)
 		if (levels) {
 			for (const level of levels) {
 				if (level !== "none") set.add(level)
@@ -71,7 +103,9 @@ export function providerThinkingLevels(
 		}
 	}
 
-	for (const model of source.models || []) addLevels(model.id)
+	for (const model of source.models || []) {
+		addLevels(model.id, (model as { thinking_levels?: unknown }).thinking_levels)
+	}
 	for (const model of source.freeModels || []) addLevels(model.id)
 	for (const entry of source.customModels || []) {
 		if (entry.providerAlias !== source.storageAlias) continue

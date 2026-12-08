@@ -1,3 +1,8 @@
+import {
+	bareCodebuddyModelId,
+	clampCodebuddyEffort,
+	readCodebuddyThinkingDeclarations,
+} from "9router-api/domain/codebuddy-thinking"
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
 import { applyCodebuddyBodyDefaults, parseCodebuddyError } from "../shared/codebuddyChat.ts"
 import { CODEBUDDY_CN_CLI_VERSION } from "../shared/codebuddyIdentity.ts"
@@ -44,16 +49,28 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 		}
 
 		// CodeBuddy only surfaces model reasoning when the request carries the CLI's
-		// OpenAI-style params: reasoning_effort + reasoning_summary:"auto". 9router's
-		// thinking pipeline sets reasoning_effort only when the client asks, and never
-		// sets reasoning_summary - so reasoning never shows. Mirror the CLI here.
+		// OpenAI-style params: reasoning_effort + reasoning_summary. 9router's thinking
+		// pipeline sets reasoning_effort only when the client asks, and never sets
+		// reasoning_summary - so reasoning never shows. Mirror the CLI here.
+		//
+		// The value comes from the model's own contract, not a literal: CodeBuddy declares
+		// `reasoning.summary` per model in its product config ("auto" on every model that
+		// declares it), and it also declares which efforts it honours. An effort outside
+		// `supportedEfforts` is clamped upstream without saying so, so it is clamped here
+		// where the caller can see it.
+		const declaration = readCodebuddyThinkingDeclarations()?.get(bareCodebuddyModelId(model)) ?? null
 		const eff = transformed.reasoning_effort
 		if (eff === "none" || eff === "off") {
-			delete transformed.reasoning_effort // gateway has no "none" - just omit
+			delete transformed.reasoning_effort // CodeBuddy has no "none" effort - omit it
 		} else if (eff) {
-			// Client explicitly asked for reasoning - mirror the CLI's reasoning_summary
-			// so CodeBuddy surfaces the model's reasoning.
-			transformed.reasoning_summary = "auto"
+			// Clamp here, using the model's declared set. CodeBuddy rewrites an unsupported
+			// effort upstream without saying so, so a request for "max" would run at "high"
+			// and the caller would never learn. Clamping on this side keeps what was sent and
+			// what ran in agreement.
+			transformed.reasoning_effort = clampCodebuddyEffort(eff, declaration)
+			// `reasoning_summary` is what makes CodeBuddy emit the reasoning text at all; its
+			// value is the model's own declared summary mode, defaulting to "auto".
+			transformed.reasoning_summary = declaration?.summary || "auto"
 		}
 		// No reasoning requested: leave both unset. Forcing reasoning_effort:"medium"
 		// + reasoning_summary on plain requests makes CodeBuddy trip its content

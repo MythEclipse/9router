@@ -260,8 +260,16 @@ export default function ProviderDetailPage() {
 					? "PAT"
 					: "API Key"
 	// Resolve suffix "(level)" for a model when a thinking level is picked and the model supports it.
+	// The row's own `thinking_levels` (resolved server-side from the provider's published
+	// contract) wins over the local table, so a level the upstream would clamp is not written.
 	const resolveThinkingSuffix = (modelId) =>
-		resolveThinkingSuffixOf(modelId, thinkingMode, providerId, getThinkingLevels)
+		resolveThinkingSuffixOf(
+			modelId,
+			thinkingMode,
+			providerId,
+			getThinkingLevels,
+			models.find((m) => m.id === modelId)?.thinking_levels,
+		)
 	const providerStorageAlias = isCompatible ? providerId : providerAlias
 	// Studio names replace the model they point at: those models leave the list below.
 	const studioTargetIndex = buildStudioTargetIndex(studioModels)

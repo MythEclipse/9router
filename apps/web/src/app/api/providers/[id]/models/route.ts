@@ -14,9 +14,9 @@
 import { getSessionContext } from "@9router/auth/dashboardPermissions"
 import { NextResponse } from "next/server"
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities"
-import { getThinkingLevels } from "open-sse/providers/thinkingLevels"
 import { createApiClient, sessionClaimsOf } from "@/lib/orpcClient"
 import { failed } from "@/lib/routeErrors"
+import { resolveThinkingLevels } from "@/lib/thinkingLevelsHost"
 import { getUseCases } from "@/lib/useCases"
 
 export const dynamic = "force-dynamic"
@@ -37,7 +37,7 @@ function withModelCapabilities(provider: string, models: unknown[]): unknown[] {
 		const id = row?.id || row?.slug || row?.model
 		if (!id) return model
 		const caps = getCapabilitiesForModel(provider, id)
-		const levels = getThinkingLevels(provider, id)
+		const levels = resolveThinkingLevels(provider, id)
 		return {
 			...row,
 			contextLength: row.contextLength ?? caps.contextWindow,
