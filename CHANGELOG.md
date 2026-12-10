@@ -26,6 +26,10 @@
 - **Web**: optimize frontend for Next.js 16
 - **Build**: mark better-sqlite3 optional for Turbopack
 
+## Improvements
+- **DB**: index usage history by key and skip the losing override lookup
+- **DB**: memoise the request path's repeated scope reads
+
 ## Docs
 - **General**: correct AGENTS.md to the paths the code actually has
 
