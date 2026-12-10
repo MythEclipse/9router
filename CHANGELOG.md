@@ -24,15 +24,18 @@
   `better-sqlite3` also sat in `dependencies` of both `packages/db` and `apps/web`, which makes the native build mandatory and contradicts the documented design — `AGENTS.md` describes it as a deliberately optional dependency so install never fails without build tools. Moved to `optionalDependencies` in both manifests, with `bun.lock` regenerated.
 
 - **Web**: optimize frontend for Next.js 16
+- **Build**: mark better-sqlite3 optional for Turbopack
 
 ## Docs
 - **General**: correct AGENTS.md to the paths the code actually has
 
   The file described a layout this repo no longer has — `src/` and `open-sse/` at the root, ESLint, npm scripts, a `pnpm-lock.yaml`. None of it resolves: the app is under `apps/web` with `open-sse` inside it, the API is `apps/api`, the db is the `@9router/db` package, lint is Biome, and every command is Bun. Rewritten against the tree, including the `compare-fails.mjs` catalogue rule for the suite (a raw red run is not a regression) and the stale-`.next/standalone` trap.
+- **General**: record the Turbopack optional-module fix accurately
 
 ## Internal
 - **General**: adjust package.json version (bump)
 - **General**: normalize workflows and maintenance files
+- **CLI tools**: drop the imports forgeGrokOmp never used
 
 ## Fixes
 - **Web**: optimize frontend for Next.js 16
