@@ -1,7 +1,6 @@
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
 import { invalidateScopeCache, readScopeCached } from "../helpers/scopeCache.ts"
-import type { ResolvedDbAdapter } from "../types.ts"
 
 /** A kv value this repo stores: JSON the writer shaped, read back unvalidated. */
 type StoredModel = Record<string, unknown>
@@ -31,7 +30,7 @@ interface StudioModel {
 const SCOPE = "modelOverrides"
 
 /** The scope's rows, keyed by record name, memoised for the request path. */
-function readScope(db: ResolvedDbAdapter): Promise<Record<string, Record<string, unknown>>> {
+function readScope(): Promise<Record<string, Record<string, unknown>>> {
 	return readScopeCached(SCOPE, async (adapter) => {
 		const rows = adapter.all<{ key: string; value: string }>(
 			`SELECT key, value FROM kv WHERE scope = ?`,
@@ -46,12 +45,10 @@ function readScope(db: ResolvedDbAdapter): Promise<Record<string, Record<string,
 function store() {
 	return {
 		async all() {
-			const db = await getAdapter()
-			return { ...(await readScope(db)) }
+			return { ...(await readScope()) }
 		},
 		async get(key: string) {
-			const db = await getAdapter()
-			return (await readScope(db))[key] ?? null
+			return (await readScope())[key] ?? null
 		},
 		async set(key: string, value: StoredModel) {
 			const db = await getAdapter()
