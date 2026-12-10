@@ -1,9 +1,18 @@
-import { describe, expect, it } from "vitest"
+import { fileURLToPath } from "node:url"
+import { afterAll, describe, expect, it, vi } from "vitest"
 import {
 	clampCodebuddyEffort,
 	readCodebuddyThinkingDeclarations,
 } from "../../apps/api/src/domain/codebuddy-thinking.js"
 import { resolveThinkingLevels } from "../../apps/web/src/lib/thinkingLevelsHost.js"
+
+// Pin the vendor-format fields exercised below without requiring a client installation or
+// reading the developer's own product config. Set this before describe() reads the file.
+const productConfigPath = fileURLToPath(
+	new URL("../fixtures/codebuddy-product.json", import.meta.url),
+)
+vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", productConfigPath)
+afterAll(() => vi.unstubAllEnvs())
 
 /**
  * CodeBuddy's thinking contract comes from CodeBuddy's own product config.
@@ -38,6 +47,15 @@ describe("CodeBuddy thinking declarations", () => {
 		const flash = declarations?.get("deepseek-v4.1-flash")
 		expect(flash?.fixedEffort).toBe("high")
 		expect(flash?.supportedEfforts).toEqual([])
+	})
+
+	it("returns no declarations when the selected config is missing", () => {
+		vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", `${productConfigPath}.missing`)
+		try {
+			expect(readCodebuddyThinkingDeclarations()).toBeNull()
+		} finally {
+			vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", productConfigPath)
+		}
 	})
 })
 

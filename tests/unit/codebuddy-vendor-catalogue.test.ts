@@ -1,9 +1,18 @@
-import { describe, expect, it } from "vitest"
+import { fileURLToPath } from "node:url"
+import { afterAll, describe, expect, it, vi } from "vitest"
 import {
 	catalogueFromModelIds,
 	formatCredits,
 } from "../../apps/api/src/domain/codebuddy-product-config.js"
 import { readCodebuddyVendorModels } from "../../apps/api/src/domain/codebuddy-vendor-catalogue.js"
+
+// A minimal vendor-format fixture keeps these assertions independent of installed clients,
+// user configuration and future vendor catalogue updates.
+const productConfigPath = fileURLToPath(
+	new URL("../fixtures/codebuddy-product.json", import.meta.url),
+)
+vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", productConfigPath)
+afterAll(() => vi.unstubAllEnvs())
 
 /**
  * CodeBuddy's catalogue comes from CodeBuddy's own product config.
@@ -42,6 +51,15 @@ describe("CodeBuddy vendor catalogue", () => {
 		// $/1M rate would turn a free model into a billed one.
 		const flash = (vendor ?? []).find((m) => m.id === "deepseek-v4.1-flash")
 		expect(flash?.credits).toBe("x0.00 credits")
+	})
+
+	it("returns no catalogue when the selected config is missing", () => {
+		vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", `${productConfigPath}.missing`)
+		try {
+			expect(readCodebuddyVendorModels()).toBeNull()
+		} finally {
+			vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", productConfigPath)
+		}
 	})
 })
 

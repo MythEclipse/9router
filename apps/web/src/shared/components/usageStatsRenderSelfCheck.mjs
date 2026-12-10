@@ -64,9 +64,11 @@ module.exports = {
     type,
     props: { ...(props || {}), children: children.length > 1 ? children : children[0] },
   }),
-  default: {},
   __esModule: true,
 };
+// Next's Link reads React's default export while the page uses named hooks.
+// Both forms must resolve to the same API, as they do in the real package.
+module.exports.default = module.exports;
 `,
 )
 
@@ -252,9 +254,9 @@ const STATS = {
 // chartUpdateKey. The queue is positional, so a state added to the component
 // without a line here silently shifts every value after it - which is how this
 // check spent a while asserting against a page whose session flag was `false`.
-function render({ isApiKeyUser, keyQuota = null }) {
+function render({ isApiKeyUser, keyQuota = null, stats = STATS }) {
 	globalThis.__STATE_QUEUE = [
-		STATS,
+		stats,
 		null,
 		false,
 		false,
@@ -289,6 +291,13 @@ run("the live stream splits into one box per lane", () => {
 	assert.ok(tree.includes('"LLM"'), "LLM box present")
 	assert.ok(tree.includes('"Embedding"'), "embedding box present")
 	assert.ok(tree.includes('"System One"'), "system one box present")
+})
+
+run("an empty live stream keeps the API endpoint link", () => {
+	const tree = render({ isApiKeyUser: false, stats: { ...STATS, recentRequests: [] } })
+	assert.ok(tree.includes("No requests logged for this timeframe."), "empty state shown")
+	assert.ok(tree.includes('"href":"/dashboard/endpoint"'), "endpoint link present")
+	assert.ok(tree.includes("Send an API request"), "link label present")
 })
 
 run("a password session gets the provider map and every chart", () => {

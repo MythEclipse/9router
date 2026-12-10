@@ -129,15 +129,15 @@ RUN node /app/scripts/ensure-sharp-runtime-alias.mjs || true
 # Copy opencode binary from builder stage
 COPY --from=builder /usr/local/bin/opencode /usr/local/bin/opencode
 
-RUN mkdir -p /app/data && chown -R node:node /app && \
-  mkdir -p /app/data-home && chown node:node /app/data-home && \
-  mkdir -p /home/node && chown -R node:node /home/node && \
-  ln -sf /app/data-home /root/.9router 2>/dev/null || true
+# The official Bun base provides the unprivileged `bun` user (not `node`).
+ENV HOME=/home/bun
+RUN mkdir -p /app/data /app/data-home && chown -R bun:bun /app && \
+  ln -s /app/data-home /home/bun/.9router
 
 # Avoid a full distribution upgrade in the runtime image. It makes builds less
 # reproducible and is unrelated to installing the runtime entrypoint helper.
 RUN apk add --no-cache su-exec curl ca-certificates gcompat libstdc++ && \
-  printf '#!/bin/sh\nchown -R node:node /app/data /app/data-home 2>/dev/null\nexec su-exec node "$@"\n' > /entrypoint.sh && \
+  printf '#!/bin/sh\nchown -R bun:bun /app/data /app/data-home 2>/dev/null\nexec su-exec bun "$@"\n' > /entrypoint.sh && \
   chmod +x /entrypoint.sh
 
 EXPOSE 20128

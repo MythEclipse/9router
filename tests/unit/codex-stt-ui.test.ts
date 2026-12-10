@@ -20,6 +20,6 @@ it("documents OAuth reuse, ffmpeg limits and does not offer unsupported response
 	)
 	expect(example).toContain("selectedModelObj?.responseFormats")
 	expect(readFileSync(new URL("Dockerfile", root), "utf8").split("AS runner")[1]).toContain(
-		"exec su-exec node",
+		"exec su-exec bun",
 	)
 })

@@ -1,0 +1,49 @@
+{
+  "models": [
+    {
+      "id": "deepseek-v4.1-flash",
+      "credits": "x0.00 credits",
+      "maxInputTokens": 1000000,
+      "maxOutputTokens": 128000,
+      "contextWindow": {
+        "supportedLengths": [300000, 1000000],
+        "defaultLength": 300000
+      },
+      "reasoning": { "effort": "high" }
+    },
+    {
+      "id": "glm-5.2",
+      "credits": "x0.79 credits",
+      "maxOutputTokens": 48000,
+      "reasoning": {
+        "supportedEfforts": ["high", "xhigh"],
+        "canDisableThinking": true
+      }
+    },
+    {
+      "id": "hy4-preview",
+      "reasoning": {
+        "supportedEfforts": ["high"],
+        "canDisableThinking": false
+      }
+    },
+    {
+      "id": "gpt-5.5",
+      "reasoning": {
+        "supportedEfforts": ["low", "medium", "high", "xhigh"],
+        "canDisableThinking": false
+      }
+    },
+    {
+      "id": "kimi-k2.6",
+      "reasoning": { "effort": "high" }
+    },
+    {
+      "id": "hy3",
+      "reasoning": {
+        "supportedEfforts": ["low", "high"],
+        "canDisableThinking": false
+      }
+    }
+  ]
+}
