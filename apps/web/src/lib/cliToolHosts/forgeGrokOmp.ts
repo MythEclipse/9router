@@ -220,7 +220,7 @@ export async function writeOmpCredentials(input: {
 		  })
 		| null = null
 	try {
-		const mod = await import("better-sqlite3")
+		const mod = await import(/* turbopackOptional: true */ "better-sqlite3")
 		Database = (mod.default ?? mod) as never
 	} catch {
 		return

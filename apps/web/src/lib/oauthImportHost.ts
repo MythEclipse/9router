@@ -247,7 +247,7 @@ function unwrapValue(value: unknown): string | null {
  * application's file.
  */
 async function cursorViaBinding(path: string): Promise<Record<string, unknown>> {
-	const { default: Database } = await import("better-sqlite3")
+	const { default: Database } = await import(/* turbopackOptional: true */ "better-sqlite3")
 	const db = new Database(path, { readonly: true, fileMustExist: true })
 	try {
 		const statement = db.prepare("SELECT value FROM itemTable WHERE key=? LIMIT 1")

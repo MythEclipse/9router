@@ -82,7 +82,7 @@ export async function readZedSystemId() {
 
 async function queryKvStore(dbPath, key) {
 	try {
-		const Database = (await import("better-sqlite3")).default
+		const Database = (await import(/* turbopackOptional: true */ "better-sqlite3")).default
 		const db = new Database(dbPath, { readonly: true, fileMustExist: true })
 		try {
 			const row = db.prepare("SELECT value FROM kv_store WHERE key = ? LIMIT 1").get(key) as
