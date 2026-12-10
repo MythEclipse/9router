@@ -110,8 +110,12 @@ export function areaFor({ scope, text }) {
 }
 
 // Pure bookkeeping commits would otherwise fill the file with noise about the
-// changelog itself.
-const IGNORED = /^(chore|ci)(\([^)]*\))?:\s*.*changelog/i
+// changelog itself. A commit that IS about the changelog generator is the same
+// noise whichever type it carries, and the scope is the reliable signal:
+// `fix(changelog): stop the version walking backwards` never repeats the word
+// in its subject, so matching only the text after the colon missed it.
+const IGNORED =
+	/^(?:chore|ci)(\([^)]*\))?:\s*.*changelog|^(?:fix|docs|build)\(changelog\):|^(?:fix|docs|build):\s*.*\bCHANGELOG\b/i
 
 function isIgnored(subject) {
 	return IGNORED.test(String(subject || "").trim())

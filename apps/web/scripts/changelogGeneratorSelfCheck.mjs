@@ -365,6 +365,32 @@ run("a new section lands in SECTION_ORDER position, not after trailing prose", (
 	assert.ok(prose < docs || prose > internal, "trailing prose stays outside the Docs block")
 })
 
+run("changelog bookkeeping commits are not reported as user-facing changes", () => {
+	const dir = fixture()
+	// These describe the file being written. The old rule only caught `chore:`
+	// and `ci:`, so `fix(changelog): ...` and `docs: ... CHANGELOG.md` landed as
+	// bullets that duplicated the section they were sitting in.
+	commit(dir, "fix(changelog): stop the generator writing the version backwards")
+	commit(dir, "docs: describe the changelog generator's fix path in CHANGELOG.md")
+	regenerate(dir)
+	const text = readChangelog(dir)
+	assert.ok(
+		!text.includes("stop the generator writing the version backwards"),
+		"scoped fix(changelog) filtered",
+	)
+	assert.ok(
+		!text.includes("describe the changelog generator's fix path"),
+		"docs about CHANGELOG.md filtered",
+	)
+	// A real change still lands, so the filter is not swallowing everything.
+	commit(dir, "fix(docker): run the container as the bun user")
+	regenerate(dir)
+	assert.ok(
+		readChangelog(dir).includes("run the container as the bun user"),
+		"ordinary fix still reported",
+	)
+})
+
 const failed = results.filter((r) => !r.ok)
 for (const r of results) {
 	console.log(`${r.ok ? "  ok  " : "  FAIL"} ${r.name}${r.err ? ` - ${r.err}` : ""}`)
