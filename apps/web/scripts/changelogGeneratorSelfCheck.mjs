@@ -329,7 +329,9 @@ run("a manifest ahead of today's heading is not written backwards", () => {
 	regenerate(dir)
 	// The bump commit on pre-push raises the manifest and adds no section, so
 	// today's heading legitimately lags it. Regenerating must not write the old
-	// heading version back over the newer manifest.
+	// heading version back over the newer manifest, and must not chase it either:
+	// relabelling the heading on every push never settles, because the bump
+	// changes the commit count as well.
 	const pkgFile = path.join(dir, "package.json")
 	const ahead = readVersion(dir).replace(
 		/(\d+)\.(\d+)\.(\d+)/,
@@ -339,11 +341,17 @@ run("a manifest ahead of today's heading is not written backwards", () => {
 		pkgFile,
 		JSON.stringify({ ...JSON.parse(readFileSync(pkgFile, "utf8")), version: ahead }, null, 2) + "\n",
 	)
+	const headingBefore = readChangelog(dir).match(/^#\s+(v[^\s(]*)/m)[1]
 	commit(dir, "fix: second thing today")
 	regenerate(dir)
 	assert.equal(readVersion(dir), ahead, `manifest kept at ${ahead}, got ${readVersion(dir)}`)
 	const heading = readChangelog(dir).match(/^#\s+(v[^\s(]*)/m)
-	assert.equal(heading[1], `v${ahead}`, "heading adopts the manifest version, not the stale one")
+	assert.equal(heading[1], headingBefore, "today's heading is left as the label it already had")
+	// And the result is settled: a second run is a no-op and --check agrees.
+	const settled = readChangelog(dir)
+	regenerate(dir)
+	assert.equal(readChangelog(dir), settled, "regeneration is a no-op once settled")
+	regenerate(dir, ["--check"])
 })
 
 run("a new section lands in SECTION_ORDER position, not after trailing prose", () => {
@@ -391,9 +399,10 @@ run("a day keeps one section even after the manifest bumps past its heading", ()
 		.split("\n")
 		.filter((l) => l.startsWith("# ") && l.includes(`(${today})`))
 	assert.equal(headings.length, 1, `one section for ${today}, got ${JSON.stringify(headings)}`)
-	assert.ok(
-		!readChangelog(dir).includes(firstHeading) || firstHeading === `v${bumped}`,
-		"stale heading retired",
+	assert.equal(
+		headings[0].match(/^#\s+(v[^\s(]*)/)[1],
+		firstHeading,
+		"heading label kept, not duplicated",
 	)
 	assert.ok(readChangelog(dir).includes("second thing today"), "both commits present")
 })

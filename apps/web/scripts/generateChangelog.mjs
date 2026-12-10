@@ -129,24 +129,26 @@ function main() {
 	// Today's section already exists: reuse its version and merge into its body
 	// instead of rebuilding it, so hand-written prose there is never replaced.
 	//
-	// The version itself comes from the manifest, never from the changelog: the
-	// manifest is what `scripts/bump-version.mjs` owns and rewrites on pre-push,
-	// and this repo's changelog still carries the upstream 0.5.x lineage. A
-	// heading can therefore lag the manifest (the bump commit adds no section of
-	// its own), so reusing it verbatim walked the version backwards - observed
-	// as v33.4.1 surviving a manifest bump to 33.5.0.
-	const manifestVersion = `v${readVersion()}`
-	const headingVersion = todayTop ? (todayTop.title.match(/^v[^\s(]*/) || [])[0] : null
-	const version =
-		headingVersion && compareVersions(headingVersion, manifestVersion) >= 0
-			? headingVersion
-			: todayTop
-				? manifestVersion
-				: `v${bumpVersion(manifestVersion, {
-						feat: bullets.some((b) => b.section === "Features"),
-					}).replace(/^v/i, "")}`
-
-	const heading = renderHeading({ version, date, commitCount })
+	// It keeps its own heading verbatim (version AND commit count). Relabelling
+	// the heading to the manifest never settles: every push adds the bump
+	// commit, which changes the count, and the manifest version moves too - so
+	// the heading is perpetually one step stale and `--check` fails forever.
+	// The manifest stays the authority for package.json (see writeVersion);
+	// the heading is a label, and a label that churns on every push is worse
+	// than one that lags by a patch.
+	//
+	// A NEW section's version comes from the manifest: `scripts/bump-version.mjs`
+	// owns it and rewrites it on pre-push; this repo's changelog still carries
+	// the upstream 0.5.x lineage, so deriving from the changelog walked the
+	// version backwards once (v33.4.1 surviving a manifest bump to 33.5.0).
+	const version = todayTop
+		? (todayTop.title.match(/^v[^\s(]*/) || [])[0]
+		: bumpVersion(`v${readVersion()}`, {
+				feat: bullets.some((b) => b.section === "Features"),
+			}).replace(/^v/i, "")
+	const heading = todayTop
+		? `# ${todayTop.title}`
+		: renderHeading({ version: `v${version}`, date, commitCount })
 	const next = spliceChangelog(existing, { heading, bullets, version, date })
 
 	// --check is a report, never a write. It used to fall through to
