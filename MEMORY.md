@@ -72,10 +72,10 @@ applies only to requests routed through that combo.
 There is one physical bank. Isolation comes from a tag the **gateway** stamps, not
 from bank separation:
 
-| Layer | Tag | Written by |
-|---|---|---|
-| A caller's own memories | `principal:<sha256(apiKey)[:32]>` | the chat stage, automatically |
-| Shared knowledge | *(untagged)* | an admin, or a scheduled `reflect` job |
+| Layer                   | Tag                               | Written by                             |
+| ----------------------- | --------------------------------- | -------------------------------------- |
+| A caller's own memories | `principal:<sha256(apiKey)[:32]>` | the chat stage, automatically          |
+| Shared knowledge        | _(untagged)_                      | an admin, or a scheduled `reflect` job |
 
 Recall filters with `tags: [<principal tag>]` and:
 
@@ -168,7 +168,7 @@ Every call has a deadline and a circuit breaker (3 consecutive failures → open
 30 s). A timeout, a non-2xx, a network error or an open breaker yields "no memory"
 and the chat request continues. Nothing in this stage can fail a request.
 
-The deadline is a bound on a *healthy* call, not a latency target, so it sits above
+The deadline is a bound on a _healthy_ call, not a latency target, so it sits above
 the backend's own p99 — a reranked bank answers a recall in seconds, and a
 sub-second bound times out on every call against a working service. The breaker
 counts only evidence about the service: 5xx, 429, a timeout, a refused connection.

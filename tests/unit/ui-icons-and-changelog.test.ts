@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 
@@ -75,7 +75,9 @@ describe("icons are Lucide components, not an icon font", () => {
 		const pkg = JSON.parse(readFileSync(resolve(root, "apps/web/package.json"), "utf8"))
 		expect(pkg.dependencies["material-symbols"]).toBeUndefined()
 		expect(pkg.devDependencies?.["material-symbols"]).toBeUndefined()
-		expect(existsSync(resolve(root, "apps/web/public/fonts/material-symbols-subset.woff2"))).toBe(false)
+		expect(existsSync(resolve(root, "apps/web/public/fonts/material-symbols-subset.woff2"))).toBe(
+			false,
+		)
 		expect(existsSync(resolve(root, "apps/web/scripts/build_icon_subset.py"))).toBe(false)
 	})
 
@@ -114,9 +116,7 @@ describe("icons are Lucide components, not an icon font", () => {
 	})
 
 	it("the changelog icon sheet covers every name the modal can draw", () => {
-		const sheetNames = new Set(
-			[...iconSheet.matchAll(/^\t([a-z_0-9]+): "\d+",$/gm)].map((m) => m[1]),
-		)
+		const sheetNames = new Set([...iconSheet.matchAll(/^\t([a-z_0-9]+): "\d+",$/gm)].map((m) => m[1]))
 		expect(sheetNames.size).toBeGreaterThan(100)
 		for (const icon of ["add", "check_circle", "cancel", "star", "help"]) {
 			expect(sheetNames.has(icon), icon).toBe(true)

@@ -4,23 +4,23 @@ The audit covers the request translators, streaming response registry, and non-s
 
 ## Changes
 
-| Area | Fix |
-| --- | --- |
-| Gemini and Antigravity requests | Pair id-less tool calls/results by occurrence. Parallel calls of the same tool get distinct IDs; explicit IDs remain paired. |
-| Tool results | Preserve `false`, `0`, empty strings and `null`. Remove double wrapping of JSON tool results on the OpenAI → Gemini leg. |
-| Gemini requests | Default omitted content roles to user; separate thoughts from visible content; retain image arrays beside tool calls. |
-| Tool schemas | Share the existing Proto3 schema normalization between Gemini and Antigravity; accept `parametersJsonSchema`. |
-| Request settings | Preserve stop sequences, nucleus sampling, completion limits, tool choices, and Anthropic parallel-tool controls where supported. Gemini retains every system/developer instruction. |
-| Gemini tool selection | Forward explicit tool choices through Cloud Code envelopes; sanitize selected tool names like their declarations. |
-| Anthropic images | Preserve URL image sources when converting to OpenAI. |
-| Gemini client responses | Register the missing OpenAI → Gemini/CLI/Vertex response paths. Keep Antigravity's response envelope separate. |
-| Streaming tools | Preserve tool IDs and fragmented arguments in Gemini output. Flush buffered calls at EOF once. |
-| Streaming boundaries | Deliver EOF to the destination translator on double-hop routes even when the provider translator returns no chunks. |
-| Streaming metadata/images | Preserve trailing usage-only frames and signed inline images. Separate visible output tokens from Gemini thought tokens. |
-| Non-streaming responses | Convert through OpenAI to the requested client shape, including Anthropic ↔ Gemini and provider responses → Responses API. |
-| Stop reasons and refusals | Use shared stop-reason mappings; map Gemini prompt blocks with no candidates to `content_filter`. |
-| Usage and text | Count Anthropic cache reads/writes in prompt tokens. Preserve literal Markdown response text. |
-| Type compatibility | Align two stream type annotations with Node/Bun declarations so web and API typechecks agree. |
+| Area                            | Fix                                                                                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Gemini and Antigravity requests | Pair id-less tool calls/results by occurrence. Parallel calls of the same tool get distinct IDs; explicit IDs remain paired.                                                         |
+| Tool results                    | Preserve `false`, `0`, empty strings and `null`. Remove double wrapping of JSON tool results on the OpenAI → Gemini leg.                                                             |
+| Gemini requests                 | Default omitted content roles to user; separate thoughts from visible content; retain image arrays beside tool calls.                                                                |
+| Tool schemas                    | Share the existing Proto3 schema normalization between Gemini and Antigravity; accept `parametersJsonSchema`.                                                                        |
+| Request settings                | Preserve stop sequences, nucleus sampling, completion limits, tool choices, and Anthropic parallel-tool controls where supported. Gemini retains every system/developer instruction. |
+| Gemini tool selection           | Forward explicit tool choices through Cloud Code envelopes; sanitize selected tool names like their declarations.                                                                    |
+| Anthropic images                | Preserve URL image sources when converting to OpenAI.                                                                                                                                |
+| Gemini client responses         | Register the missing OpenAI → Gemini/CLI/Vertex response paths. Keep Antigravity's response envelope separate.                                                                       |
+| Streaming tools                 | Preserve tool IDs and fragmented arguments in Gemini output. Flush buffered calls at EOF once.                                                                                       |
+| Streaming boundaries            | Deliver EOF to the destination translator on double-hop routes even when the provider translator returns no chunks.                                                                  |
+| Streaming metadata/images       | Preserve trailing usage-only frames and signed inline images. Separate visible output tokens from Gemini thought tokens.                                                             |
+| Non-streaming responses         | Convert through OpenAI to the requested client shape, including Anthropic ↔ Gemini and provider responses → Responses API.                                                           |
+| Stop reasons and refusals       | Use shared stop-reason mappings; map Gemini prompt blocks with no candidates to `content_filter`.                                                                                    |
+| Usage and text                  | Count Anthropic cache reads/writes in prompt tokens. Preserve literal Markdown response text.                                                                                        |
+| Type compatibility              | Align two stream type annotations with Node/Bun declarations so web and API typechecks agree.                                                                                        |
 
 ## Verification
 

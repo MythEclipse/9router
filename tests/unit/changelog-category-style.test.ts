@@ -10,10 +10,7 @@ const modal = readFileSync(
 const changelog = readFileSync(resolve(root, "CHANGELOG.md"), "utf8")
 // The icon sheet is generated from Lucide path data. It is the only thing that
 // decides whether a changelog icon draws, so the coverage tests read it.
-const iconSheet = readFileSync(
-	resolve(root, "apps/web/src/shared/components/iconSheet.ts"),
-	"utf8",
-)
+const iconSheet = readFileSync(resolve(root, "apps/web/src/shared/components/iconSheet.ts"), "utf8")
 
 // Rebuilt here rather than imported: the modal is JSX behind an alias chain, so
 // importing it needs a bundle step. The alias table and the canonicaliser are
@@ -58,9 +55,7 @@ const styleIconSlice = modal.slice(
 )
 const FALLBACK_ICON = /icon:\s*"([a-z_0-9]+)"/.exec(styleIconSlice)?.[1]
 
-const shipped = new Set(
-	[...iconSheet.matchAll(/^\t([a-z_0-9]+): "\d+",$/gm)].map((m) => m[1]),
-)
+const shipped = new Set([...iconSheet.matchAll(/^\t([a-z_0-9]+): "\d+",$/gm)].map((m) => m[1]))
 
 const h2 = [...changelog.matchAll(/^## (.+?)\s*$/gm)].map((m) => m[1].trim())
 const h1body = [...changelog.matchAll(/^# .+?$/gm)].length
