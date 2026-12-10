@@ -1,6 +1,6 @@
 {
   "name": "9router",
-  "version": "33.7.2",
+  "version": "33.7.3",
   "description": "9Router CLI - Start and manage 9Router server",
   "type": "module",
   "bin": {
