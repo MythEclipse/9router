@@ -28,7 +28,18 @@
 
 ## Improvements
 - **DB**: index usage history by key and skip the losing override lookup
+
+  The quota and recent-usage windows filter `apiKey = ? AND timestamp > ?`, but every index on `usageHistory` began with `timestamp`, `provider` or `model`, so the planner scanned the whole table and filtered. Added `idx_uh_api_key_ts ON usageHistory(apiKey, timestamp DESC)` and bumped `SCHEMA_VERSION` to 19 so the pre-change backup runs before the additive sync creates it. Separately, `resolveModelOverrides` read the legacy `{provider}|{model}` override even when a Studio record already won, which is pure waste on every studio-routed request; the legacy row is now read only when the studio record is absent.
+
+  Measured with `bun scripts/bench-backend-usage.ts`: quota p50 1189.78us -> 15.65us, 100 quota windows 123.47ms -> 2.02ms, and the plan moves from `SCAN usageHistory` to `SEARCH usageHistory USING INDEX idx_uh_api_key_ts (apiKey=? AND timestamp>?)`. `tests/unit/usage-key-index.test.ts` pins the plan so a later migration cannot drop the index silently.
+
 - **DB**: memoise the request path's repeated scope reads
+
+  One chat request resolved the same studio name four times — the auth gate, the combo-entry walk, model resolution and the override stage each look it up independently — and read the whole `modelAliases`, `customModels` and `modelOverrides` scopes plus the `combos` table on every request. Measured at 3.015 synchronous SQLite statements per warm request, all on the event loop.
+
+  `readScopeCached` now memoises a scope's parsed rows. The entry remembers the adapter it was filled from, so a test or reset that swaps `global._dbAdapter` cannot read the previous database's rows, and every accessor hands each caller a copy of the container (the `nodesRepo` pattern) so a caller that sorts or annotates its result cannot reorder the memo. Invalidation is wired to every path that writes the rows: `setModelAlias`, `deleteModelAlias`, `addCustomModel`, `deleteCustomModel`, `setStudioModel`, `deleteStudioModel`, `createCombo`, `updateCombo` and `deleteCombo` clear their scope after the write (the combo writes after the transaction commits, never inside it), and `importDb` clears every memo on both its full and progressive paths because a restore rewrites the kv scopes and the combos table behind the repos. The TTL only bounds writers that bypass the repos entirely.
+
+  After: 0 statements per warm request, p50 0.099ms -> 0.004ms. `tests/unit/scope-cache.test.ts` pins one read across repeated lookups, per-caller copies, immediate visibility of every write, adapter isolation, and the restore invalidation.
 
 ## Docs
 - **General**: correct AGENTS.md to the paths the code actually has
