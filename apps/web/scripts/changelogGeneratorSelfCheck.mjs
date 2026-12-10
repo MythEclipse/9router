@@ -365,6 +365,39 @@ run("a new section lands in SECTION_ORDER position, not after trailing prose", (
 	assert.ok(prose < docs || prose > internal, "trailing prose stays outside the Docs block")
 })
 
+run("a day keeps one section even after the manifest bumps past its heading", () => {
+	const dir = fixture()
+	commit(dir, "fix: first thing today")
+	regenerate(dir)
+	const today = todayStamp()
+	const firstHeading = readChangelog(dir).match(/^#\s+(v[^\s(]*)/m)[1]
+	// The pre-push bump raises the manifest without adding a section, so the
+	// heading lags it. Matching "today" on the version instead of the date made
+	// the next run prepend a second section for the same day, and every run after
+	// that added another.
+	const pkgFile = path.join(dir, "package.json")
+	const bumped = readVersion(dir).replace(
+		/(\d+)\.(\d+)\.(\d+)/,
+		(_, a, b, c) => `${a}.${b}.${Number(c) + 1}`,
+	)
+	writeFileSync(
+		pkgFile,
+		JSON.stringify({ ...JSON.parse(readFileSync(pkgFile, "utf8")), version: bumped }, null, 2) + "\n",
+	)
+	commit(dir, "fix: second thing today")
+	regenerate(dir)
+	regenerate(dir)
+	const headings = readChangelog(dir)
+		.split("\n")
+		.filter((l) => l.startsWith("# ") && l.includes(`(${today})`))
+	assert.equal(headings.length, 1, `one section for ${today}, got ${JSON.stringify(headings)}`)
+	assert.ok(
+		!readChangelog(dir).includes(firstHeading) || firstHeading === `v${bumped}`,
+		"stale heading retired",
+	)
+	assert.ok(readChangelog(dir).includes("second thing today"), "both commits present")
+})
+
 run("changelog bookkeeping commits are not reported as user-facing changes", () => {
 	const dir = fixture()
 	// These describe the file being written. The old rule only caught `chore:`

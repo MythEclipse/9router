@@ -312,6 +312,23 @@ export function appendMissingBullets(body, bullets) {
 }
 
 /**
+ * Collapse the blank-line runs left behind when same-date headings are removed.
+ *
+ * Dropping a heading from the middle of a day leaves `\n\n\n\n` where it stood;
+ * left alone, every run that folds another section in would add more of them.
+ */
+function normalizeBody(lines) {
+	const out = []
+	for (const line of lines) {
+		if (line.trim() === "" && out.length && out[out.length - 1].trim() === "") continue
+		out.push(line)
+	}
+	while (out.length && out[0].trim() === "") out.shift()
+	while (out.length && out[out.length - 1].trim() === "") out.pop()
+	return out
+}
+
+/**
  * Put today's section at the top of `md`, merging into it when a section for the
  * same version+date is already there (the regenerate-today case).
  *
@@ -330,10 +347,13 @@ export function spliceChangelog(md, { heading, bullets, version, date }) {
 	const text = String(md || "").trim()
 	const lines = text.split("\n")
 	const firstMatch = lines[0].match(VERSION_HEADING)
+	// Today's section is identified by its DATE, never by its version. The
+	// version on that heading is just a label, and it legitimately lags the
+	// manifest: the pre-push bump rewrites package.json and adds no section.
+	// Matching on version equality made a bumped manifest look like a new day
+	// and prepended a second section for the same date.
 	const firstIsSame =
-		Boolean(firstMatch) &&
-		firstMatch[1].trim().startsWith(version) &&
-		((firstMatch[1].match(HEADING_DATE) || [])[1] || null) === date
+		Boolean(firstMatch) && ((firstMatch[1].match(HEADING_DATE) || [])[1] || null) === date
 
 	if (!firstIsSame) {
 		const body = renderBody({ bullets })
@@ -341,22 +361,41 @@ export function spliceChangelog(md, { heading, bullets, version, date }) {
 		return `${section}\n\n${text}`.trim() + "\n"
 	}
 
-	// Today's section runs from line 1 to the next VERSION heading. VERSION_HEADING
-	// is $-anchored without the m flag, so it is tested per line here rather than
-	// against the whole document.
+	// Today's section runs from line 1 to the next heading for a DIFFERENT date.
+	// A same-date heading is part of today, not a new day: an earlier version of
+	// this scan stopped at any heading at all, so a day that had already
+	// accumulated two sections (v33.4.1 and v33.5.0 on 2026-12-10) kept them
+	// apart forever and every run added another. VERSION_HEADING is $-anchored
+	// without the m flag, so it is tested per line here.
+	const dateOf = (line) => {
+		const m = line.match(VERSION_HEADING)
+		return m ? (m[1].match(HEADING_DATE) || [])[1] || null : null
+	}
 	let end = lines.length
 	for (let i = 1; i < lines.length; i += 1) {
-		if (lines[i].match(VERSION_HEADING)) {
+		const lineDate = dateOf(lines[i])
+		if (lineDate !== null && lineDate !== date) {
 			end = i
 			break
 		}
 	}
-	const oldBody = lines.slice(1, end).join("\n")
-	const merged = appendMissingBullets(oldBody, bullets)
-	if (merged === null) return null
+	// Drop duplicate same-date headings so their bullets fold into one day.
+	const bodyLines = []
+	for (let i = 1; i < end; i += 1) {
+		if (dateOf(lines[i]) === date) continue
+		bodyLines.push(lines[i])
+	}
+	const normalized = normalizeBody(bodyLines).join("\n")
+	const merged = appendMissingBullets(normalized, bullets)
 
-	const body = merged.trim()
+	const body = (merged === null ? normalized : merged).trim()
 	const section = body ? `${heading}\n\n${body}` : heading
+	// Compare the rebuilt section against the one on disk rather than relying on
+	// `merged === null`: the heading can change on its own when the manifest
+	// moved ahead, and that is a real edit the caller must write.
+	const oldSection = lines.slice(0, end).join("\n").trim()
+	if (section.trim() === oldSection) return null
+
 	const after = lines.slice(end).join("\n")
 	return `${section}\n\n${after}`.trim() + "\n"
 }
