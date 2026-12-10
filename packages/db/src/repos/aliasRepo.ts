@@ -1,6 +1,7 @@
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
 import { makeKv } from "../helpers/kvStore.ts"
+import { invalidateScopeCache, readScopeCached } from "../helpers/scopeCache.ts"
 
 /** A custom (dashboard-added) model as stored in the `customModels` scope. */
 export interface CustomModel {
@@ -41,17 +42,39 @@ const aliasKv = makeKv("modelAliases")
 const customKv = makeKv("customModels")
 const mitmKv = makeKv("mitmAlias")
 
+// The alias map and the custom-model list are read whole on every chat request
+// (model resolution, key access, the catalog) and change only when the operator
+// edits them. `makeKv` reads straight from SQLite each call, so these two are
+// memoised; every writer below invalidates its scope.
+const ALIAS_SCOPE = "modelAliases"
+const CUSTOM_SCOPE = "customModels"
+
 // modelAliases: key=alias, value=modelString
 export async function getModelAliases(): Promise<Record<string, string>> {
-	return await aliasKv.getAll<string>()
+	const cached = await readScopeCached<Record<string, string>>(ALIAS_SCOPE, async (db) => {
+		const rows = db.all<{ key: string; value: string }>(`SELECT key, value FROM kv WHERE scope = ?`, [
+			ALIAS_SCOPE,
+		])
+		const out: Record<string, string> = {}
+		for (const row of rows) {
+			const parsed = parseJson<string>(row.value)
+			if (parsed !== null && parsed !== undefined) out[row.key] = parsed
+		}
+		return out
+	})
+	// A copy per caller: several readers annotate the map, and one caller's write
+	// must not reach the next request.
+	return { ...cached }
 }
 
 export async function setModelAlias(alias: string, model: string): Promise<void> {
 	await aliasKv.set(alias, model)
+	invalidateScopeCache(ALIAS_SCOPE)
 }
 
 export async function deleteModelAlias(alias: string): Promise<void> {
 	await aliasKv.remove(alias)
+	invalidateScopeCache(ALIAS_SCOPE)
 }
 
 // customModels: key=`${providerAlias}|${id}|${type}`, value=full model object
@@ -60,8 +83,20 @@ function customKey(providerAlias: string, id: string, type: string): string {
 }
 
 export async function getCustomModels(): Promise<CustomModel[]> {
-	const all = await customKv.getAll<CustomModel>()
-	return Object.values(all)
+	const cached = await readScopeCached<Record<string, CustomModel>>(CUSTOM_SCOPE, async (db) => {
+		const rows = db.all<{ key: string; value: string }>(`SELECT key, value FROM kv WHERE scope = ?`, [
+			CUSTOM_SCOPE,
+		])
+		const out: Record<string, CustomModel> = {}
+		for (const row of rows) {
+			const parsed = parseJson<CustomModel>(row.value)
+			if (parsed !== null && parsed !== undefined) out[row.key] = parsed
+		}
+		return out
+	})
+	// The container is copied so a caller sorting or annotating the list cannot
+	// reorder the memo; the records inside are read-only at every call site.
+	return Object.values(cached)
 }
 
 /** A positive multiplier, or `undefined` when the value is absent or non-positive. */
@@ -133,6 +168,7 @@ export async function addCustomModel({
 		db.run(`INSERT INTO kv(scope, key, value) VALUES('customModels', ?, ?)`, [k, value])
 		added = true
 	})
+	invalidateScopeCache(CUSTOM_SCOPE)
 	return added
 }
 
@@ -142,6 +178,7 @@ export async function deleteCustomModel({
 	type = "llm",
 }: Pick<CustomModelInput, "providerAlias" | "id" | "type">): Promise<void> {
 	await customKv.remove(customKey(providerAlias, id, type))
+	invalidateScopeCache(CUSTOM_SCOPE)
 }
 
 /**

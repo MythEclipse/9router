@@ -1,5 +1,7 @@
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
+import { invalidateScopeCache, readScopeCached } from "../helpers/scopeCache.ts"
+import type { ResolvedDbAdapter } from "../types.ts"
 
 /** A kv value this repo stores: JSON the writer shaped, read back unvalidated. */
 type StoredModel = Record<string, unknown>
@@ -28,22 +30,28 @@ interface StudioModel {
 //  • `{provider}|{model}`   → legacy per-model override, still honoured at request time.
 const SCOPE = "modelOverrides"
 
+/** The scope's rows, keyed by record name, memoised for the request path. */
+function readScope(db: ResolvedDbAdapter): Promise<Record<string, Record<string, unknown>>> {
+	return readScopeCached(SCOPE, async (adapter) => {
+		const rows = adapter.all<{ key: string; value: string }>(
+			`SELECT key, value FROM kv WHERE scope = ?`,
+			[SCOPE],
+		)
+		const out: Record<string, Record<string, unknown>> = {}
+		for (const row of rows) out[row.key] = parseJson<Record<string, unknown>>(row.value, {})
+		return out
+	})
+}
+
 function store() {
 	return {
 		async all() {
 			const db = await getAdapter()
-			const rows = db.all<{ key: string; value: string }>(
-				`SELECT key, value FROM kv WHERE scope = ?`,
-				[SCOPE],
-			)
-			const out: Record<string, Record<string, unknown>> = {}
-			for (const row of rows) out[row.key] = parseJson<Record<string, unknown>>(row.value, {})
-			return out
+			return { ...(await readScope(db)) }
 		},
 		async get(key: string) {
 			const db = await getAdapter()
-			const row = db.get(`SELECT value FROM kv WHERE scope = ? AND key = ?`, [SCOPE, key])
-			return row ? parseJson(row.value, {}) : null
+			return (await readScope(db))[key] ?? null
 		},
 		async set(key: string, value: StoredModel) {
 			const db = await getAdapter()
@@ -52,10 +60,12 @@ function store() {
   ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
 				[SCOPE, key, stringifyJson(value)],
 			)
+			invalidateScopeCache(SCOPE)
 		},
 		async remove(key: string) {
 			const db = await getAdapter()
 			db.run(`DELETE FROM kv WHERE scope = ? AND key = ?`, [SCOPE, key])
+			invalidateScopeCache(SCOPE)
 		},
 	}
 }

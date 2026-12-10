@@ -2,6 +2,7 @@ import { normalizeAllowList } from "@9router/db/shared/keyAccess"
 import { v4 as uuidv4 } from "uuid"
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
+import { invalidateScopeCache, readScopeCached } from "../helpers/scopeCache.ts"
 import type { DbAdapter, DbParams, DbRow } from "../types.ts"
 import { invalidateApiKeyCache } from "./apiKeysRepo.ts"
 
@@ -60,22 +61,30 @@ function readKeyGrants(db: DbAdapter, sql: string, params?: DbParams): GrantRow[
 	return db.all<GrantRow>(sql, params)
 }
 
+// Combos are read on every chat request (combo lookup, key-access allow sets,
+// the model catalog) and change only when the operator edits one. Memoised as
+// the whole table so the name and id lookups serve from the same read; every
+// writer below invalidates it.
+const COMBO_SCOPE = "combos"
+
+function readCombosCached() {
+	return readScopeCached<Combo[]>(COMBO_SCOPE, async (db) => {
+		const rows = db.all<ComboRow>(`SELECT * FROM combos ORDER BY createdAt ASC`)
+		return rows.map(rowToCombo).filter((combo): combo is Combo => combo !== null)
+	})
+}
+
 export async function getCombos(): Promise<Combo[]> {
-	const db = await getAdapter()
-	const rows = db.all<ComboRow>(`SELECT * FROM combos ORDER BY createdAt ASC`)
-	return rows.map(rowToCombo).filter((combo): combo is Combo => combo !== null)
+	// A copy per caller: several readers sort or annotate the list.
+	return (await readCombosCached()).slice()
 }
 
 export async function getComboById(id: string): Promise<Combo | null> {
-	const db = await getAdapter()
-	const row = db.get<ComboRow>(`SELECT * FROM combos WHERE id = ?`, [id])
-	return rowToCombo(row)
+	return (await readCombosCached()).find((combo) => combo.id === id) ?? null
 }
 
 export async function getComboByName(name: string): Promise<Combo | null> {
-	const db = await getAdapter()
-	const row = db.get<ComboRow>(`SELECT * FROM combos WHERE name = ?`, [name])
-	return rowToCombo(row)
+	return (await readCombosCached()).find((combo) => combo.name === name) ?? null
 }
 
 export async function createCombo(data: ComboInput): Promise<Combo> {
@@ -102,6 +111,7 @@ export async function createCombo(data: ComboInput): Promise<Combo> {
 			combo.updatedAt,
 		] as DbParams,
 	)
+	invalidateScopeCache(COMBO_SCOPE)
 	return combo
 }
 
@@ -144,6 +154,9 @@ export async function updateCombo(id: string, data: ComboInput): Promise<Combo |
 		result = merged
 	})
 	invalidateApiKeyCache()
+	// Only after the transaction committed: a memo filled mid-transaction would
+	// cache the pre-write rows for its TTL.
+	invalidateScopeCache(COMBO_SCOPE)
 	return result
 }
 
@@ -169,7 +182,7 @@ function renameComboGrants(db: DbAdapter, from: string, to: string) {
 
 export async function deleteCombo(id: string): Promise<boolean> {
 	const db = await getAdapter()
-	return db.transaction(() => {
+	const deleted = db.transaction(() => {
 		const combo = db.get<{ name?: string | null }>(`SELECT name FROM combos WHERE id = ?`, [id])
 		if (!combo) return false
 
@@ -199,4 +212,6 @@ export async function deleteCombo(id: string): Promise<boolean> {
 		invalidateApiKeyCache()
 		return true
 	})
+	invalidateScopeCache(COMBO_SCOPE)
+	return deleted
 }

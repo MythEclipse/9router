@@ -7,6 +7,7 @@
 import { exportDb } from "./dbExport.ts"
 import type { ApiKeyRow, DbExportPayload, ImportProgress } from "./dbTypes.ts"
 import { getAdapter } from "./driver.ts"
+import { invalidateAllScopeCaches } from "./helpers/scopeCache.ts"
 import { invalidateApiKeyCache } from "./repos/apiKeysRepo.ts"
 import { invalidateNodeCache } from "./repos/nodesRepo.ts"
 import { invalidatePricingCache } from "./repos/pricingRepo.ts"
@@ -43,6 +44,9 @@ export async function importDb(payload: DbExportPayload): Promise<DbExportPayloa
 	invalidatePricingCache()
 	invalidateApiKeyCache()
 	invalidateNodeCache()
+	// The restore rewrote kv scopes and the combos table directly, so every memo
+	// the request path keeps over them is stale too.
+	invalidateAllScopeCaches()
 
 	return await exportDb()
 }
@@ -110,6 +114,9 @@ export async function importDbProgressive(
 	invalidatePricingCache()
 	invalidateApiKeyCache()
 	invalidateNodeCache()
+	// The restore rewrote kv scopes and the combos table directly, so every memo
+	// the request path keeps over them is stale too.
+	invalidateAllScopeCaches()
 
 	return await exportDb()
 }
