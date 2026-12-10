@@ -1,4 +1,4 @@
-# v33.5.0 (2026-12-10) · 10 commits
+# v33.5.1 (2026-12-10) · 13 commits
 
 ## Fixes
 - **Changelog**: merge into today's section instead of replacing it
@@ -23,8 +23,6 @@
 ## Internal
 - **General**: adjust package.json version (bump)
 - **General**: normalize workflows and maintenance files
-
-# v33.4.1 (2026-12-10) · 4 commits
 
 ## Fixes
 - **Web**: optimize frontend for Next.js 16
@@ -141,7 +139,6 @@
 - **The icon-font scaffold is deleted rather than left dormant.** `@font-face` and the `.material-symbols-outlined` / `.fonts-loaded` / `.fill-1` rules are out of `globals.css`, the `fonts-loading` gate script is out of `layout.tsx`, and `scripts/build_icon_subset.py` and the two files it generated under `public/fonts/` are removed along with the `material-symbols` devDependency. `ui-icons-and-changelog.test.ts` no longer asserts a glyph list; it now fails if `material-symbols` markup or CSS returns, if the layout waits on a font again, or if any of the icon names used in `src/` is missing from the registry — the check moved from "the font covers this" to "this name resolves".
 
 - **Plugin marks are Lucide too, and brand marks are not.** `PluginMark` carried nine hand-drawn pictograms; each has an exact Lucide equivalent (Image, Eye, Brain, Activity, Rocket, ShieldCheck, Archive, Workflow, Zap) and keeping the per-key meaning was the point, so a bespoke 24-grid drawing no longer sits beside Lucide icons on the same model row. Third-party brand marks are the exception: `lucide-react` 1.x ships no brand icons at all, so the GitHub and Twitter marks stay as inline SVG rather than being replaced by an unrelated generic glyph, and the 9Router hexagon logo is untouched. The landing-page star and the combo drag handle did become `Star` and `GripVertical`.
-
 
 - **A CodeBuddy DSML marker that arrived one token at a time still leaked into the reply as prose.** The bridge waits for the whole marker before it stops forwarding, but a real stream delivers `<｜` and then `｜DSML｜` in separate frames — by the time the marker was recognisable, the frames carrying its first characters had already gone to the client. Measured on a token-per-frame reply, the client was sent `"<｜｜DSML｜"` as a `text` block next to the `tool_use` block, and on the Anthropic protocol that is the stall the DSML bridge exists to prevent. A frame whose reply now ends on something that could still grow into a marker (`<`, `<｜`, `<｜｜DSML`, …) is held back instead of forwarded; it is dropped if the next frames complete a marker, and released as prose if they never do, so a reply that merely ends a sentence with `x <` is still delivered byte for byte. Prose and markup are both lossless across the change — the tests assert the full text for the prose cases and an empty text for the tool case.
 
