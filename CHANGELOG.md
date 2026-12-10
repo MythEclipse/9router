@@ -35,11 +35,16 @@
 
   The file described a layout this repo no longer has — `src/` and `open-sse/` at the root, ESLint, npm scripts, a `pnpm-lock.yaml`. None of it resolves: the app is under `apps/web` with `open-sse` inside it, the API is `apps/api`, the db is the `@9router/db` package, lint is Biome, and every command is Bun. Rewritten against the tree, including the `compare-fails.mjs` catalogue rule for the suite (a raw red run is not a regression) and the stale-`.next/standalone` trap.
 - **General**: record the Turbopack optional-module fix accurately
+- **Usage**: record the request-path and usage-index optimizations
 
 ## Internal
 - **General**: adjust package.json version (bump)
 - **General**: normalize workflows and maintenance files
 - **CLI tools**: drop the imports forgeGrokOmp never used
+- **Deps**: sync `.github/dependabot.yml` from the ops template
+- **Deps**: sync `.github/workflows/codeql.yml` from the ops template
+- **Deps**: sync `.github/workflows/dependabot-auto-merge.yml` from the ops template
+- **DB**: drop the unused adapter parameter from the studio scope read
 
 ## Fixes
 - **Web**: optimize frontend for Next.js 16
