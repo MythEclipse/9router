@@ -1,12 +1,24 @@
-# v33.5.0 (2026-12-10) · 8 commits
+# v33.5.0 (2026-12-10) · 10 commits
 
 ## Fixes
 - **Changelog**: merge into today's section instead of replacing it
+
+  Regenerating rebuilt today's body from the day's commits, so a section holding hand-written prose was replaced by the handful of lines git happened to describe, and an un-dated block at the top (`# Unreleased`) was swallowed entirely because only a version heading ends today's section — observed as 3477 → 3486 → 3337 lines across two runs. Generated bullets are now folded into the existing body, a run with nothing new returns null and leaves the file byte-identical, and `--check` reports before any write instead of rewriting the file and bumping package.json on its way to saying it was stale.
+
+  The version also came from the newest changelog heading, which here still carries the upstream 0.5.x lineage while `scripts/bump-version.mjs` owns the manifests at 33.x. A heading can lag the manifest because the pre-push bump adds no section of its own, so reusing it wrote 33.4.1 back over a manifest already at 33.5.0. The manifest is now the authority, a heading is reused only when it is not older, and the write path refuses a version below the manifest as a second guard — `compareVersions` does the ordering numerically, since string comparison puts 33.4.1 above 33.5.0.
+
+  A section missing from today's body was appended at the end, after whatever prose trails the last existing section, which put `## Docs` below the hand-written notes as if they belonged to it. A new section is now spliced at its `SECTION_ORDER` position.
+
 - **Docker**: run the container as the `bun` user, not `node`
+
+  The runtime image is `oven/bun:1.3.14-alpine`, which ships the unprivileged `bun` user (uid 1000) and no `node` user at all, yet the Dockerfile chowned to `node:node` and the entrypoint ran `exec su-exec node` — a user that does not exist in the base image. It now chowns to `bun:bun`, sets `HOME=/home/bun`, and links `/home/bun/.9router` to `/app/data-home`.
+
 - **Web**: optimize frontend for Next.js 16
 
 ## Docs
 - **General**: correct AGENTS.md to the paths the code actually has
+
+  The file described a layout this repo no longer has — `src/` and `open-sse/` at the root, ESLint, npm scripts, a `pnpm-lock.yaml`. None of it resolves: the app is under `apps/web` with `open-sse` inside it, the API is `apps/api`, the db is the `@9router/db` package, lint is Biome, and every command is Bun. Rewritten against the tree, including the `compare-fails.mjs` catalogue rule for the suite (a raw red run is not a regression) and the stale-`.next/standalone` trap.
 
 ## Internal
 - **General**: adjust package.json version (bump)
