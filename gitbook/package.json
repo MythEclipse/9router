@@ -1,6 +1,6 @@
 {
   "name": "9router-docs",
-  "version": "33.5.2",
+  "version": "33.5.3",
   "type": "module",
   "scripts": {
     "dev": "next dev -p 3001",
