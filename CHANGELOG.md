@@ -1,3 +1,17 @@
+# v33.5.0 (2026-12-10) · 8 commits
+
+## Fixes
+- **Changelog**: merge into today's section instead of replacing it
+- **Docker**: run the container as the `bun` user, not `node`
+- **Web**: optimize frontend for Next.js 16
+
+## Docs
+- **General**: correct AGENTS.md to the paths the code actually has
+
+## Internal
+- **General**: adjust package.json version (bump)
+- **General**: normalize workflows and maintenance files
+
 # v33.4.1 (2026-12-10) · 4 commits
 
 ## Fixes
