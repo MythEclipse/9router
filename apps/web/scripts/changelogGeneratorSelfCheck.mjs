@@ -323,6 +323,48 @@ run("a non-version block at the top is never dropped", () => {
 	)
 })
 
+run("a manifest ahead of today's heading is not written backwards", () => {
+	const dir = fixture()
+	commit(dir, "fix: first thing today")
+	regenerate(dir)
+	// The bump commit on pre-push raises the manifest and adds no section, so
+	// today's heading legitimately lags it. Regenerating must not write the old
+	// heading version back over the newer manifest.
+	const pkgFile = path.join(dir, "package.json")
+	const ahead = readVersion(dir).replace(
+		/(\d+)\.(\d+)\.(\d+)/,
+		(_, a, b, c) => `${a}.${b}.${Number(c) + 5}`,
+	)
+	writeFileSync(
+		pkgFile,
+		JSON.stringify({ ...JSON.parse(readFileSync(pkgFile, "utf8")), version: ahead }, null, 2) + "\n",
+	)
+	commit(dir, "fix: second thing today")
+	regenerate(dir)
+	assert.equal(readVersion(dir), ahead, `manifest kept at ${ahead}, got ${readVersion(dir)}`)
+	const heading = readChangelog(dir).match(/^#\s+(v[^\s(]*)/m)
+	assert.equal(heading[1], `v${ahead}`, "heading adopts the manifest version, not the stale one")
+})
+
+run("a new section lands in SECTION_ORDER position, not after trailing prose", () => {
+	const dir = fixture()
+	commit(dir, "fix: first thing today")
+	regenerate(dir)
+	// Trailing hand-written prose under today's last section, then a docs commit:
+	// `## Docs` belongs before `## Internal`, never appended past the prose.
+	const file = path.join(dir, "CHANGELOG.md")
+	writeFileSync(file, `${readChangelog(dir)}\n- hand-written trailing note\n`)
+	commit(dir, "docs: write the deployment guide")
+	regenerate(dir)
+	const text = readChangelog(dir)
+	const docs = text.indexOf("## Docs")
+	const internal = text.indexOf("## Internal")
+	const prose = text.indexOf("- hand-written trailing note")
+	assert.ok(docs !== -1, "Docs section created")
+	assert.ok(docs < internal, `Docs (${docs}) before Internal (${internal})`)
+	assert.ok(prose < docs || prose > internal, "trailing prose stays outside the Docs block")
+})
+
 const failed = results.filter((r) => !r.ok)
 for (const r of results) {
 	console.log(`${r.ok ? "  ok  " : "  FAIL"} ${r.name}${r.err ? ` - ${r.err}` : ""}`)

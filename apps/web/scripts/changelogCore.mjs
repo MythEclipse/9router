@@ -155,6 +155,33 @@ export function bumpVersion(version, { feat = false } = {}) {
 	return `${major}.${feat ? minor + 1 : minor}.${feat ? 0 : patch + 1}${suffix}`
 }
 
+/**
+ * Order two versions numerically: -1 when `a` is older, 1 when newer, 0 equal.
+ *
+ * Plain string comparison is wrong here (it puts 33.4.1 above 33.5.0), and the
+ * manifests are already on a different major line from the changelog headings
+ * this repo inherited, so the guard that keeps the generator from writing a
+ * version backwards needs a real comparison rather than equality.
+ */
+export function compareVersions(a, b) {
+	const parse = (v) => {
+		const cleaned = String(v || "0.0.0")
+			.trim()
+			.replace(/^v/i, "")
+		const dash = cleaned.indexOf("-")
+		const core = cleaned.slice(0, dash === -1 ? undefined : dash)
+		const parts = core.split(".").map((n) => parseInt(n, 10) || 0)
+		while (parts.length < 3) parts.push(0)
+		return parts
+	}
+	const [a1, a2, a3] = parse(a)
+	const [b1, b2, b3] = parse(b)
+	if (a1 !== b1) return a1 < b1 ? -1 : 1
+	if (a2 !== b2) return a2 < b2 ? -1 : 1
+	if (a3 !== b3) return a3 < b3 ? -1 : 1
+	return 0
+}
+
 /** Version sections of an existing changelog, newest first. */
 export function parseSections(md) {
 	const sections = []
@@ -236,13 +263,33 @@ export function appendMissingBullets(body, bullets) {
 		if (!bySection.has(section)) bySection.set(section, [])
 		bySection.get(section).push(bullet)
 	}
+	const rank = (name) => {
+		const i = SECTION_ORDER.indexOf(name)
+		return i === -1 ? SECTION_ORDER.length : i
+	}
 	for (const section of SECTION_ORDER) {
 		const add = bySection.get(section)
 		if (!add) continue
 		const heading = `## ${section}`
 		const at = lines.indexOf(heading)
 		if (at === -1) {
-			lines.push("", heading, ...add)
+			// A section that is not there yet still belongs in SECTION_ORDER
+			// position, not at the end of the body. Appending unconditionally put
+			// `## Docs` after the hand-written prose that trails today's last
+			// section, which reads as if the notes were part of Docs.
+			let insertAt = lines.length
+			for (let i = 0; i < lines.length; i += 1) {
+				const m = lines[i].match(/^## (.+)$/)
+				if (m && rank(m[1].trim()) > rank(section)) {
+					insertAt = i
+					break
+				}
+			}
+			if (insertAt === lines.length) {
+				lines.push("", heading, ...add)
+			} else {
+				lines.splice(insertAt, 0, heading, ...add, "")
+			}
 			continue
 		}
 		// Append inside the heading's own block: up to the next `## ` or the end,

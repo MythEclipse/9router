@@ -25,6 +25,7 @@ import process from "node:process"
 import {
 	bulletsFromCommits,
 	bumpVersion,
+	compareVersions,
 	parseSections,
 	renderHeading,
 	renderSection,
@@ -81,6 +82,13 @@ function writeVersion(version) {
 	try {
 		const pkg = JSON.parse(readFileSync(PKG, "utf8"))
 		if (pkg.version === version) return false
+		// Never move the manifest backwards. `scripts/bump-version.mjs` owns the
+		// version and runs on pre-push; this generator reuses an existing
+		// section's heading, and that heading can lag the manifest (a bump
+		// commit lands with no changelog section of its own). Writing the old
+		// heading back turned a bump into a downgrade - observed as 33.5.0
+		// rewritten to 33.4.1.
+		if (compareVersions(version, pkg.version) < 0) return false
 		pkg.version = version
 		writeFileSync(PKG, `${JSON.stringify(pkg, null, 2)}\n`)
 		return true
@@ -121,16 +129,22 @@ function main() {
 	// Today's section already exists: reuse its version and merge into its body
 	// instead of rebuilding it, so hand-written prose there is never replaced.
 	//
-	// A NEW section's version comes from the manifest, not from the newest
-	// changelog heading. `scripts/bump-version.mjs` owns the version and writes
-	// it into every manifest on pre-push; this repo's changelog still carries the
-	// upstream 0.5.x lineage while the manifests are on 33.x, so deriving from
-	// the changelog produced a heading that walked the version backwards.
-	const version = todayTop
-		? (todayTop.title.match(/^v[^\s(]*/) || [])[0]
-		: `v${bumpVersion(`v${readVersion()}`, {
-				feat: bullets.some((b) => b.section === "Features"),
-			}).replace(/^v/i, "")}`
+	// The version itself comes from the manifest, never from the changelog: the
+	// manifest is what `scripts/bump-version.mjs` owns and rewrites on pre-push,
+	// and this repo's changelog still carries the upstream 0.5.x lineage. A
+	// heading can therefore lag the manifest (the bump commit adds no section of
+	// its own), so reusing it verbatim walked the version backwards - observed
+	// as v33.4.1 surviving a manifest bump to 33.5.0.
+	const manifestVersion = `v${readVersion()}`
+	const headingVersion = todayTop ? (todayTop.title.match(/^v[^\s(]*/) || [])[0] : null
+	const version =
+		headingVersion && compareVersions(headingVersion, manifestVersion) >= 0
+			? headingVersion
+			: todayTop
+				? manifestVersion
+				: `v${bumpVersion(manifestVersion, {
+						feat: bullets.some((b) => b.section === "Features"),
+					}).replace(/^v/i, "")}`
 
 	const heading = renderHeading({ version, date, commitCount })
 	const next = spliceChangelog(existing, { heading, bullets, version, date })
