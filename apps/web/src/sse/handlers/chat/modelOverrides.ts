@@ -69,9 +69,10 @@ export async function resolveModelOverrides({
 	try {
 		const { getStudioModel, getModelOverride } = await import("@9router/db/repos/modelEditorRepo")
 		const studio = await getStudioModel(modelStr)
-		const legacy = provider ? await getModelOverride(`${provider}|${model}`) : null
 		// Both arms are loose JSON; ModelOverrideRecord is the subset the router reads.
-		const override = (studio ?? legacy) as ModelOverrideRecord | null
+		// A Studio record already wins, so only read the legacy row when it is absent.
+		const override = (studio ??
+			(provider ? await getModelOverride(`${provider}|${model}`) : null)) as ModelOverrideRecord | null
 		if (override) {
 			if (override.inputMultiplier || override.outputMultiplier) {
 				modelMultipliers = {

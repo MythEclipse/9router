@@ -113,4 +113,48 @@ describe("Schema migrations", () => {
 		const idx = db2.all(`PRAGMA index_list(providerNodes)`).map((i) => i.name)
 		expect(idx).toContain("idx_pn_type")
 	})
+
+	it("upgrades key-scoped usage indexing through restart with a single safety backup", async () => {
+		const { getAdapter } = await import("@9router/db/driver")
+		const { SCHEMA_VERSION } = await import("@9router/db/schema")
+		const db = await getAdapter()
+		db.run("INSERT INTO usageHistory(timestamp, apiKey, promptTokens) VALUES (?, ?, ?)", [
+			"2026-12-10T08:00:00.000Z",
+			"synthetic-upgrade-key",
+			42,
+		])
+		db.exec("DROP INDEX idx_uh_api_key_ts")
+		db.run("UPDATE _meta SET value = ? WHERE key = 'backupSchemaVersion'", [
+			String(SCHEMA_VERSION - 1),
+		])
+		db.close?.()
+
+		delete global._dbAdapter
+		vi.resetModules()
+		const { getAdapter: restart } = await import("@9router/db/driver")
+		const upgraded = await restart()
+		expect(upgraded.all("PRAGMA index_list(usageHistory)").map((row) => row.name)).toContain(
+			"idx_uh_api_key_ts",
+		)
+		expect(
+			upgraded.get("SELECT promptTokens FROM usageHistory WHERE apiKey = ?", [
+				"synthetic-upgrade-key",
+			]),
+		).toEqual({ promptTokens: 42 })
+		expect(upgraded.get("SELECT value FROM _meta WHERE key = 'backupSchemaVersion'").value).toBe(
+			String(SCHEMA_VERSION),
+		)
+		const backupDir = path.join(tempDir, "db", "backups")
+		const backups = fs.readdirSync(backupDir)
+		expect(
+			backups.filter((name) => name.startsWith(`schema-${SCHEMA_VERSION - 1}-to-${SCHEMA_VERSION}`)),
+		).toHaveLength(1)
+		upgraded.close?.()
+
+		delete global._dbAdapter
+		vi.resetModules()
+		const { getAdapter: restartAgain } = await import("@9router/db/driver")
+		await restartAgain()
+		expect(fs.readdirSync(backupDir)).toEqual(backups)
+	})
 })
