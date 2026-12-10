@@ -1,4 +1,12 @@
-# Unreleased
+# v33.4.1 (2026-12-10) · 4 commits
+
+## Fixes
+- **Web**: optimize frontend for Next.js 16
+
+## Internal
+- **General**: adjust package.json version (bump)
+- **General**: normalize workflows and maintenance files
+
 - **Maintenance:** Normalize CI, Dependabot, and documentation formatting, refresh changelog/icon test formatting, remove an unused test import, and update the checked-in lint baseline.
 
 - **A rate limit on a VPN-backed proxy pool can now rotate the exit instead of exhausting the pool.** `excludePoolIds` and `markProxyUnhealthy` both assume the pool is what is spent: exclude it, and the next pool gets a clean IP. That is right for a list of independent proxies and wrong for one VPN with many servers — with a single pool the exclusion leaves nothing to retry, and the request dies while a fresh exit was one re-dial away. A pool may now declare `vpnRotateUrl`; on a limit the exit behind it is re-dialled and the **same** pool is retried. The connection is still excluded, because its session/credential state is what the limit attached to; only the pool is spared. `apps/web/src/lib/network/vpnRotation.ts` owns the dial and is deliberately narrow: concurrent 429s share one dial (a burst is the normal case, and each request dialling its own tunnel would leave the last to arrive invalidating the exit the earlier ones validated), a 20 s cooldown returns `true` rather than `false` (the caller then retries the fresh exit instead of excluding a pool over a limit the new exit may not share), and an unreachable rotator fails open to the old exclusion path rather than turning a rate limit into a hang.
