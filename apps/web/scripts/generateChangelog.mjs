@@ -25,8 +25,8 @@ import process from "node:process"
 import {
 	bulletsFromCommits,
 	bumpVersion,
-	latestVersion,
 	parseSections,
+	renderHeading,
 	renderSection,
 	spliceChangelog,
 	todayStamp,
@@ -118,33 +118,43 @@ function main() {
 		return 0
 	}
 
-	// Today's section already exists: reuse its version and rebuild the body
-	// from the same commits. This is what keeps a second run idempotent instead
-	// of bumping 0.5.152 to 0.5.153 every time.
+	// Today's section already exists: reuse its version and merge into its body
+	// instead of rebuilding it, so hand-written prose there is never replaced.
+	//
+	// A NEW section's version comes from the manifest, not from the newest
+	// changelog heading. `scripts/bump-version.mjs` owns the version and writes
+	// it into every manifest on pre-push; this repo's changelog still carries the
+	// upstream 0.5.x lineage while the manifests are on 33.x, so deriving from
+	// the changelog produced a heading that walked the version backwards.
 	const version = todayTop
 		? (todayTop.title.match(/^v[^\s(]*/) || [])[0]
-		: `v${bumpVersion(latestVersion(existing) || `v${readVersion()}`, {
+		: `v${bumpVersion(`v${readVersion()}`, {
 				feat: bullets.some((b) => b.section === "Features"),
 			}).replace(/^v/i, "")}`
 
-	const section = renderSection({ version, date, bullets, commitCount })
-	const next = spliceChangelog(existing, section, { version, date })
+	const heading = renderHeading({ version, date, commitCount })
+	const next = spliceChangelog(existing, { heading, bullets, version, date })
+
+	// --check is a report, never a write. It used to fall through to
+	// writeFileSync and report afterwards, so a check of an out-of-date file
+	// rewrote it (and bumped package.json) on the way to saying it was stale.
+	if (check) {
+		if (next === null || next === existing) return 0
+		console.error("[changelog] CHANGELOG.md is out of date; run: node scripts/generateChangelog.mjs")
+		return 1
+	}
 
 	if (dryRun) {
-		console.log(section)
+		console.log(renderSection({ version, date, bullets, commitCount }))
 		return 0
 	}
-	if (next === existing) {
+	if (next === null || next === existing) {
 		return 0
 	}
 
 	writeFileSync(CHANGELOG, next)
 	const bumped = version.replace(/^v/i, "")
 	const versionWritten = writeVersion(bumped)
-	if (check) {
-		console.error("[changelog] CHANGELOG.md is out of date; run: node scripts/generateChangelog.mjs")
-		return 1
-	}
 	console.log(
 		`[changelog] ${version} (${date}) - ${commitCount} commit${commitCount === 1 ? "" : "s"}${versionWritten ? `, version ${bumped}` : ""}`,
 	)

@@ -189,14 +189,18 @@ export function latestDate(md) {
 	return first ? (first[1].match(HEADING_DATE) || [])[1] || null : null
 }
 
-export function renderSection({ version, date, bullets, commitCount }) {
+export function renderHeading({ version, date, commitCount }) {
+	const commitLabel = commitCount ? ` · ${commitCount} commit${commitCount === 1 ? "" : "s"}` : ""
+	return `# ${version} (${date})${commitLabel}`
+}
+
+export function renderBody({ bullets }) {
 	const bySection = new Map()
 	for (const { section, bullet } of bullets) {
 		if (!bySection.has(section)) bySection.set(section, [])
 		bySection.get(section).push(bullet)
 	}
-	const commitLabel = commitCount ? ` · ${commitCount} commit${commitCount === 1 ? "" : "s"}` : ""
-	const parts = [`# ${version} (${date})${commitLabel}`]
+	const parts = []
 	for (const section of SECTION_ORDER) {
 		const lines = bySection.get(section)
 		if (lines && lines.length) parts.push(`## ${section}\n${lines.join("\n")}`)
@@ -204,40 +208,106 @@ export function renderSection({ version, date, bullets, commitCount }) {
 	return parts.join("\n\n")
 }
 
-/**
- * Put `section` at the top of `md`, replacing the previous section when that
- * section is the same version+date (the regenerate-today case).
- */
-export function spliceChangelog(md, section, { version, date }) {
-	const text = String(md || "").trim()
-	// Match the FIRST LINE only: VERSION_HEADING is anchored with $ and the
-	// changelog is multiline, so running it against the whole document never
-	// matches a heading and every run would prepend a duplicate section.
-	const firstLine = text.split("\n")[0]
-	const match = firstLine.match(VERSION_HEADING)
-	const firstIsSame =
-		Boolean(match) &&
-		match[1].trim().startsWith(version) &&
-		((match[1].match(HEADING_DATE) || [])[1] || null) === date
+export function renderSection({ version, date, bullets, commitCount }) {
+	const heading = renderHeading({ version, date, commitCount })
+	const body = renderBody({ bullets })
+	return body ? `${heading}\n\n${body}` : heading
+}
 
-	if (firstIsSame) {
-		// Skip the WHOLE old section (heading + body), not just the heading line,
-		// or the old body is kept and the new one is prepended on top of it.
-		const rest = text.slice(match[0].length + (text[match[0].length] === "\n" ? 1 : 0))
-		// Locate the next version heading by scanning lines: VERSION_HEADING is $
-		// -anchored without the m flag, so a whole-document match silently fails
-		// and everything below the first section would be dropped.
-		const restLines = rest.split("\n")
-		let after = ""
-		for (let i = 0; i < restLines.length; i += 1) {
-			if (restLines[i].match(VERSION_HEADING)) {
-				after = restLines.slice(i).join("\n")
+/**
+ * Fold generated bullets into an existing body without dropping a line of it.
+ *
+ * The section for today may hold prose a human wrote (release notes for a day
+ * whose commits say nothing useful), and the generator owns only the bullets it
+ * derives from git. Regenerating must therefore ADD what is missing, never
+ * replace what is there: the earlier behaviour replaced the whole body and a
+ * single run over a hand-written section deleted it.
+ *
+ * Returns null when every bullet is already present, which is what keeps a
+ * second run byte-identical.
+ */
+export function appendMissingBullets(body, bullets) {
+	const text = String(body || "").replace(/\s+$/, "")
+	const missing = (bullets || []).filter(({ bullet }) => !text.includes(bullet))
+	if (!missing.length) return null
+	const lines = text ? text.split("\n") : []
+	const bySection = new Map()
+	for (const { section, bullet } of missing) {
+		if (!bySection.has(section)) bySection.set(section, [])
+		bySection.get(section).push(bullet)
+	}
+	for (const section of SECTION_ORDER) {
+		const add = bySection.get(section)
+		if (!add) continue
+		const heading = `## ${section}`
+		const at = lines.indexOf(heading)
+		if (at === -1) {
+			lines.push("", heading, ...add)
+			continue
+		}
+		// Append inside the heading's own block: up to the next `## ` or the end,
+		// trailing blank lines left after it so the next block keeps its gap.
+		let end = lines.length
+		for (let i = at + 1; i < lines.length; i += 1) {
+			if (/^## /.test(lines[i])) {
+				end = i
 				break
 			}
 		}
-		return `${section}\n\n${after}`.trim() + "\n"
+		while (end > at + 1 && lines[end - 1].trim() === "") end -= 1
+		lines.splice(end, 0, ...add)
 	}
-	return `${section}\n\n${text}`.trim() + "\n"
+	return lines.join("\n")
+}
+
+/**
+ * Put today's section at the top of `md`, merging into it when a section for the
+ * same version+date is already there (the regenerate-today case).
+ *
+ * The merge is the point: the existing body is kept verbatim and the generated
+ * bullets are added to it, so a day whose section holds hand-written prose
+ * survives a regeneration instead of being replaced by the handful of lines git
+ * happens to describe. The old version rebuilt the body from commits and, on a
+ * second run, also dropped every line between today's heading and the next
+ * version heading — which is where an un-dated block such as `# Unreleased`
+ * lives, because it is not a version heading.
+ *
+ * Returns null when nothing changed, so the caller can leave the file
+ * byte-identical and skip the version bump.
+ */
+export function spliceChangelog(md, { heading, bullets, version, date }) {
+	const text = String(md || "").trim()
+	const lines = text.split("\n")
+	const firstMatch = lines[0].match(VERSION_HEADING)
+	const firstIsSame =
+		Boolean(firstMatch) &&
+		firstMatch[1].trim().startsWith(version) &&
+		((firstMatch[1].match(HEADING_DATE) || [])[1] || null) === date
+
+	if (!firstIsSame) {
+		const body = renderBody({ bullets })
+		const section = body ? `${heading}\n\n${body}` : heading
+		return `${section}\n\n${text}`.trim() + "\n"
+	}
+
+	// Today's section runs from line 1 to the next VERSION heading. VERSION_HEADING
+	// is $-anchored without the m flag, so it is tested per line here rather than
+	// against the whole document.
+	let end = lines.length
+	for (let i = 1; i < lines.length; i += 1) {
+		if (lines[i].match(VERSION_HEADING)) {
+			end = i
+			break
+		}
+	}
+	const oldBody = lines.slice(1, end).join("\n")
+	const merged = appendMissingBullets(oldBody, bullets)
+	if (merged === null) return null
+
+	const body = merged.trim()
+	const section = body ? `${heading}\n\n${body}` : heading
+	const after = lines.slice(end).join("\n")
+	return `${section}\n\n${after}`.trim() + "\n"
 }
 
 export { AREA_KEYWORDS, SECTION_ORDER }

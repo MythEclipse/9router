@@ -13,13 +13,36 @@
  * Run with: node scripts/changelogGeneratorSelfCheck.mjs
  */
 import { execFileSync } from "node:child_process"
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = path.resolve(here, "..")
+/**
+ * The repo root is where CHANGELOG.md and the root package.json live. Walk up
+ * to it instead of assuming a fixed depth: these scripts ship twice (apps/web
+ * and cli/app), so a hardcoded `..` resolved to apps/web and every fixture copy
+ * failed with ENOENT.
+ */
+function findRepoRoot(start) {
+	let dir = start
+	for (;;) {
+		const pkg = path.join(dir, "package.json")
+		if (existsSync(pkg) && existsSync(path.join(dir, "CHANGELOG.md"))) return dir
+		const parent = path.dirname(dir)
+		if (parent === dir) throw new Error(`no repo root (CHANGELOG.md + package.json) above ${start}`)
+		dir = parent
+	}
+}
+const REPO_ROOT = findRepoRoot(here)
 
 const results = []
 function run(name, fn) {
@@ -233,6 +256,70 @@ run("entries land under Features / Fixes, not bare fix: bullets", () => {
 	assert.ok(
 		!text.split("\n").some((l) => l.startsWith("- fix:") || l.startsWith("- feat:")),
 		"no bare type bullets",
+	)
+})
+
+run("--check reports without writing the file or the version", () => {
+	const dir = fixture()
+	commit(dir, "fix: first thing today")
+	const before = readChangelog(dir)
+	const beforeVersion = readVersion(dir)
+	let failed = false
+	try {
+		node(dir, "scripts/generateChangelog.mjs", "--check")
+	} catch (err) {
+		failed = true
+	}
+	assert.ok(failed, "--check exits non-zero for an out-of-date file")
+	assert.equal(readChangelog(dir), before, "--check left CHANGELOG.md untouched")
+	assert.equal(readVersion(dir), beforeVersion, "--check left package.json untouched")
+	// And a check on an up-to-date file succeeds instead of rewriting it.
+	regenerate(dir)
+	const settled = readChangelog(dir)
+	const settledVersion = readVersion(dir)
+	node(dir, "scripts/generateChangelog.mjs", "--check")
+	assert.equal(readChangelog(dir), settled, "clean --check left CHANGELOG.md untouched")
+	assert.equal(readVersion(dir), settledVersion, "clean --check left package.json untouched")
+})
+
+run("hand-written prose in today's section survives regeneration", () => {
+	const dir = fixture()
+	commit(dir, "fix: first thing today")
+	regenerate(dir)
+	// A human appends an entry under today's heading that no commit describes.
+	const file = path.join(dir, "CHANGELOG.md")
+	const authored = "- **Deploy**: a hand-written note about the rollout"
+	writeFileSync(file, readChangelog(dir).replace("\n\n## ", `\n${authored}\n\n## `))
+	commit(dir, "fix: second thing today")
+	regenerate(dir)
+	const text = readChangelog(dir)
+	assert.ok(text.includes(authored), "authored entry kept")
+	assert.ok(text.includes("second thing today"), "new commit still folded in")
+})
+
+run("a non-version block at the top is never dropped", () => {
+	const dir = fixture()
+	// `# Unreleased` is not a version heading; a regeneration that rebuilds
+	// today's section must not swallow the lines beneath it. The count is
+	// measured relative to what the fixture already carries, because the real
+	// changelog may itself hold an un-dated block.
+	const file = path.join(dir, "CHANGELOG.md")
+	const original = readChangelog(dir)
+	const unDatedBefore = original
+		.split("\n")
+		.filter((l) => l.startsWith("# ") && !/^# v/.test(l)).length
+	writeFileSync(file, `# Unreleased\n- a note with no version yet\n\n${original}`)
+	commit(dir, "fix: first thing today")
+	regenerate(dir)
+	regenerate(dir)
+	const text = readChangelog(dir)
+	assert.ok(text.includes("- a note with no version yet"), "un-dated block preserved")
+	assert.ok(text.includes("first thing today"), "today's bullet added")
+	const unDatedAfter = text.split("\n").filter((l) => l.startsWith("# ") && !/^# v/.test(l)).length
+	assert.equal(
+		unDatedAfter,
+		unDatedBefore + 1,
+		`exactly one non-version heading added, got ${unDatedBefore} -> ${unDatedAfter}`,
 	)
 })
 
