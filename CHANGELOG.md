@@ -13,6 +13,12 @@
 
   The runtime image is `oven/bun:1.3.14-alpine`, which ships the unprivileged `bun` user (uid 1000) and no `node` user at all, yet the Dockerfile chowned to `node:node` and the entrypoint ran `exec su-exec node` — a user that does not exist in the base image. It now chowns to `bun:bun`, sets `HOME=/home/bun`, and links `/home/bun/.9router` to `/app/data-home`.
 
+- **Database**: load `better-sqlite3` dynamically so the image build stops failing on it
+
+  The container image lane died in `bun run build` with `Turbopack build failed with 2 errors: Module not found: Can't resolve 'better-sqlite3'`. The package is a native binding and installs as an empty directory on a platform with no prebuilt binary — the Alpine builder has no musl prebuild for the pinned version, and its node-gyp fallback fails on Node 24 — yet `betterSqliteAdapter.ts` imported it statically at the top of the file. Turbopack resolves a static import at compile time, so an empty package directory is a fatal resolution error for the whole app, even though the runtime never loads that adapter: the image runs Bun, and `driver.ts` skips better-sqlite3 whenever `process.versions.bun` is set. The import is now dynamic inside the factory, which keeps the failure inside `tryBetterSqlite`'s `catch` where the chain falls through to `node:sqlite` or `sql.js`; the three sibling adapters already worked this way. The factory is now async, and `driver.ts` awaits it — without the `await`, a rejected dynamic import would have escaped the `try` as an unhandled rejection instead of being caught.
+
+  `better-sqlite3` also sat in `dependencies` of both `packages/db` and `apps/web`, which makes the native build mandatory and contradicts the documented design — `AGENTS.md` describes it as a deliberately optional dependency so install never fails without build tools. Moved to `optionalDependencies` in both manifests, with `bun.lock` regenerated.
+
 - **Web**: optimize frontend for Next.js 16
 
 ## Docs
