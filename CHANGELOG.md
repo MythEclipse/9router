@@ -1,4 +1,4 @@
-# v33.5.1 (2026-12-10) · 13 commits
+# v33.5.2 (2026-12-10) · 16 commits
 
 ## Fixes
 - **Changelog**: merge into today's section instead of replacing it
