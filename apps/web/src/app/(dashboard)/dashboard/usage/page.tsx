@@ -1,14 +1,28 @@
 "use client"
 
-import { useRouter, useSearchParams } from "next/navigation"
+import dynamic from "next/dynamic"
+import { useSearchParams } from "next/navigation"
 import { Suspense, useState } from "react"
-import { CardSkeleton, RequestLogger, SegmentedControl } from "@/shared/components"
+import { CardSkeleton, SegmentedControl } from "@/shared/components"
 import UsageStats from "@/shared/components/UsageStats"
-import ErrorClassificationTab from "./components/ErrorClassificationTab.tsx"
-import HealthTab from "./components/HealthTab.tsx"
-import ModelLeaderboardTab from "./components/ModelLeaderboardTab.tsx"
-import RequestDetailsTab from "./components/RequestDetailsTab.tsx"
-import TokenSavingsTab from "./components/TokenSavingsTab.tsx"
+
+// Only load secondary panels when their tab is selected.
+const RequestLogger = dynamic(() => import("@/shared/components/RequestLogger"), {
+	loading: CardSkeleton,
+})
+const ErrorClassificationTab = dynamic(() => import("./components/ErrorClassificationTab.tsx"), {
+	loading: CardSkeleton,
+})
+const HealthTab = dynamic(() => import("./components/HealthTab.tsx"), { loading: CardSkeleton })
+const ModelLeaderboardTab = dynamic(() => import("./components/ModelLeaderboardTab.tsx"), {
+	loading: CardSkeleton,
+})
+const RequestDetailsTab = dynamic(() => import("./components/RequestDetailsTab.tsx"), {
+	loading: CardSkeleton,
+})
+const TokenSavingsTab = dynamic(() => import("./components/TokenSavingsTab.tsx"), {
+	loading: CardSkeleton,
+})
 
 const PERIODS = [
 	{ value: "today", label: "Today" },
@@ -29,7 +43,6 @@ export default function UsagePage() {
 
 function UsageContent() {
 	const searchParams = useSearchParams()
-	const router = useRouter()
 
 	const [period, setPeriod] = useState("today")
 
@@ -44,7 +57,8 @@ function UsageContent() {
 		if (value === activeTab) return
 		const params = new URLSearchParams(searchParams)
 		params.set("tab", value)
-		router.push(`/dashboard/usage?${params.toString()}`, { scroll: false })
+		// Tabs are client state: sync the URL without requesting a new RSC payload.
+		window.history.pushState(null, "", `?${params.toString()}${window.location.hash}`)
 	}
 
 	return (

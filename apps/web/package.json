@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "cross-env NEXT_DIST_DIR=.next-dev bun --bun next dev --port 20128 --hostname 127.0.0.1",
-    "dev:webpack": "cross-env NEXT_DIST_DIR=.next-dev bun --bun next dev --port 20128 --hostname 127.0.0.1",
+    "dev:webpack": "cross-env NEXT_DIST_DIR=.next-dev bun --bun next dev --webpack --port 20128 --hostname 127.0.0.1",
     "dev:node": "cross-env NEXT_DIST_DIR=.next-dev next dev --port 20128 --hostname 127.0.0.1",
     "build": "bun --bun next build",
     "build:node": "next build",

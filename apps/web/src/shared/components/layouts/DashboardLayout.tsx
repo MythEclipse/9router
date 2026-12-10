@@ -1,7 +1,7 @@
 "use client"
 
 import { usePathname } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useNotificationStore } from "@/store/notificationStore"
 import Header from "../Header.tsx"
 import Icon from "../Icon"
@@ -39,24 +39,6 @@ export default function DashboardLayout({ children }) {
 	const notifications = useNotificationStore((state) => state.notifications)
 	const removeNotification = useNotificationStore((state) => state.removeNotification)
 
-	// Preload heavy usage charts in background when browser is idle
-	useEffect(() => {
-		const preload = () => {
-			import("@/shared/components/UsageStats").catch(() => {})
-			import("@/app/(dashboard)/dashboard/usage/components/UsageChart").catch(() => {})
-			import("@/app/(dashboard)/dashboard/usage/components/ProviderBarChart").catch(() => {})
-			import("@/app/(dashboard)/dashboard/usage/components/TopModelsChart").catch(() => {})
-		}
-		if (typeof window !== "undefined") {
-			if ("requestIdleCallback" in window) {
-				const id = window.requestIdleCallback(preload, { timeout: 4000 })
-				return () => window.cancelIdleCallback(id)
-			}
-			const timer = setTimeout(preload, 2500)
-			return () => clearTimeout(timer)
-		}
-	}, [])
-
 	return (
 		<div className="flex h-screen w-full overflow-hidden bg-bg">
 			<div className="fixed top-4 right-4 z-[80] flex w-[min(92vw,380px)] flex-col gap-2">
@@ -92,7 +74,9 @@ export default function DashboardLayout({ children }) {
 
 			{/* Mobile sidebar overlay */}
 			{sidebarOpen && (
-				<div
+				<button
+					type="button"
+					aria-label="Close sidebar"
 					className="fixed inset-0 z-40 bg-scrim/40 lg:hidden"
 					onClick={() => setSidebarOpen(false)}
 				/>

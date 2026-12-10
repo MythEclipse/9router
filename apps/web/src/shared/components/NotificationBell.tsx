@@ -1,5 +1,6 @@
 "use client"
 
+import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSessionStore } from "@/store/sessionStore"
 import { useTaskStore } from "@/store/taskStore"
@@ -28,6 +29,7 @@ const SEVERITY_STYLE = {
  * visible while this menu is open, and the badge says the rest of the time.
  */
 export default function NotificationBell() {
+	const router = useRouter()
 	const role = useSessionStore((state) => state.role)
 	const isAdmin = role !== "apikey"
 	const [open, setOpen] = useState(false)
@@ -209,8 +211,8 @@ export default function NotificationBell() {
 	// page that owns the run.
 	const handlePick = (task) => {
 		setOpen(false)
-		if (task.href && typeof window !== "undefined") {
-			window.location.assign(task.href)
+		if (task.href) {
+			router.push(task.href)
 		}
 	}
 

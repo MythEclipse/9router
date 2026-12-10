@@ -62,12 +62,6 @@ const nextConfig = {
 	images: {
 		unoptimized: true,
 	},
-	typescript: {
-		// The codemod renamed .js components to .tsx and added interface/type
-		// annotations; these were untyped JS before the upgrade, so pre-existing
-		// JS patterns now surface as type errors. Do not fail the build on them.
-		ignoreBuildErrors: true,
-	},
 	// Next 16: tracing keys moved out of experimental to top-level.
 	outputFileTracingRoot: tracingRoot,
 	outputFileTracingExcludes: {

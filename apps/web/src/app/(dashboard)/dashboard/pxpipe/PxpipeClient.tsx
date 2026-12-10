@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useCallback, useEffect, useState } from "react"
 import {
 	Area,
@@ -124,9 +125,12 @@ export default function PxpipeClient() {
 					PXPIPE Dashboard
 				</h2>
 				<div className="flex items-center gap-2">
-					<a href="/dashboard/token-saver" className="text-xs text-primary underline hover:opacity-80">
+					<Link
+						href="/dashboard/token-saver"
+						className="text-xs text-primary underline hover:opacity-80"
+					>
 						Token Saver settings
-					</a>
+					</Link>
 					<Button size="sm" variant="ghost" onClick={refresh} disabled={loading}>
 						{loading ? "Refreshing…" : "Refresh"}
 					</Button>
@@ -163,6 +167,7 @@ export default function PxpipeClient() {
 					<div className="flex items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1">
 						{WINDOW_TABS.map((tab) => (
 							<button
+								type="button"
 								key={tab.id}
 								onClick={() => setWindowId(tab.id)}
 								className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${

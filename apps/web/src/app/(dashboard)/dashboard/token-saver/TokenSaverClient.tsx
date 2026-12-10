@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { getCurrentLocale, onLocaleChange } from "@/i18n/runtime"
 import { Button, Card, ConfirmModal, Input, Modal, Toggle } from "@/shared/components"
@@ -715,6 +716,7 @@ export default function TokenSaverClient() {
 							})}
 							{pendingExtras.length > 0 && (
 								<button
+									type="button"
 									onClick={handleInstallExtras}
 									disabled={extrasActionLoading}
 									className="text-xs px-2.5 py-1 rounded bg-primary text-white hover:opacity-90 disabled:opacity-50"
@@ -760,6 +762,7 @@ export default function TokenSaverClient() {
 								<div className="flex items-center gap-1.5 flex-wrap">
 									{visibleCavemanLevels.map((lvl) => (
 										<button
+											type="button"
 											key={lvl.id}
 											onClick={() => handleCavemanLevel(lvl.id)}
 											className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
@@ -804,6 +807,7 @@ export default function TokenSaverClient() {
 								<div className="flex items-center gap-1.5 flex-wrap">
 									{PONYTAIL_LEVELS.map((lvl) => (
 										<button
+											type="button"
 											key={lvl.id}
 											onClick={() => handlePonytailLevel(lvl.id)}
 											className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
@@ -861,6 +865,7 @@ export default function TokenSaverClient() {
 								<div className="flex items-center gap-1.5">
 									{PRUNING_PRESETS.map((lvl) => (
 										<button
+											type="button"
 											key={lvl.id}
 											onClick={() => applyPruningPreset(lvl)}
 											className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
@@ -924,8 +929,11 @@ export default function TokenSaverClient() {
 						{semanticCacheEnabled && (
 							<div className="mt-2 space-y-1.5">
 								<div className="flex items-center gap-1.5 flex-wrap">
-									<label className="text-xs text-text-muted">TTL (h)</label>
+									<label htmlFor="pxpipe-cache-ttl" className="text-xs text-text-muted">
+										TTL (h)
+									</label>
 									<input
+										id="pxpipe-cache-ttl"
 										type="number"
 										min="1"
 										max="720"
@@ -933,8 +941,11 @@ export default function TokenSaverClient() {
 										onChange={(e) => handleCacheTtlChange(e.target.value)}
 										className="w-14 px-2 py-1 text-xs rounded border border-border bg-surface text-text-main font-mono"
 									/>
-									<label className="text-xs text-text-muted">Max entries</label>
+									<label htmlFor="pxpipe-cache-max-entries" className="text-xs text-text-muted">
+										Max entries
+									</label>
 									<input
+										id="pxpipe-cache-max-entries"
 										type="number"
 										min="10"
 										max="10000"
@@ -984,9 +995,9 @@ export default function TokenSaverClient() {
 								>
 									{pxpipeStatus.installed ? "Manage" : "Setup"}
 								</button>
-								<a href="/dashboard/pxpipe" className="text-xs text-primary underline hover:opacity-80">
+								<Link href="/dashboard/pxpipe" className="text-xs text-primary underline hover:opacity-80">
 									Dashboard
-								</a>
+								</Link>
 							</div>
 							<p className="text-sm text-text-muted mt-1">
 								Transforms large textual context into optimized images before sending to the LLM. Ideal for
@@ -1179,12 +1190,12 @@ export default function TokenSaverClient() {
 							>
 								Repair
 							</Button>
-							<a
+							<Link
 								href="/dashboard/pxpipe#logs"
 								className="col-span-2 rounded border border-border px-4 py-2 text-center text-sm hover:bg-surface-2"
 							>
 								Open Logs
-							</a>
+							</Link>
 						</div>
 					)}
 					<div className="flex flex-col gap-1">

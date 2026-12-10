@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AI_PROVIDERS, FREE_PROVIDERS } from "@/shared/constants/providers"
@@ -334,9 +335,9 @@ function LiveRequestStream({ requests = [] }) {
 					style={{ height: 200 }}
 				>
 					<span className="text-text-muted text-sm">No requests logged for this timeframe.</span>
-					<a href="/dashboard/endpoint" className="text-xs text-primary hover:underline font-medium">
+					<Link href="/dashboard/endpoint" className="text-xs text-primary hover:underline font-medium">
 						Send an API request to see real-time streaming metrics →
-					</a>
+					</Link>
 				</Card>
 			) : (
 				<div className={`grid min-w-0 gap-3 ${columns}`}>
@@ -935,6 +936,7 @@ export default function UsageStats({
 					<div className="grid flex-1 grid-cols-6 items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1 sm:flex sm:flex-none">
 						{PERIODS.map((p) => (
 							<button
+								type="button"
 								key={p.value}
 								onClick={() => setPeriod(p.value)}
 								disabled={fetching}
@@ -1042,12 +1044,14 @@ export default function UsageStats({
 						</select>
 						<div className="grid grid-cols-2 items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1 sm:flex">
 							<button
+								type="button"
 								onClick={() => setViewMode("costs")}
 								className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${viewMode === "costs" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
 							>
 								Costs
 							</button>
 							<button
+								type="button"
 								onClick={() => setViewMode("tokens")}
 								className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${viewMode === "tokens" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
 							>

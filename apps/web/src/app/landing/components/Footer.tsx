@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import Icon from "../../../shared/components/Icon"
 
 export default function Footer() {
@@ -36,9 +37,12 @@ export default function Footer() {
 						<a className="text-gray-400 hover:text-[#f97815] text-sm transition-colors" href="#features">
 							Features
 						</a>
-						<a className="text-gray-400 hover:text-[#f97815] text-sm transition-colors" href="/dashboard">
+						<Link
+							className="text-gray-400 hover:text-[#f97815] text-sm transition-colors"
+							href="/dashboard"
+						>
 							Dashboard
-						</a>
+						</Link>
 						<a
 							className="text-gray-400 hover:text-[#f97815] text-sm transition-colors"
 							href="https://github.com/decolua/9router"
