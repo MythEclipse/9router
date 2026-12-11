@@ -1,10 +1,7 @@
-/** Hermes settings: write flow. */
-import { InvalidProfileNameError } from "../../domain/hermes-profiles.ts"
 import {
 	buildAuxRoleBlock,
 	buildDelegationBlock,
 	buildModelBlock,
-	has9RouterConfig,
 	is9RouterStt,
 	isCustomBlock,
 	parseAuxRoles,
@@ -14,18 +11,10 @@ import {
 	removeStt9Router,
 	upsertAuxRole,
 	upsertDelegationBlock,
-	upsertEnvVar,
 	upsertModelBlock,
 	upsertStt9Router,
 } from "../../domain/hermes-yaml.ts"
-import {
-	API_KEY_ENV,
-	homeExists,
-	homeFor,
-	notFound,
-	PROVIDER_NAME,
-	profileOf,
-} from "./hermes-helpers.ts"
+import { homeExists, homeFor, notFound, profileOf } from "./hermes-helpers.ts"
 import type { HermesAnswer, HermesFilesPort, Selection } from "./hermes-types.ts"
 
 const truthy = (value: unknown): boolean => value === true || value === "true" || value === "1"

@@ -1,6 +1,4 @@
 import * as api from "../../api/client.js"
-import { clearScreen } from "../display.js"
-import { prompt } from "../input.js"
 
 // Provider alias order: OAuth first, then Free, then API Key
 const PROVIDER_ALIAS_ORDER = [

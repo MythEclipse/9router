@@ -1,17 +1,9 @@
 import * as api from "../../api/client.js"
-import { copyToClipboard } from "../../utils/clipboard.js"
-import { clearScreen, showHeader, showStatus } from "../../utils/display.js"
-import { confirm, pause, prompt } from "../../utils/input.js"
-import { showListMenu, showMenuWithBack } from "../../utils/menuHelper.js"
+import { showStatus } from "../../utils/display.js"
+import { pause } from "../../utils/input.js"
+import { showMenuWithBack } from "../../utils/menuHelper.js"
 
-import {
-	ALL_PROVIDERS,
-	APIKEY_PROVIDERS,
-	COLORS,
-	countConnectionsByProvider,
-	OAUTH_PROVIDERS,
-	PROVIDER_MODELS,
-} from "./catalog.js"
+import { APIKEY_PROVIDERS, COLORS, countConnectionsByProvider, OAUTH_PROVIDERS } from "./catalog.js"
 import { showCustomProvidersMenu } from "./customNodes.js"
 import { showProviderDetail } from "./detail.js"
 

@@ -22,7 +22,9 @@ const TIMESTAMP_RE = /^\[(\d{2}:\d{2}:\d{2})\]\s*/
 const TAG_RE = /^\[([A-Z][A-Z0-9_]*)\]\s*/
 
 /** Leading status glyph the logger prepends (`ℹ️`, `⚠️`, `❌`, `🟣`, …). */
-const ICON_RE = /^[\p{Extended_Pictographic}\uFE0F\u200D]+\s*/u
+// An alternation, not a character class: a ZWJ sequence is several code points
+// (person + U+200D + person), and a class matches one code point at a time.
+const ICON_RE = /^(?:(?:\p{Extended_Pictographic}\uFE0F?)|\u200D)+\s*/u
 
 export const SYSTEM_GROUP_ID = "system"
 export const SYSTEM_GROUP_LABEL = "System"
@@ -121,7 +123,7 @@ export function normalizeProviderId(raw: string): string {
  * A model id never ends in a file extension and never starts with a slash, which
  * is what keeps stack frames like `(/app/x.js:1:1)` out of the provider buckets.
  */
-const MODEL_TOKEN = String.raw`([A-Za-z0-9][A-Za-z0-9._:-]*[A-Za-z0-9])`
+const MODEL_TOKEN = `([A-Za-z0-9][A-Za-z0-9._:-]*[A-Za-z0-9])`
 const SLASH_HEAD_RE = new RegExp(
 	String.raw`(?:^|[^/\w])([a-z][a-z0-9_-]*)/${MODEL_TOKEN}(?=$|[^\w/.:-])`,
 )

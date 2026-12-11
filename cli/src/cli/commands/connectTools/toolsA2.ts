@@ -1,7 +1,6 @@
-import fs from "node:fs"
 import path from "node:path"
 import { resolveModelDisplayName } from "../../utils/modelDisplayName.js"
-import { home, isStr, readJson, rewriteFile, toml, v1, writeFile, writeJson } from "./shared.js"
+import { home, isStr, readJson, rewriteFile, v1, writeJson } from "./shared.js"
 
 // ── OpenCode ────────────────────────────────────────────────────────────────
 const opencodePath = () => path.join(home(), ".config", "opencode", "opencode.json")

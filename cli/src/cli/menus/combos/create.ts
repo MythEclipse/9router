@@ -2,9 +2,7 @@ import * as api from "../../api/client.js"
 import { comboModelId } from "../../utils/comboModelId.js"
 import { clearScreen, showStatus } from "../../utils/display.js"
 import { formatDate } from "../../utils/format.js"
-import { confirm, pause, prompt } from "../../utils/input.js"
-import { showListMenu, showMenuWithBack } from "../../utils/menuHelper.js"
-import { selectModelFromList } from "../../utils/modelSelector.js"
+import { pause, prompt } from "../../utils/input.js"
 import { formatModel } from "./menu.js"
 
 /**

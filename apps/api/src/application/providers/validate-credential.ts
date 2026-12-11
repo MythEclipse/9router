@@ -11,11 +11,9 @@ import type {
 import {
 	anthropicCompatibleVerdict,
 	cloudflareVerdict,
-	mediaProbeVerdict,
 	notRefused,
 	readServiceAccount,
 	refusalMessage,
-	webProbeVerdict,
 } from "./validate-credential-types.ts"
 
 export type {
@@ -30,7 +28,6 @@ export type {
 
 import { genericPlan, staticPlan } from "./validate-credential-plans.ts"
 import { probeConfigDriven } from "./validate-credential-probe-config.ts"
-import type { ProbeConfig } from "./validate-credential-types.ts"
 import { bearer, byStatus, json } from "./validate-credential-types.ts"
 
 export function makeValidateCredential(dependencies: ValidateCredentialDependencies) {

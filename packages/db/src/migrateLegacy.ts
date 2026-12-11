@@ -1,7 +1,7 @@
 // Legacy JSON import helpers — extracted verbatim from migrate.ts.
 import fs from "node:fs"
 import { stringifyJson } from "./helpers/jsonCol.ts"
-import { getMetaSync, setMetaSync } from "./helpers/metaStore.ts"
+import { setMetaSync } from "./helpers/metaStore.ts"
 import { MigrationAborted } from "./migrateTypes.ts"
 import type { DbAdapter } from "./types.ts"
 // Insert rows one-by-one, collect failures, then assert COUNT(*) matches input length.

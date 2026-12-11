@@ -1,25 +1,14 @@
 /** Cowork settings: shared helpers. */
 import {
-	bareToolNames,
 	COWORK_PROVIDER,
 	COWORK_SECURITY_RELAX,
 	type CoworkConfig,
 	type CoworkCustomPlugin,
 	type CoworkManagedServer,
-	coworkHasThisInstall,
-	normaliseCoworkModels,
-	normaliseCustomPlugins,
 	skipApprovalsFor,
 	withInjectedAuth,
 } from "../../domain/cowork-settings.ts"
-import type {
-	CoworkAnswer,
-	CoworkDependencies,
-	CoworkFilesPort,
-	CoworkLocalPlugin,
-	CoworkMeta,
-	CoworkPluginPreset,
-} from "./cowork-types.ts"
+import type { CoworkAnswer, CoworkDependencies, CoworkFilesPort } from "./cowork-types.ts"
 
 export type {
 	CoworkAnswer,

@@ -1,10 +1,6 @@
 /** Dependencies: core slice. */
 import type { IApiKeyRepository } from "../domain/api-key.ts"
 import type { GateLimits } from "../domain/backpressure.ts"
-import type { CacheEntry, FreeModel, KiloModel } from "../domain/free-model-cache.ts"
-import type { ProbeTarget } from "../domain/model-probe.ts"
-import type { PricingResetTarget, PricingUpdate } from "../domain/pricing.ts"
-import type { ProviderOverride } from "../domain/provider-override.ts"
 import type { BulkEditPort } from "./api-keys/bulk-edit-api-keys.ts"
 import type { ApiKeyManagementPort } from "./api-keys/manage-api-keys-dashboard.ts"
 import type { SingleKeyAuditPort, SingleKeyPort } from "./api-keys/manage-single-key.ts"
@@ -17,7 +13,6 @@ import type {
 	ComboStrategyPort,
 	ErrorLogPort,
 	IActivityRepository,
-	OverrideStore,
 	PricingPort,
 	StudioTargetPort,
 } from "./dependencies-ports.ts"
@@ -39,13 +34,7 @@ import type {
 import type { AlertPorts } from "./notifications/dispatch-alerts.ts"
 import type { BulkImportDeps } from "./oauth/import-credentials.ts"
 import type { PluginCache, PluginCatalogue, PluginSettingsPort } from "./plugins/manage-plugins.ts"
-import type {
-	ConnectionNodeStore,
-	ConnectionStore,
-	ProviderCatalogue,
-	ProxyPoolStore,
-	StoredConnection,
-} from "./providers/ports.ts"
+import type { ConnectionNodeStore, ConnectionStore, ProxyPoolStore } from "./providers/ports.ts"
 import type { DeployDeps } from "./proxy-pools/deploy-relay.ts"
 import type { ImportJobDeps } from "./proxy-pools/import-proxy-pools.ts"
 import type { PxpipePort, PxpipeSettings } from "./pxpipe/manage-pxpipe.ts"
@@ -55,12 +44,6 @@ import type { SettingsPort } from "./settings/login-gate.ts"
 import type { SemanticCachePort } from "./system/cache-stats.ts"
 import type { DashboardJobEnvironment, DashboardJobRegistry } from "./system/dashboard-jobs.ts"
 import type { ShutdownEnvironment, ShutdownPorts } from "./system/shutdown.ts"
-import type {
-	TailscaleCheckDeps,
-	TailscaleInstallDeps,
-	TunnelProbeDeps,
-	TunnelToggleDeps,
-} from "./tunnel/manage-tunnel.ts"
 import type { BudgetPoolStore } from "./usage/budget-pools.ts"
 import type { CeilingPorts } from "./usage/cost-ceiling.ts"
 import type { UsageReportPort } from "./usage/report-usage.ts"

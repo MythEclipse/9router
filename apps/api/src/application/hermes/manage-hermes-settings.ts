@@ -16,9 +16,6 @@
  *   supplied a key.
  */
 
-import { resetHermesSettings } from "./hermes-reset.ts"
-import { writeHermesSettings } from "./hermes-write.ts"
-
 export { resetHermesSettings } from "./hermes-reset.ts"
 export type {
 	HermesAnswer,
@@ -32,7 +29,6 @@ import { homeExists, homeFor, notFound, profileOf, upsertEnvVar } from "./hermes
 import type {
 	HermesAnswer,
 	HermesFilesPort,
-	HermesHomeView,
 	HermesProfileSummary,
 	Selection,
 } from "./hermes-types.ts"
@@ -41,24 +37,12 @@ export { upsertEnvVar }
 
 import { InvalidProfileNameError } from "../../domain/hermes-profiles.ts"
 import {
-	buildAuxRoleBlock,
-	buildDelegationBlock,
-	buildModelBlock,
 	has9RouterConfig,
 	is9RouterStt,
-	isCustomBlock,
 	parseAuxRoles,
 	parseDelegationBlock,
 	parseModelBlock,
 	parseSttBlock,
-	removeAuxRole,
-	removeDelegationBlock,
-	removeModelBlock,
-	removeStt9Router,
-	upsertAuxRole,
-	upsertDelegationBlock,
-	upsertModelBlock,
-	upsertStt9Router,
 } from "../../domain/hermes-yaml.ts"
 
 /**

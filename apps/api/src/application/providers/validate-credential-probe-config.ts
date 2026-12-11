@@ -7,7 +7,6 @@ import type {
 	ValidationResult,
 } from "./validate-credential-types.ts"
 import {
-	bearer,
 	json,
 	mediaProbeVerdict,
 	refusalMessage,

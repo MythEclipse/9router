@@ -6,7 +6,6 @@
 
 import { v4 as uuidv4 } from "uuid"
 import { getAdapter } from "../driver.ts"
-import type { ResolvedDbAdapter } from "../types.ts"
 
 import {
 	deriveConnectionName,

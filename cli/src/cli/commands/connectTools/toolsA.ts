@@ -1,6 +1,5 @@
 import fs from "node:fs"
 import path from "node:path"
-import { resolveModelDisplayName } from "../../utils/modelDisplayName.js"
 import { home, isStr, readJson, rewriteFile, toml, v1, writeFile, writeJson } from "./shared.js"
 
 // ── Claude Code ─────────────────────────────────────────────────────────────

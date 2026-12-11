@@ -6,11 +6,10 @@
 
 import { getAdapter } from "../driver.ts"
 import { stringifyJson } from "../helpers/jsonCol.ts"
-import type { ResolvedDbAdapter } from "../types.ts"
 
 import { getCombos } from "./combosRepo.ts"
 import { getModelInfoCoreSync, reorderInTx, rowToConn, upsert } from "./connectionsHelpers.ts"
-import type { ProviderConnectionRecord, ProviderConnectionRow } from "./connectionsTypes.ts"
+import type { ProviderConnectionRow } from "./connectionsTypes.ts"
 
 export async function deleteProviderConnection(id: string): Promise<boolean> {
 	const db = await getAdapter()

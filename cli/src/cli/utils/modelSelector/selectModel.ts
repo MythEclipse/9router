@@ -1,12 +1,9 @@
-import * as api from "../../api/client.js"
 import { clearScreen } from "../display.js"
 import { prompt } from "../input.js"
 import {
 	getAvailableModelsGrouped,
-	NO_AUTH_PROVIDERS,
 	PROVIDER_ALIAS_NAMES,
 	PROVIDER_ALIAS_ORDER,
-	PROVIDER_ID_TO_ALIAS,
 } from "./providerAliases.js"
 
 /**

@@ -6,7 +6,6 @@
 
 import { getAdapter } from "../driver.ts"
 import { parseJson } from "../helpers/jsonCol.ts"
-import type { DbRow } from "../types.ts"
 
 import { matchesAllowedModels as matchesModelPatterns, parseAllowedModels } from "./apiKeysRepo.ts"
 import { emptyDay } from "./usageDayRollup.ts"

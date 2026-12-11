@@ -16,7 +16,6 @@ import { CodeBuddyIntlExecutor } from "../../apps/web/open-sse/executors/codebud
 import {
 	CLI_AGENT_PATTERN,
 	isAgentIdentityPrompt,
-	NEUTRAL_SYSTEM_PROMPT,
 } from "../../apps/web/open-sse/shared/cliAgentPrompt.ts"
 
 const executor = new CodeBuddyIntlExecutor()

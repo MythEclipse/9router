@@ -2,7 +2,6 @@
 import {
 	errorRateOf,
 	KEY_REPORT_MODEL_LIMIT,
-	type MergedModelRow,
 	type mergeOrphanUsage,
 	nextResetAt,
 	percentOfCap,

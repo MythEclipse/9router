@@ -58,16 +58,16 @@ Use the existing SQLite adapter and additive schema conventions. Preserve parame
 
 ## Test Strategy
 
-| isc   | type | check                     | threshold | tool                                                                                           | anchors_to |
-| ----- | ---- | ------------------------- | --------- | ---------------------------------------------------------------------------------------------- | ---------- |
-| ISC-1 | bash | SQLite plan               | exit 0    | bun run test -- tests/unit/usage-key-index.test.ts                                             | derived    |
-| ISC-2 | bash | scoped result equivalence | exit 0    | bun run test -- tests/unit/usage-key-index.test.ts tests/unit/usage-key-and-connection.test.ts | derived    |
-| ISC-3 | bash | Studio lookup and result  | exit 0    | bun run test -- tests/unit/model-override-lookup.test.ts                                       | derived    |
-| ISC-4 | bash | legacy override fallback  | exit 0    | bun run test -- tests/unit/model-override-lookup.test.ts                                       | derived    |
-| ISC-5 | bash | synthetic benchmark       | exit 0    | bun scripts/bench-backend-usage.ts                                                             | derived    |
-| ISC-6 | bash | warm-request statement count | exit 0 | bun scripts/bench-request-path.ts                                                              | derived    |
-| ISC-7 | bash | write visibility          | exit 0    | bun run test -- tests/unit/scope-cache.test.ts                                                  | derived    |
-| ISC-8 | bash | adapter isolation + restore | exit 0  | bun run test -- tests/unit/scope-cache.test.ts                                                  | derived    |
+| isc   | type | check                        | threshold | tool                                                                                           | anchors_to |
+| ----- | ---- | ---------------------------- | --------- | ---------------------------------------------------------------------------------------------- | ---------- |
+| ISC-1 | bash | SQLite plan                  | exit 0    | bun run test -- tests/unit/usage-key-index.test.ts                                             | derived    |
+| ISC-2 | bash | scoped result equivalence    | exit 0    | bun run test -- tests/unit/usage-key-index.test.ts tests/unit/usage-key-and-connection.test.ts | derived    |
+| ISC-3 | bash | Studio lookup and result     | exit 0    | bun run test -- tests/unit/model-override-lookup.test.ts                                       | derived    |
+| ISC-4 | bash | legacy override fallback     | exit 0    | bun run test -- tests/unit/model-override-lookup.test.ts                                       | derived    |
+| ISC-5 | bash | synthetic benchmark          | exit 0    | bun scripts/bench-backend-usage.ts                                                             | derived    |
+| ISC-6 | bash | warm-request statement count | exit 0    | bun scripts/bench-request-path.ts                                                              | derived    |
+| ISC-7 | bash | write visibility             | exit 0    | bun run test -- tests/unit/scope-cache.test.ts                                                 | derived    |
+| ISC-8 | bash | adapter isolation + restore  | exit 0    | bun run test -- tests/unit/scope-cache.test.ts                                                 | derived    |
 
 ## Decisions
 

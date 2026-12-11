@@ -1,6 +1,6 @@
 "use client"
 
-import type { CapacityAdapter, CapEntry, ComboStrategy } from "./ComboHelpers.ts"
+import type { ComboStrategy } from "./ComboHelpers.ts"
 import { fmtK, getRouterModelStatus, STRATEGY_OPTIONS } from "./ComboHelpers.ts"
 
 export {
@@ -19,13 +19,11 @@ import {
 	Badge,
 	CapacityBadges,
 	Card,
-	Modal,
 	ModelSelectModal,
 	Select,
 	SmartPolicyModal,
 	smartPolicyModalKey,
 } from "@/shared/components"
-import { AI_PROVIDERS, resolveProviderId } from "@/shared/constants/providers"
 import Icon from "../../../../shared/components/Icon"
 import { getPolicyBadgeLabel } from "./capacityAdapter.ts"
 

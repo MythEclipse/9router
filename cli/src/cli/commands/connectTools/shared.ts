@@ -12,7 +12,6 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { resolveModelDisplayName } from "../../utils/modelDisplayName.js"
 
 const home = () => os.homedir()
 const v1 = (baseUrl) => (baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`)

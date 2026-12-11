@@ -5,9 +5,8 @@
  */
 
 import { getAdapter } from "../driver.ts"
-import type { ResolvedDbAdapter } from "../types.ts"
 
-import { reorderInTx, rowToConn } from "./connectionsHelpers.ts"
+import { rowToConn } from "./connectionsHelpers.ts"
 import type { ProviderConnectionRecord, ProviderConnectionRow } from "./connectionsTypes.ts"
 
 export async function getProviderConnections(

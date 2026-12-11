@@ -23,28 +23,21 @@ import {
 	normalizeMiniMaxVoices,
 	upstreamFailed,
 } from "./tts-voice-normalize.ts"
-import type { TtsVoiceDeps, TtsVoiceQuery, TtsVoices, VoiceConnection } from "./tts-voice-types.ts"
+import type { TtsVoiceDeps, TtsVoiceQuery, TtsVoices } from "./tts-voice-types.ts"
 
 export type { TtsVoiceDeps, TtsVoiceQuery, TtsVoices, VoiceConnection } from "./tts-voice-types.ts"
 
 import { AppError } from "../../domain/errors.ts"
 import {
 	groupByListedLanguages,
-	languageLabel,
 	listedLanguages,
 	sortedLanguages,
 	spokenLanguages,
-	type VoiceCatalogue,
 	type VoiceLanguage,
 	voiceId,
 	voiceName,
 } from "../../domain/voice-catalogue.ts"
-import type {
-	DeepgramTtsModel,
-	ElevenLabsVoice,
-	InworldVoice,
-	MiniMaxVoicesPayload,
-} from "./tts-voice-types.ts"
+import type { DeepgramTtsModel, InworldVoice, MiniMaxVoicesPayload } from "./tts-voice-types.ts"
 
 /** A connection as this layer needs it: an active provider's API key. */
 export function makeTtsVoices(deps: TtsVoiceDeps): TtsVoices {

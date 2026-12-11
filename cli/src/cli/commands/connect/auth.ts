@@ -11,7 +11,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import enquirer from "enquirer"
-import { CLAUDE_MODELS, resolveTools, TOOL_IDS, TOOLS } from "../connectTools.js"
+import { CLAUDE_MODELS, TOOL_IDS } from "../connectTools.js"
 
 const { Password, MultiSelect } = enquirer
 

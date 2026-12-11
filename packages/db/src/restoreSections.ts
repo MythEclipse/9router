@@ -9,7 +9,7 @@ import { providersSection, settingsSection } from "./restoreSectionsA.ts"
 import { apiKeysSection, combosSection, usageSection } from "./restoreSectionsB.ts"
 import { autoBackupSection, customModelsSection, pricingSection } from "./restoreSectionsC.ts"
 
-import type { RestoreContext, RestoreDb, SectionRestore } from "./restoreTypes.ts"
+import type { SectionRestore } from "./restoreTypes.ts"
 
 export type { RestoreContext, RestoreDb, SectionRestore } from "./restoreTypes.ts"
 

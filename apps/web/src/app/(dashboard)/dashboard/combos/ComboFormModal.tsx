@@ -19,13 +19,10 @@ import {
 	arrayMove,
 	SortableContext,
 	sortableKeyboardCoordinates,
-	useSortable,
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
-import { CSS } from "@dnd-kit/utilities"
-import { GripVertical } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Button, Input, Modal, ModelSelectModal, Select } from "@/shared/components"
+import { Button, Input, Modal, ModelSelectModal } from "@/shared/components"
 import Icon from "../../../../shared/components/Icon"
 
 export function ComboFormModal({

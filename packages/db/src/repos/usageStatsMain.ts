@@ -10,7 +10,7 @@ import type { DbRow } from "../types.ts"
 
 import { matchesAllowedModels as matchesModelPatterns, parseAllowedModels } from "./apiKeysRepo.ts"
 import { accumulate, emptyTotals, keepNewest, sumTotals } from "./usageCounters.ts"
-import { emptyDay, flushDayRollupQuietly } from "./usageDayRollup.ts"
+import { emptyDay } from "./usageDayRollup.ts"
 import {
 	buildApiKeyMaps,
 	buildConnectionMap,

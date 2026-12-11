@@ -1,9 +1,3 @@
-import * as api from "../../api/client.js"
-import { copyToClipboard } from "../../utils/clipboard.js"
-import { clearScreen, showHeader, showStatus } from "../../utils/display.js"
-import { confirm, pause, prompt } from "../../utils/input.js"
-import { showListMenu, showMenuWithBack } from "../../utils/menuHelper.js"
-
 // ANSI colors for styling
 const COLORS = {
 	reset: "\x1b[0m",

@@ -6,22 +6,18 @@
 
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
-import { labelForRow, resolvedModelOf } from "../helpers/modelLabel.ts"
+import { resolvedModelOf } from "../helpers/modelLabel.ts"
 import type { DbRow, ResolvedDbAdapter } from "../types.ts"
 
-import { matchesAllowedModels as matchesModelPatterns, parseAllowedModels } from "./apiKeysRepo.ts"
 import { calculateCost, stageDayEntry } from "./usageDayRollup.ts"
 import { clearPendingRow } from "./usageLogs.ts"
-import { buildApiKeyMaps } from "./usageLookups.ts"
 import {
 	apiKeyBucketId,
 	getLocalDateKey,
 	maskApiKey,
 	measuredOf,
 	pushToRing,
-	recentRing,
 	scheduleStatsEvent,
-	statsEmitter,
 } from "./usageState.ts"
 import type {
 	UsageEntry,

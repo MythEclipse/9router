@@ -23,16 +23,56 @@ const BASELINE = path.join(ROOT, ".biome-baseline.json")
 const UPDATE = process.argv.includes("--update")
 const targets = process.argv.slice(2).filter((a) => !a.startsWith("--"))
 
+/**
+ * Count violations, or fail loudly.
+ *
+ * `--reporter=json` writes a machine-readable summary to a file, so the count
+ * does not depend on scraping prose out of a diagnostic dump. That matters:
+ * the prose path used to overflow Node's 1MB `execFileSync` buffer, throw
+ * ENOBUFS, fall into `catch`, read the empty stdout, find no `Found N error`
+ * match, and report 0. Every gate run on a tree with 1872 real violations
+ * printed "no regression". A tool that cannot tell "clean" from "I failed to
+ * read the result" must not answer 0.
+ */
 function countViolations(paths) {
-	const args = ["biome", "check", "--max-diagnostics=10000", ...paths]
-	let output
+	const report = path.join(ROOT, "node_modules", ".cache", "biome-baseline.json")
+	fs.mkdirSync(path.dirname(report), { recursive: true })
 	try {
-		output = execFileSync("bunx", args, { cwd: ROOT, encoding: "utf8", stdio: "pipe" })
+		execFileSync(
+			"bunx",
+			[
+				"biome",
+				"check",
+				"--reporter=json",
+				`--reporter-file=${report}`,
+				"--max-diagnostics=none",
+				...paths,
+			],
+			{ cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 },
+		)
 	} catch (error) {
-		output = `${error.stdout ?? ""}${error.stderr ?? ""}`
+		// A non-zero exit is the normal case when violations exist; only an
+		// unreadable report is a real failure.
+		if (!fs.existsSync(report)) {
+			throw new Error(
+				`biome-baseline: biome produced no report (${error.status ?? error.code ?? "unknown"}): ${
+					String(error.stderr ?? "")
+						.trim()
+						.slice(0, 500) || "no stderr"
+				}`,
+			)
+		}
 	}
-	const found = output.match(/Found (\d+) error/)
-	return found ? Number(found[1]) : 0
+	let parsed
+	try {
+		parsed = JSON.parse(fs.readFileSync(report, "utf8"))
+	} catch (error) {
+		throw new Error(`biome-baseline: unreadable report at ${report}: ${error.message}`)
+	}
+	if (typeof parsed?.summary?.errors !== "number") {
+		throw new Error(`biome-baseline: report has no summary.errors (${report})`)
+	}
+	return parsed.summary.errors
 }
 
 const scope = targets.length > 0 ? targets : ["."]

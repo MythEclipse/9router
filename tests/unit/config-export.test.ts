@@ -45,7 +45,9 @@ describe("redactSecrets", () => {
 		}) as { providers: Array<Record<string, unknown>> }
 
 		expect(redacted.providers[0]?.accessToken).toBe(REDACTED)
-		expect((redacted.providers[0]?.meta as Record<string, unknown>).refreshToken).toBe(REDACTED)
+		expect((redacted.providers[0]?.meta as Record<string, unknown> | undefined)?.refreshToken).toBe(
+			REDACTED,
+		)
 		expect(JSON.stringify(redacted)).not.toContain("sk-live-123")
 		expect(JSON.stringify(redacted)).not.toContain("rt-9")
 	})

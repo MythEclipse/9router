@@ -1,13 +1,7 @@
 /** TTS voices: generic catalogue builders. */
 import { AppError } from "../../domain/errors.ts"
-import { languageLabel, type VoiceCatalogue } from "../../domain/voice-catalogue.ts"
-import {
-	answer,
-	edgeTtsName,
-	LANGUAGE_NAMES,
-	regionName,
-	upstreamFailed,
-} from "./tts-voice-normalize.ts"
+import { languageLabel } from "../../domain/voice-catalogue.ts"
+import { edgeTtsName, LANGUAGE_NAMES, regionName } from "./tts-voice-normalize.ts"
 import type {
 	EdgeTtsVoice,
 	ElevenShapeVoice,

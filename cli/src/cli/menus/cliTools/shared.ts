@@ -1,9 +1,4 @@
 import * as api from "../../api/client.js"
-import { showStatus } from "../../utils/display.js"
-import { getEndpoint } from "../../utils/endpoint.js"
-import { confirm, pause, select } from "../../utils/input.js"
-import { showMenuWithBack } from "../../utils/menuHelper.js"
-import { selectModelFromList } from "../../utils/modelSelector.js"
 
 const COLORS = {
 	reset: "\x1b[0m",

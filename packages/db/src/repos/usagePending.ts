@@ -17,7 +17,6 @@ import {
 	RECENT_REQUESTS_LIMIT,
 	recentRing,
 	scheduleStatsEvent,
-	statsEmitter,
 } from "./usageState.ts"
 import type { ActiveRequest, RecentRequest } from "./usageTypes.ts"
 

@@ -11,106 +11,23 @@
  */
 
 import { randomUUID } from "node:crypto"
-import { CUSTOM_PLUGIN_KEYS } from "@9router/db/shared/pluginKeys"
 import type { makeAdmissionGate } from "../application/batches/admission.ts"
-import type { ComboPresetPort, OverrideStore } from "../application/dependencies.ts"
-import type { PluginCache } from "../application/plugins/manage-plugins.ts"
-import type { ClientListingRegistry } from "../application/providers/list-client-connections.ts"
-import type { ProviderCatalogue, StoredConnection } from "../application/providers/ports.ts"
-import type { SyncedCatalogue } from "../application/providers/suggest-models.ts"
-import type { ValidateCredentialDependencies as ValidateDependencies } from "../application/providers/validate-credential.ts"
-import type { WebLoginDependencies } from "../application/providers/web-login.ts"
-import type { DeployDeps } from "../application/proxy-pools/deploy-relay.ts"
-import type { ImportJobDeps } from "../application/proxy-pools/import-proxy-pools.ts"
-import type {
-	TailscaleCheckDeps,
-	TailscaleInstallDeps,
-	TunnelProbeDeps,
-	TunnelToggleDeps,
-} from "../application/tunnel/manage-tunnel.ts"
-import { buildUseCases, type UseCases } from "../application/use-cases.ts"
-import { positiveInt } from "../domain/backpressure.ts"
-import type { ProviderClassifiers } from "../domain/batch-selection.ts"
-import type { CacheEntry, FreeModel, KiloModel } from "../domain/free-model-cache.ts"
+import type { UseCases } from "../application/use-cases.ts"
 import { normalizeKiroExternalIdpAuth } from "../domain/kiro-external-idp.ts"
-import type { CatalogueFilters } from "../domain/model-catalogue.ts"
-import type { ProbeTarget } from "../domain/model-probe.ts"
 import { batchFiles, batchStore } from "./batches/batch-store.ts"
-import { createChangelogSourceFromDisk } from "./changelog-source.ts"
-import { createComboRotationPort } from "./combo-rotation-port.ts"
-import { createDb, resolveDataDir } from "./db/client.ts"
-import { runMigrations } from "./db/migrate.ts"
-import { createActivityRepository } from "./db/repositories/activity-repository.ts"
-import {
-	API_KEY_ENDPOINT_KINDS,
-	type ApiKeyStore,
-	makeApiKeyAuditPort,
-	makeApiKeyManagementPort,
-	makeBulkEditPort,
-	makeSingleKeyAuditPort,
-	makeSingleKeyPort,
-	matchesAllowedModels,
-} from "./db/repositories/api-key-dashboard-repository.ts"
-import { createApiKeyRepository } from "./db/repositories/api-key-repository.ts"
 import { budgetPoolStore } from "./db/repositories/budget-pool-repository.ts"
-import {
-	createComboRepository,
-	createStudioTargetRepository,
-} from "./db/repositories/combo-repository.ts"
-import { createComboStrategyRepository } from "./db/repositories/combo-strategy-repository.ts"
 import { configExportSources } from "./db/repositories/config-export-repository.ts"
-import { createErrorLogRepository } from "./db/repositories/error-log-repository.ts"
-import { createIdempotencyStore } from "./db/repositories/idempotency-repository.ts"
 import { aggregatesOf as keyUsageAggregates } from "./db/repositories/key-usage-repository.ts"
-import {
-	createAllowedModelReconciler,
-	createComboReaderPort,
-	createCustomModelPort,
-	createDisabledModelPort,
-	createModelAliasPort,
-	createNodePrefixPort,
-	createProviderConnectionPort,
-	createProviderNodePort,
-	createStudioModelPort,
-	type RegistryHost,
-} from "./db/repositories/model-registry-repository.ts"
-import {
-	createLatencySamplePort,
-	createSpendAnomalyPorts,
-} from "./db/repositories/observability-repository.ts"
-import { createPricingRepository } from "./db/repositories/pricing-repository.ts"
-import {
-	type ConnectionHost,
-	createConnectionNodeStore,
-	createConnectionStore,
-	createProxyPoolStore,
-} from "./db/repositories/provider-connection-repository.ts"
 import {
 	errorRows as usageErrorRows,
 	leaderboardRows as usageLeaderboardRows,
 } from "./db/repositories/usage-panel-repository.ts"
-import { createUsageReportPort } from "./db/repositories/usage-report-repository.ts"
 import { fileStore } from "./files/file-store.ts"
-import {
-	type CatalogueHost,
-	createCatalogueSyncPort,
-	type createModelCataloguePort,
-	createModelProbePort,
-} from "./model-catalogue-port.ts"
+import type { createModelCataloguePort } from "./model-catalogue-port.ts"
 import { alertPorts } from "./notifications/alert-ports.ts"
-import { createPxpipePort, createPxpipeSettings } from "./pxpipe-port.ts"
 import { replayPorts } from "./requests/replay-ports.ts"
 import { required as takeRequired } from "./requiredPort.ts"
-import {
-	createDashboardJobEnvironment,
-	createDashboardJobRegistry,
-	createSemanticCachePort,
-	createShutdownEnvironment,
-	createShutdownPorts,
-	DASHBOARD_JOB_KINDS,
-} from "./runtime-ports.ts"
-import { type createSettingsPort, createSettingsRowPort } from "./settings-port.ts"
-import { createUnavailablePresetPort } from "./unavailable-preset-port.ts"
+import type { createSettingsPort } from "./settings-port.ts"
 
 export { installPxpipeEngine } from "./pxpipe-port.ts"
 export { installSemanticCacheModule } from "./runtime-ports.ts"

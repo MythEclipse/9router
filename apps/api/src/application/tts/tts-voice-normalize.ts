@@ -4,7 +4,6 @@ import {
 	addVoice,
 	CUSTOM_LANGUAGE_CODE,
 	type languageBucket,
-	languageLabel,
 	sortedLanguages,
 	type VoiceCatalogue,
 	voiceId,
