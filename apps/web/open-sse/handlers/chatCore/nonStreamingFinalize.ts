@@ -74,6 +74,7 @@ export async function finalizeNonStreamingResponse(ctx) {
 		reqLogger,
 		stream,
 		finalBody,
+		semanticCacheEnabled = false,
 	} = ctx
 	// Fix finish_reason for tool_calls: some providers return non-standard values (e.g. "other")
 	if (translatedResponse?.choices?.[0]) {
@@ -200,9 +201,8 @@ export async function finalizeNonStreamingResponse(ctx) {
 	applyModelAlias(translatedResponse, calledModelName(requestedModel, model))
 
 	// Save the answer the client is about to receive, so the next identical question does not
-	// reach the provider at all. This call was missing entirely: the cache had a read path and
-	// no write path, so it could never hit.
-	saveToSemanticCache(body, `${provider}/${model}`, translatedResponse)
+	// reach the provider at all.
+	if (semanticCacheEnabled) saveToSemanticCache(body, `${provider}/${model}`, translatedResponse)
 
 	const totalLatency = Date.now() - requestStartTime
 	saveRequestDetail(

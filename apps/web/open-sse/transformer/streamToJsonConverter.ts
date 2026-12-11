@@ -12,9 +12,8 @@ function processSSEMessage(msg, state) {
 
 	const eventMatch = msg.match(/^event:\s*(.+)$/m)
 	const dataMatch = msg.match(/^data:\s*(.+)$/m)
-	if (!eventMatch || !dataMatch) return
+	if (!dataMatch) return
 
-	const eventType = eventMatch[1].trim()
 	const dataStr = dataMatch[1].trim()
 	if (dataStr === "[DONE]") return
 
@@ -25,6 +24,9 @@ function processSSEMessage(msg, state) {
 		return
 	}
 
+	const eventType = eventMatch ? eventMatch[1].trim() : parsed.type
+	if (!eventType) return
+
 	if (eventType === "response.created") {
 		state.responseId = parsed.response?.id || state.responseId
 		state.created = parsed.response?.created_at || state.created
@@ -33,9 +35,13 @@ function processSSEMessage(msg, state) {
 	} else if (eventType === "response.completed" || eventType === "response.done") {
 		state.status = "completed"
 		if (parsed.response?.usage) {
-			state.usage.input_tokens = parsed.response.usage.input_tokens || 0
-			state.usage.output_tokens = parsed.response.usage.output_tokens || 0
-			state.usage.total_tokens = parsed.response.usage.total_tokens || 0
+			const u = parsed.response.usage
+			state.usage = {
+				...u,
+				input_tokens: u.input_tokens || 0,
+				output_tokens: u.output_tokens || 0,
+				total_tokens: u.total_tokens || 0,
+			}
 		}
 	} else if (eventType === "response.failed") {
 		state.status = "failed"
@@ -76,9 +82,22 @@ export async function convertResponsesStreamToJson(stream) {
 	try {
 		while (true) {
 			const { done, value } = await reader.read()
-			if (done) break
+			if (done) {
+				const tail = decoder.decode().replace(/\r\n/g, "\n")
+				if (buffer.endsWith("\r") && tail.startsWith("\n")) {
+					buffer = buffer.slice(0, -1) + "\n" + tail.slice(1)
+				} else {
+					buffer += tail
+				}
+				break
+			}
 
-			buffer += decoder.decode(value, { stream: true })
+			const decoded = decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
+			if (buffer.endsWith("\r") && decoded.startsWith("\n")) {
+				buffer = buffer.slice(0, -1) + "\n" + decoded.slice(1)
+			} else {
+				buffer += decoded
+			}
 			const messages = buffer.split("\n\n")
 			buffer = messages.pop() || ""
 

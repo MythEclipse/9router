@@ -457,7 +457,9 @@ export function rescueStreamedNames(chunk, index, seen = new Map(), depth = 0) {
 	}
 
 	let fixed = 0
-	for (const [key, value] of Object.entries(chunk)) {
+	for (const key in chunk) {
+		if (!Object.hasOwn(chunk, key)) continue
+		const value = chunk[key]
 		if (key === "name" && typeof value === "string") {
 			const declared = index.get(value.toLowerCase())
 			if (declared && declared.name !== value) {
@@ -552,19 +554,25 @@ export function rescueRequest(body) {
 			if (Array.isArray(msg.content)) {
 				const uses = msg.content.filter((b) => b?.type === CLAUDE_BLOCK.TOOL_USE)
 				if (!uses.length) continue
-				const { kept, stats: s } = rescueCarriers(
-					uses.map((b) => ({ name: b.name, arguments: b.input })),
-					index,
-				)
-				mergeStats(stats, s)
-				const keptIds = new Set(kept.map((c) => c.name))
+				const keptByBlock = new Map()
+				for (const block of uses) {
+					const result = rescueToolCall({ name: block.name, arguments: block.input }, index)
+					if (result.call === null) {
+						stats.dropped += 1
+						continue
+					}
+					if (result.renamed) stats.renamed += 1
+					stats.recovered += result.recovered
+					keptByBlock.set(block, result.call)
+				}
 				msg.content = msg.content
-					.filter((block) => block?.type !== CLAUDE_BLOCK.TOOL_USE || keptIds.has(block.name))
 					.map((block) => {
 						if (block?.type !== CLAUDE_BLOCK.TOOL_USE) return block
-						const match = kept.find((c) => c.name === block.name)
-						return match ? { ...block, name: match.name, input: parseJson(match.arguments) || {} } : block
+						const rescued = keptByBlock.get(block)
+						if (!rescued) return null
+						return { ...block, name: rescued.name, input: parseJson(rescued.arguments) || {} }
 					})
+					.filter(Boolean)
 			}
 		}
 

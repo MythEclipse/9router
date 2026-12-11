@@ -312,7 +312,7 @@ export function sseResponseFromCompletion(body, sourceResponse) {
  * @param {number} maxSize - Maximum allowed size in bytes (default: 1MB)
  * @returns {any|null} Parsed object or null on error
  */
-function safeJsonParse(str, maxSize = 1024 * 1024) {
+function safeJsonParse(str, maxSize = MAX_JSON_BODY_SIZE) {
 	if (typeof str !== "string" || str.length === 0) return null
 	if (str.length > maxSize) return null // Prevent memory exhaustion
 
@@ -336,7 +336,7 @@ function safeJsonParse(str, maxSize = 1024 * 1024) {
  * @param {number} maxFrames - Maximum number of frames to return (default: 1000)
  * @returns {Array<object>} Array of parsed JSON objects
  */
-export function collectJsonFrames(rawText, maxFrames = 1000) {
+export function collectJsonFrames(rawText, maxFrames = 50_000) {
 	if (!rawText || typeof rawText !== "string") return []
 
 	const text = rawText.trim()
@@ -394,8 +394,7 @@ export function collectJsonFrames(rawText, maxFrames = 1000) {
 		if (!payload.startsWith("{")) continue
 
 		// Skip obviously invalid payloads
-		if (payload.length > 128 * 1024) {
-			// 128KB individual frame limit
+		if (payload.length > MAX_JSON_BODY_SIZE) {
 			continue
 		}
 

@@ -198,7 +198,7 @@ export async function prepareChatCoreContext(options: ChatCoreOptions) {
 
 	// Native passthrough: CLI tool and provider are the same ecosystem
 	// Skip all translation/normalization - only model and Bearer are swapped
-	const clientTool = detectClientTool(clientRawRequest?.headers || {}, body)
+	const clientTool = detectedTool
 	const passthrough = isNativePassthrough(clientTool, provider)
 
 	// Expose raw client headers to translators/executors for session-id resolution

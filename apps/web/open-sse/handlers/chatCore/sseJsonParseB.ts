@@ -94,6 +94,15 @@ export function translateFramesToChunks(frames, eventFormat, fallbackModel) {
 			/* a frame this translator cannot read is picked up by the harvest fallback */
 		}
 	}
+	try {
+		for (const flushed of ([] as unknown[]).concat(
+			translateResponse(eventFormat, FORMATS.OPENAI, null, state) || [],
+		)) {
+			if (flushed && typeof flushed === "object") chunks.push(flushed as Record<string, unknown>)
+		}
+	} catch {
+		/* EOF flush is best-effort */
+	}
 	return chunks
 }
 
@@ -110,10 +119,12 @@ export function harvestCompletion(frames, fallbackModel) {
 	let model = fallbackModel || MODEL_FALLBACK
 	let finishReason: string | null = null
 	const toolCalls = new Map<string, Record<string, unknown>>()
+	let lastToolCall: Record<string, unknown> | null = null
 
 	const pushToolCall = (key, call) => {
 		if (!call?.name && !call?.id) return
 		toolCalls.set(String(key), call)
+		lastToolCall = call
 	}
 
 	for (const frame of frames) {
@@ -172,19 +183,20 @@ export function harvestCompletion(frames, fallbackModel) {
 			if (typeof delta.content === "string" && !Array.isArray(frame.choices)) text += delta.content
 			if (typeof delta.thinking === "string") reasoning += delta.thinking
 			if (typeof delta.reasoning_content === "string") reasoning += delta.reasoning_content
-			if (typeof delta.partial_json === "string" && toolCalls.size) {
-				const last = [...toolCalls.values()].pop()
-				last.input = `${typeof last.input === "string" ? last.input : ""}${delta.partial_json}`
+			if (typeof delta.partial_json === "string" && lastToolCall) {
+				lastToolCall.input = `${typeof lastToolCall.input === "string" ? lastToolCall.input : ""}${delta.partial_json}`
 			}
 			for (const tc of [].concat(delta.tool_calls || [])) {
 				if (!tc?.function?.name && !tc?.function?.arguments) continue
 				const key = `d${tc.index ?? toolCalls.size}`
 				const prev = toolCalls.get(key) || { id: tc.id, name: "", input: "" }
-				toolCalls.set(key, {
+				const next = {
 					id: tc.id || prev.id,
 					name: `${prev.name || ""}${tc.function?.name || ""}`,
 					input: `${typeof prev.input === "string" ? prev.input : ""}${tc.function?.arguments || ""}`,
-				})
+				}
+				toolCalls.set(key, next)
+				lastToolCall = next
 			}
 		}
 	}

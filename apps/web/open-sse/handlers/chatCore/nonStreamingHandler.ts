@@ -79,6 +79,7 @@ export async function handleNonStreamingResponse({
 	pluginResult,
 	modelMultipliers = null,
 	isAntiProbe = false,
+	semanticCacheEnabled = false,
 }) {
 	trackDone()
 
@@ -289,5 +290,6 @@ export async function handleNonStreamingResponse({
 		reqLogger,
 		stream,
 		finalBody,
+		semanticCacheEnabled,
 	})
 }

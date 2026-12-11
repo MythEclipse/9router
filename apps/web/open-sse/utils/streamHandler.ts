@@ -112,7 +112,13 @@ export function createStreamController({
 			onError?.(error)
 		},
 
-		abort: () => abortController.abort(),
+		abort: () => {
+			if (abortTimeout) {
+				clearTimeout(abortTimeout)
+				abortTimeout = null
+			}
+			abortController.abort()
+		},
 	}
 }
 
@@ -197,7 +203,7 @@ export function buildSafeErrorMessage(error) {
 	return msg
 		.replace(/(?:sk|pk)_[a-zA-Z0-9]{20,}/g, "[REDACTED]")
 		.replace(/Bearer\s+[^\s]+/gi, "Bearer [REDACTED]")
-		.replace(/authorization:\s*[^\s]/gi, "authorization: [REDACTED]")
+		.replace(/authorization:\s*(?:Bearer\s+)?[^\s"']+/gi, "authorization: [REDACTED]")
 }
 
 /**

@@ -77,6 +77,7 @@ export function createResponsesApiTransformStream(logger = null) {
 	}
 
 	const encoder = new TextEncoder()
+	const decoder = new TextDecoder("utf-8", { fatal: false })
 	const nextSeq = () => ++state.seq
 
 	const emit = (controller, eventType, data) => {
@@ -239,196 +240,219 @@ export function createResponsesApiTransformStream(logger = null) {
 		}
 	}
 
+	const processMessage = (msg: string, controller) => {
+		if (!msg.trim()) return
+
+		const dataMatch = msg.match(/^data:\s*(.+)$/m)
+		if (!dataMatch) return
+
+		const dataStr = dataMatch[1].trim()
+		if (dataStr === "[DONE]") return
+
+		let parsed
+		try {
+			parsed = JSON.parse(dataStr)
+		} catch {
+			return
+		}
+
+		if (!parsed.choices?.length) return
+
+		const choice = parsed.choices[0]
+		const idx = choice.index || 0
+		const delta = choice.delta || {}
+
+		// Emit initial events
+		if (!state.started) {
+			state.started = true
+			state.responseId = parsed.id ? `resp_${parsed.id}` : state.responseId
+
+			emit(controller, "response.created", {
+				type: "response.created",
+				response: {
+					id: state.responseId,
+					object: "response",
+					created_at: state.created,
+					status: "in_progress",
+					background: false,
+					error: null,
+					output: [],
+				},
+			})
+
+			emit(controller, "response.in_progress", {
+				type: "response.in_progress",
+				response: {
+					id: state.responseId,
+					object: "response",
+					created_at: state.created,
+					status: "in_progress",
+				},
+			})
+		}
+
+		// Handle reasoning_content (OpenAI native format)
+		if (delta.reasoning_content) {
+			startReasoning(controller, idx)
+			emitReasoningDelta(controller, delta.reasoning_content)
+		}
+
+		// Handle text content (may contain <think> tags)
+		if (delta.content) {
+			let content = delta.content
+
+			if (content.includes("<think>")) {
+				state.inThinking = true
+				content = content.replace("<think>", "")
+				startReasoning(controller, idx)
+			}
+
+			if (content.includes("</think>")) {
+				const parts = content.split("</think>")
+				const thinkPart = parts[0]
+				const textPart = parts.slice(1).join("</think>")
+
+				if (thinkPart) emitReasoningDelta(controller, thinkPart)
+				closeReasoning(controller)
+				state.inThinking = false
+				content = textPart
+			}
+
+			if (state.inThinking && content) {
+				emitReasoningDelta(controller, content)
+				return
+			}
+
+			// Regular text content
+			if (content) {
+				// The answer starts, so thinking is over. Upstreams that send reasoning via
+				// reasoning_content never emit "</think>", so close it here rather than at finish.
+				closeReasoning(controller)
+				if (!state.msgItemAdded[idx]) {
+					state.msgItemAdded[idx] = true
+					const msgId = `msg_${state.responseId}_${idx}`
+
+					emit(controller, "response.output_item.added", {
+						type: "response.output_item.added",
+						output_index: idx,
+						item: { id: msgId, type: "message", content: [], role: "assistant" },
+					})
+				}
+
+				if (!state.msgContentAdded[idx]) {
+					state.msgContentAdded[idx] = true
+
+					emit(controller, "response.content_part.added", {
+						type: "response.content_part.added",
+						item_id: `msg_${state.responseId}_${idx}`,
+						output_index: idx,
+						content_index: 0,
+						part: { type: "output_text", annotations: [], logprobs: [], text: "" },
+					})
+				}
+
+				emit(controller, "response.output_text.delta", {
+					type: "response.output_text.delta",
+					item_id: `msg_${state.responseId}_${idx}`,
+					output_index: idx,
+					content_index: 0,
+					delta: content,
+					logprobs: [],
+				})
+
+				if (!state.msgTextBuf[idx]) state.msgTextBuf[idx] = ""
+				state.msgTextBuf[idx] += content
+			}
+		}
+
+		// Handle tool_calls
+		if (delta.tool_calls) {
+			closeReasoning(controller)
+			closeMessage(controller, idx)
+
+			for (const tc of delta.tool_calls) {
+				const tcIdx = tc.index ?? 0
+				const newCallId = tc.id
+				const funcName = tc.function?.name
+
+				if (funcName) state.funcNames[tcIdx] = funcName
+
+				if (!state.funcCallIds[tcIdx] && newCallId) {
+					state.funcCallIds[tcIdx] = newCallId
+
+					emit(controller, "response.output_item.added", {
+						type: "response.output_item.added",
+						output_index: tcIdx,
+						item: {
+							id: `fc_${newCallId}`,
+							type: "function_call",
+							arguments: "",
+							call_id: newCallId,
+							name: state.funcNames[tcIdx] || "",
+						},
+					})
+				}
+
+				if (!state.funcArgsBuf[tcIdx]) state.funcArgsBuf[tcIdx] = ""
+
+				if (tc.function?.arguments) {
+					const refCallId = state.funcCallIds[tcIdx] || newCallId
+					if (refCallId) {
+						emit(controller, "response.function_call_arguments.delta", {
+							type: "response.function_call_arguments.delta",
+							item_id: `fc_${refCallId}`,
+							output_index: tcIdx,
+							delta: tc.function.arguments,
+						})
+					}
+					state.funcArgsBuf[tcIdx] += tc.function.arguments
+				}
+			}
+		}
+
+		// Handle finish_reason
+		if (choice.finish_reason) {
+			for (const i in state.msgItemAdded) closeMessage(controller, i)
+			closeReasoning(controller)
+			for (const i in state.funcCallIds) closeToolCall(controller, i)
+			sendCompleted(controller)
+		}
+	}
+
 	return new TransformStream({
 		transform(chunk, controller) {
-			const text = new TextDecoder().decode(chunk)
+			const text = decoder.decode(chunk, { stream: true }).replace(/\r\n/g, "\n")
 			logger?.logInput(text.trim())
-			state.buffer += text
+			if (state.buffer.endsWith("\r") && text.startsWith("\n")) {
+				state.buffer = state.buffer.slice(0, -1) + "\n" + text.slice(1)
+			} else {
+				state.buffer += text
+			}
 
 			const messages = state.buffer.split("\n\n")
 			state.buffer = messages.pop() || ""
 
 			for (const msg of messages) {
-				if (!msg.trim()) continue
-
-				const dataMatch = msg.match(/^data:\s*(.+)$/m)
-				if (!dataMatch) continue
-
-				const dataStr = dataMatch[1].trim()
-				if (dataStr === "[DONE]") continue
-
-				let parsed
-				try {
-					parsed = JSON.parse(dataStr)
-				} catch {
-					continue
-				}
-
-				if (!parsed.choices?.length) continue
-
-				const choice = parsed.choices[0]
-				const idx = choice.index || 0
-				const delta = choice.delta || {}
-
-				// Emit initial events
-				if (!state.started) {
-					state.started = true
-					state.responseId = parsed.id ? `resp_${parsed.id}` : state.responseId
-
-					emit(controller, "response.created", {
-						type: "response.created",
-						response: {
-							id: state.responseId,
-							object: "response",
-							created_at: state.created,
-							status: "in_progress",
-							background: false,
-							error: null,
-							output: [],
-						},
-					})
-
-					emit(controller, "response.in_progress", {
-						type: "response.in_progress",
-						response: {
-							id: state.responseId,
-							object: "response",
-							created_at: state.created,
-							status: "in_progress",
-						},
-					})
-				}
-
-				// Handle reasoning_content (OpenAI native format)
-				if (delta.reasoning_content) {
-					startReasoning(controller, idx)
-					emitReasoningDelta(controller, delta.reasoning_content)
-				}
-
-				// Handle text content (may contain <think> tags)
-				if (delta.content) {
-					let content = delta.content
-
-					if (content.includes("<think>")) {
-						state.inThinking = true
-						content = content.replace("<think>", "")
-						startReasoning(controller, idx)
-					}
-
-					if (content.includes("</think>")) {
-						const parts = content.split("</think>")
-						const thinkPart = parts[0]
-						const textPart = parts.slice(1).join("</think>")
-
-						if (thinkPart) emitReasoningDelta(controller, thinkPart)
-						closeReasoning(controller)
-						state.inThinking = false
-						content = textPart
-					}
-
-					if (state.inThinking && content) {
-						emitReasoningDelta(controller, content)
-						continue
-					}
-
-					// Regular text content
-					if (content) {
-						// The answer starts, so thinking is over. Upstreams that send reasoning via
-						// reasoning_content never emit "</think>", so close it here rather than at finish.
-						closeReasoning(controller)
-						if (!state.msgItemAdded[idx]) {
-							state.msgItemAdded[idx] = true
-							const msgId = `msg_${state.responseId}_${idx}`
-
-							emit(controller, "response.output_item.added", {
-								type: "response.output_item.added",
-								output_index: idx,
-								item: { id: msgId, type: "message", content: [], role: "assistant" },
-							})
-						}
-
-						if (!state.msgContentAdded[idx]) {
-							state.msgContentAdded[idx] = true
-
-							emit(controller, "response.content_part.added", {
-								type: "response.content_part.added",
-								item_id: `msg_${state.responseId}_${idx}`,
-								output_index: idx,
-								content_index: 0,
-								part: { type: "output_text", annotations: [], logprobs: [], text: "" },
-							})
-						}
-
-						emit(controller, "response.output_text.delta", {
-							type: "response.output_text.delta",
-							item_id: `msg_${state.responseId}_${idx}`,
-							output_index: idx,
-							content_index: 0,
-							delta: content,
-							logprobs: [],
-						})
-
-						if (!state.msgTextBuf[idx]) state.msgTextBuf[idx] = ""
-						state.msgTextBuf[idx] += content
-					}
-				}
-
-				// Handle tool_calls
-				if (delta.tool_calls) {
-					closeReasoning(controller)
-					closeMessage(controller, idx)
-
-					for (const tc of delta.tool_calls) {
-						const tcIdx = tc.index ?? 0
-						const newCallId = tc.id
-						const funcName = tc.function?.name
-
-						if (funcName) state.funcNames[tcIdx] = funcName
-
-						if (!state.funcCallIds[tcIdx] && newCallId) {
-							state.funcCallIds[tcIdx] = newCallId
-
-							emit(controller, "response.output_item.added", {
-								type: "response.output_item.added",
-								output_index: tcIdx,
-								item: {
-									id: `fc_${newCallId}`,
-									type: "function_call",
-									arguments: "",
-									call_id: newCallId,
-									name: state.funcNames[tcIdx] || "",
-								},
-							})
-						}
-
-						if (!state.funcArgsBuf[tcIdx]) state.funcArgsBuf[tcIdx] = ""
-
-						if (tc.function?.arguments) {
-							const refCallId = state.funcCallIds[tcIdx] || newCallId
-							if (refCallId) {
-								emit(controller, "response.function_call_arguments.delta", {
-									type: "response.function_call_arguments.delta",
-									item_id: `fc_${refCallId}`,
-									output_index: tcIdx,
-									delta: tc.function.arguments,
-								})
-							}
-							state.funcArgsBuf[tcIdx] += tc.function.arguments
-						}
-					}
-				}
-
-				// Handle finish_reason
-				if (choice.finish_reason) {
-					for (const i in state.msgItemAdded) closeMessage(controller, i)
-					closeReasoning(controller)
-					for (const i in state.funcCallIds) closeToolCall(controller, i)
-					sendCompleted(controller)
-				}
+				processMessage(msg, controller)
 			}
 		},
 
 		flush(controller) {
+			const tail = decoder.decode().replace(/\r\n/g, "\n")
+			if (tail) {
+				if (state.buffer.endsWith("\r") && tail.startsWith("\n")) {
+					state.buffer = state.buffer.slice(0, -1) + "\n" + tail.slice(1)
+				} else {
+					state.buffer += tail
+				}
+			}
+			if (state.buffer.trim()) {
+				for (const msg of state.buffer.split("\n\n")) {
+					processMessage(msg, controller)
+				}
+				state.buffer = ""
+			}
+
 			for (const i in state.msgItemAdded) closeMessage(controller, i)
 			closeReasoning(controller)
 			for (const i in state.funcCallIds) closeToolCall(controller, i)

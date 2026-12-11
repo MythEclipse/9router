@@ -78,16 +78,17 @@ export async function responseBodyNeedsParseRetry(response) {
 	// follow the normal error/fallback path, never the malformed-body replay.
 	if (!response?.ok || response.status >= 400) return false
 	if (!response || typeof response.clone !== "function") return true
+	if (response.bodyUsed || response.body?.locked) return false
 	if (isEventStreamResponse(response)) {
 		// A declared SSE body is never malformed for being a stream. Whether it
 		// carries usable frames is decided downstream by the stream parser, which
 		// can still fall back - and doing it here would mean draining the stream.
 		return false
 	}
-	const cloned = response.clone()
 	let sniffed: Awaited<ReturnType<typeof sniffResponseBody>> | null = null
 	let text = ""
 	try {
+		const cloned = response.clone()
 		sniffed = await sniffResponseBody(cloned, { deadlineMs: BODY_SNIFF_DEADLINE_MS })
 		text = sniffed.prefix
 	} catch {
@@ -165,6 +166,7 @@ type DispatchSuccess = {
 	finalBody: any
 	providerResponseFormat: string
 	toolNameMap: any
+	preSniffed?: { kind: "sse" | "json" | "unknown"; prefix: string } | null
 }
 
 /** The executor threw, the client aborted, or the upstream answered with an error. */
@@ -278,49 +280,8 @@ export async function dispatchExecutor(
 		finalBody,
 		providerResponseFormat,
 	}
-	await retryMalformedResponse({
-		..._retryState,
-		executor,
-		model,
-		translatedBody,
-		stream,
-		credentials,
-		sessionSeed,
-		clientTool,
-		streamController,
-		log,
-		proxyOptions,
-		providerOverrides,
-		reqLogger,
-		provider,
-		targetFormat,
-		set providerResponse(v) {
-			_retryState.providerResponse = v
-		},
-		set providerUrl(v) {
-			_retryState.providerUrl = v
-		},
-		set providerHeaders(v) {
-			_retryState.providerHeaders = v
-		},
-		set finalBody(v) {
-			_retryState.finalBody = v
-		},
-		set providerResponseFormat(v) {
-			_retryState.providerResponseFormat = v
-		},
-	})
-	providerResponse = _retryState.providerResponse
-	providerUrl = _retryState.providerUrl
-	providerHeaders = _retryState.providerHeaders
-	finalBody = _retryState.finalBody
-	providerResponseFormat = _retryState.providerResponseFormat
-
-	// Non-streaming responses are fully buffered before reaching the caller, so
-	// an invalid document can be retried safely. For a streaming client, only
-	// retry a non-SSE response before its first byte is forwarded.
-	if (providerResponse?.ok && !ctx.clientRequestedStreaming) {
-		await retryMalformedResponse({
+	const runParseRetry = async () => {
+		const retried = await retryMalformedResponse({
 			..._retryState,
 			executor,
 			model,
@@ -357,50 +318,30 @@ export async function dispatchExecutor(
 		providerHeaders = _retryState.providerHeaders
 		finalBody = _retryState.finalBody
 		providerResponseFormat = _retryState.providerResponseFormat
-	} else if (providerResponse?.ok && stream) {
+		return retried
+	}
+
+	let preSniffed: { kind: "sse" | "json" | "unknown"; prefix: string } | null = null
+
+	// Non-streaming responses are fully buffered before reaching the caller, so
+	// an invalid document can be retried safely. For a streaming client, only
+	// retry a non-SSE response before its first byte is forwarded.
+	if (providerResponse?.ok && !ctx.clientRequestedStreaming) {
+		await runParseRetry()
+	} else if (providerResponse?.ok && stream && !isEventStreamResponse(providerResponse)) {
 		// Bounded look, not a full drain: reading a clone to completion here would
 		// buffer the whole generation before the client saw its first token.
 		const sniffed = await sniffResponseBody(providerResponse)
 		providerResponse = sniffed.response
+		_retryState.providerResponse = sniffed.response
 		const looksLikeSse = sniffed.kind === "sse" || looksLikeSseText(sniffed.prefix)
 		if (!looksLikeSse) {
-			await retryMalformedResponse({
-				..._retryState,
-				executor,
-				model,
-				translatedBody,
-				stream,
-				credentials,
-				sessionSeed,
-				clientTool,
-				streamController,
-				log,
-				proxyOptions,
-				providerOverrides,
-				reqLogger,
-				provider,
-				targetFormat,
-				set providerResponse(v) {
-					_retryState.providerResponse = v
-				},
-				set providerUrl(v) {
-					_retryState.providerUrl = v
-				},
-				set providerHeaders(v) {
-					_retryState.providerHeaders = v
-				},
-				set finalBody(v) {
-					_retryState.finalBody = v
-				},
-				set providerResponseFormat(v) {
-					_retryState.providerResponseFormat = v
-				},
-			})
-			providerResponse = _retryState.providerResponse
-			providerUrl = _retryState.providerUrl
-			providerHeaders = _retryState.providerHeaders
-			finalBody = _retryState.finalBody
-			providerResponseFormat = _retryState.providerResponseFormat
+			const retried = await runParseRetry()
+			if (!retried) {
+				preSniffed = { kind: sniffed.kind, prefix: sniffed.prefix }
+			}
+		} else {
+			preSniffed = { kind: sniffed.kind, prefix: sniffed.prefix }
 		}
 	}
 
@@ -477,5 +418,6 @@ export async function dispatchExecutor(
 		finalBody,
 		providerResponseFormat,
 		toolNameMap,
+		preSniffed,
 	}
 }

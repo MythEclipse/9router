@@ -49,7 +49,9 @@ export function sanitizeErrorMessage(message) {
 	// Redact potential sensitive patterns (API keys, tokens, paths)
 	sanitized = sanitized
 		.replace(/(?:sk|pk)_[a-zA-Z0-9]{20,}/g, "[REDACTED]")
-		.replace(/(?:api[_-]?key|token|secret)[=:\s]+[^\s"']+/gi, "$1=[REDACTED]")
+		.replace(/(api[_-]?key|token|secret)[=:\s]+[^\s"']+/gi, "$1=[REDACTED]")
+		.replace(/Bearer\s+[^\s"']+/gi, "Bearer [REDACTED]")
+		.replace(/authorization:\s*(?:Bearer\s+)?[^\s"']+/gi, "authorization: [REDACTED]")
 		.replace(/\/home\/[^/]+/g, "/home/[USER]")
 		.replace(/C:\\Users\\[^\\]+/gi, "C:\\Users\\[USER]")
 

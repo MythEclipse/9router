@@ -50,7 +50,9 @@ export async function respondFromUpstream(ctx) {
 	// buffered every streamed answer end-to-end - the exact opposite of what a
 	// streaming gateway is for. An SSE content type is never inspected at all.
 	if (stream && !isEventStreamResponse(providerResponse)) {
-		const sniffed = await sniffResponseBody(providerResponse)
+		const sniffed = ctx.preSniffed
+			? { kind: ctx.preSniffed.kind, prefix: ctx.preSniffed.prefix, response: providerResponse }
+			: await sniffResponseBody(providerResponse)
 		providerResponse = sniffed.response
 		const looksLikeSse = sniffed.kind === "sse" || looksLikeSseText(sniffed.prefix)
 		if (!looksLikeSse) {

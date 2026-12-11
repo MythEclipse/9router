@@ -488,7 +488,15 @@ export function takeRenamedToolNames(body) {
 /** Restore caller tool spellings in supported response/event shapes. */
 export function restoreToolNames(payload, map) {
 	if (!map?.size || !payload) return payload
-	if (Array.isArray(payload)) return payload.map((item) => restoreToolNames(item, map))
+	if (Array.isArray(payload)) {
+		let changed = false
+		const mapped = payload.map((item) => {
+			const restored = restoreToolNames(item, map)
+			if (restored !== item) changed = true
+			return restored
+		})
+		return changed ? mapped : payload
+	}
 	if (typeof payload !== "object") return payload
 
 	let out = payload
@@ -507,51 +515,56 @@ export function restoreToolNames(payload, map) {
 
 	// Claude non-streaming message body.
 	if (Array.isArray(payload.content)) {
-		put(
-			"content",
-			payload.content.map((block) =>
-				block?.type === "tool_use" && typeof block.name === "string" && map.has(block.name)
-					? { ...block, name: map.get(block.name) }
-					: block,
-			),
-		)
+		let contentChanged = false
+		const nextContent = payload.content.map((block) => {
+			if (block?.type === "tool_use" && typeof block.name === "string" && map.has(block.name)) {
+				contentChanged = true
+				return { ...block, name: map.get(block.name) }
+			}
+			return block
+		})
+		if (contentChanged) put("content", nextContent)
 	}
 
 	// OpenAI Chat Completions, both streaming delta and JSON message shapes.
 	if (Array.isArray(payload.choices)) {
-		put(
-			"choices",
-			payload.choices.map((choice) => {
-				let changed = false
-				const next = { ...choice }
-				for (const holder of ["delta", "message"]) {
-					const value = choice?.[holder]
-					if (!value || !Array.isArray(value.tool_calls) || value.tool_calls.length === 0) continue
-					const calls = value.tool_calls.map((call) => {
-						const name = call?.function?.name
-						if (typeof name === "string" && map.has(name)) {
-							changed = true
-							return { ...call, function: { ...call.function, name: map.get(name) } }
-						}
-						return call
-					})
+		let choicesChanged = false
+		const nextChoices = payload.choices.map((choice) => {
+			let next: any = choice
+			for (const holder of ["delta", "message"]) {
+				const value = choice?.[holder]
+				if (!value || !Array.isArray(value.tool_calls) || value.tool_calls.length === 0) continue
+				let callsChanged = false
+				const calls = value.tool_calls.map((call) => {
+					const name = call?.function?.name
+					if (typeof name === "string" && map.has(name)) {
+						callsChanged = true
+						return { ...call, function: { ...call.function, name: map.get(name) } }
+					}
+					return call
+				})
+				if (callsChanged) {
+					if (next === choice) next = { ...choice }
 					next[holder] = { ...value, tool_calls: calls }
+					choicesChanged = true
 				}
-				return changed ? next : choice
-			}),
-		)
+			}
+			return next
+		})
+		if (choicesChanged) put("choices", nextChoices)
 	}
 
 	// OpenAI Responses final JSON body.
 	if (Array.isArray(payload.output)) {
-		put(
-			"output",
-			payload.output.map((item) =>
-				item?.type === "function_call" && typeof item.name === "string" && map.has(item.name)
-					? { ...item, name: map.get(item.name) }
-					: item,
-			),
-		)
+		let outputChanged = false
+		const nextOutput = payload.output.map((item) => {
+			if (item?.type === "function_call" && typeof item.name === "string" && map.has(item.name)) {
+				outputChanged = true
+				return { ...item, name: map.get(item.name) }
+			}
+			return item
+		})
+		if (outputChanged) put("output", nextOutput)
 	}
 
 	// OpenAI Responses SSE events such as response.output_item.added/done.

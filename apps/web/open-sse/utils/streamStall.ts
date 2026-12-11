@@ -27,34 +27,43 @@ export function createStallWatchdog({
 		}
 	}
 
-	// Arm stall timer with validation
-	const armStall = () => {
-		clearStall()
+	// Arm stall timer lazily: reschedule only if no timer is active.
+	// On fire, check elapsed time since lastChunkAt so high-throughput streams
+	// don't churn clearTimeout/setTimeout on every chunk.
+	const onStallCheck = () => {
+		stallTimer = null
 		if (streamErrored) return
 
-		stallTimer = setTimeout(() => {
-			stallTimer = null
-			if (streamErrored) return
+		const elapsed = Date.now() - lastChunkAt
+		const remaining = stallTimeoutMs - elapsed
+		if (remaining > 0) {
+			stallTimer = setTimeout(onStallCheck, remaining)
+			return
+		}
 
-			abortMessage = "stream stall timeout"
-			const detail = {
-				phase: "upstream stall",
-				stallTimeoutMs,
-				chunks: chunkCount,
-				totalBytes,
-				sinceLastMs: Date.now() - lastChunkAt,
-				status: streamController?.provider || "unknown",
-			}
-			dbg(
-				tag,
-				`STALL TIMEOUT ${stallTimeoutMs}ms | chunks=${chunkCount} | bytes=${totalBytes} | sinceLast=${Date.now() - lastChunkAt}ms`,
-			)
-			streamController.handleError?.(
-				new Error(`stream stall timeout: ${detail.chunks} chunks, ${detail.totalBytes} bytes`),
-			)
-			streamController.abort?.()
-			streamErrored = true
-		}, stallTimeoutMs)
+		abortMessage = "stream stall timeout"
+		const detail = {
+			phase: "upstream stall",
+			stallTimeoutMs,
+			chunks: chunkCount,
+			totalBytes,
+			sinceLastMs: elapsed,
+			status: streamController?.provider || "unknown",
+		}
+		dbg(
+			tag,
+			`STALL TIMEOUT ${stallTimeoutMs}ms | chunks=${chunkCount} | bytes=${totalBytes} | sinceLast=${elapsed}ms`,
+		)
+		streamController.handleError?.(
+			new Error(`stream stall timeout: ${detail.chunks} chunks, ${detail.totalBytes} bytes`),
+		)
+		streamController.abort?.()
+		streamErrored = true
+	}
+
+	const armStall = () => {
+		if (stallTimer !== null || streamErrored) return
+		stallTimer = setTimeout(onStallCheck, stallTimeoutMs)
 	}
 
 	// Cleanup function for all termination paths
@@ -106,12 +115,12 @@ export function createStallWatchdog({
 			// Check total bytes limit
 			totalBytes += sz
 			if (totalBytes > MAX_TOTAL_STREAM_BYTES) {
+				const sizeErr = new Error(`stream too large: ${totalBytes} bytes > ${MAX_TOTAL_STREAM_BYTES}`)
 				cleanupStream()
 				abortMessage = "stream exceeded maximum size limit"
-				streamController.handleError?.(
-					new Error(`stream too large: ${totalBytes} bytes > ${MAX_TOTAL_STREAM_BYTES}`),
-				)
+				streamController.handleError?.(sizeErr)
 				streamController.abort?.()
+				controller.error(sizeErr)
 				return
 			}
 
@@ -124,7 +133,7 @@ export function createStallWatchdog({
 				dbg(tag, `chunk #${chunkCount} | size=${sz}B | gap=${gap}ms | total=${totalBytes}B`)
 			}
 
-			armStall()
+			if (!stallTimer) armStall()
 			controller.enqueue(chunk)
 		},
 		flush() {

@@ -55,6 +55,7 @@ export async function handleStreamingResponse({
 	log,
 	credentials,
 	requestedModel,
+	semanticCacheEnabled = false,
 }) {
 	if (onRequestSuccess) {
 		Promise.resolve()
@@ -235,7 +236,9 @@ export async function handleStreamingResponse({
 		response: new Response(
 			// Tee the client-bound bytes into the prompt cache. `transformedBody` is already in
 			// the client's format, so a replay needs no translation.
-			tapStreamForCache(transformedBody, { body, model, provider }),
+			semanticCacheEnabled
+				? tapStreamForCache(transformedBody, { body, model, provider })
+				: transformedBody,
 			{
 				headers: { ...SSE_HEADERS, ...upstreamResponseHeaders(providerResponse.headers) },
 			},

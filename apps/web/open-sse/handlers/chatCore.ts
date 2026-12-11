@@ -195,10 +195,7 @@ export async function handleChatCore(options: ChatCoreOptions): Promise<ChatCore
 		hideError,
 	})
 	if (dispatched.kind === "return") return dispatched.result as ChatCoreResult
-	const { providerResponse } = dispatched
-	const { providerResponseFormat } = dispatched
-	// Written by the executor, never reassigned: safe as a const.
-	const { finalBody } = dispatched
+	const { providerResponse, providerResponseFormat, finalBody, preSniffed } = dispatched
 	const { toolNameMap: resolvedToolNameMap } = dispatched
 	toolNameMap = resolvedToolNameMap
 
@@ -221,6 +218,7 @@ export async function handleChatCore(options: ChatCoreOptions): Promise<ChatCore
 		pluginResult,
 		modelMultipliers,
 		isAntiProbe,
+		semanticCacheEnabled: Boolean(semanticCache?.enabled),
 	}
 	const appendLog = (extra) =>
 		appendRequestLog({
@@ -235,6 +233,7 @@ export async function handleChatCore(options: ChatCoreOptions): Promise<ChatCore
 	return respondFromUpstream({
 		providerResponse,
 		providerResponseFormat,
+		preSniffed,
 		stream,
 		clientRequestedStreaming,
 		sourceFormat,

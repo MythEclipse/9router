@@ -79,8 +79,19 @@ interface Delta {
 }
 
 /** The content delta of one SSE frame, or null for frames that carry none. */
-function deltaOf(frame: string): Delta | null {
-	const line = frame.split("\n").find((candidate) => candidate.startsWith("data:"))
+function deltaOf(frame: string, needMeta = false): Delta | null {
+	if (!needMeta && !frame.includes('"content"')) return null
+	let lineStart = 0
+	let line: string | null = null
+	while (lineStart < frame.length) {
+		const nl = frame.indexOf("\n", lineStart)
+		const end = nl === -1 ? frame.length : nl
+		if (frame.startsWith("data:", lineStart)) {
+			line = frame.slice(lineStart, end)
+			break
+		}
+		lineStart = end + 1
+	}
 	if (!line) return null
 	const payload = parseSSELine(line)
 	const delta = payload?.choices?.[0]?.delta
@@ -177,57 +188,82 @@ export function bridgeTextToolCalls(result, body, idSeed: string) {
 			// fragments leak to the client as prose. A frame that ENDS in a marker prefix is held
 			// back instead; it is released as prose at the end if no marker ever completes.
 			let held = ""
+			let heldContent = ""
 			const send = (frame: string) => {
 				const lead = held
 				held = ""
 				return lead ? `${lead}\n\n${frame}\n\n` : `${frame}\n\n`
 			}
-			const absorb = (frame: string) => {
-				const delta = deltaOf(frame)
-				if (!delta) return
-				reply.text += delta.content
-				if (buffering) return
-				if (delta.id) reply.id = delta.id
-				if (delta.created) reply.created = delta.created
-				if (delta.model) reply.model = delta.model
-				if (DSML_MARKER_RE.test(reply.text)) buffering = true
-			}
-			const markForwarded = (frame: string) => {
-				const delta = deltaOf(frame)
-				if (delta) reply.forwarded += delta.content
+			const absorb = (frame: string): Delta | null => {
+				const needMeta = !reply.id || !reply.model || !reply.created
+				const delta = deltaOf(frame, needMeta)
+				if (!delta) return null
+				if (delta.content) {
+					reply.text += delta.content
+					if (!buffering) {
+						const windowStart = Math.max(0, reply.text.length - delta.content.length - 20)
+						if (DSML_MARKER_RE.test(reply.text.slice(windowStart))) buffering = true
+					}
+				}
+				if (!buffering) {
+					if (delta.id) reply.id = delta.id
+					if (delta.created) reply.created = delta.created
+					if (delta.model) reply.model = delta.model
+				}
+				return delta
 			}
 			try {
 				for (;;) {
 					const { done, value } = await reader.read()
 					if (done) {
-						rest += decoder.decode().replace(/\r\n/g, "\n")
+						const tail = decoder.decode().replace(/\r\n/g, "\n")
+						if (rest.endsWith("\r") && tail.startsWith("\n")) {
+							rest = rest.slice(0, -1) + "\n" + tail.slice(1)
+						} else {
+							rest += tail
+						}
 						break
 					}
-					rest += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
-					let cut = rest.indexOf("\n\n")
+					const decoded = decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
+					if (rest.endsWith("\r") && decoded.startsWith("\n")) {
+						rest = rest.slice(0, -1) + "\n" + decoded.slice(1)
+					} else {
+						rest += decoded
+					}
+					let offset = 0
+					let cut = rest.indexOf("\n\n", offset)
 					while (cut !== -1) {
-						const frame = rest.slice(0, cut)
-						rest = rest.slice(cut + 2)
-						absorb(frame)
+						const frame = rest.slice(offset, cut)
+						offset = cut + 2
+						const delta = absorb(frame)
 						if (buffering) {
 							held = ""
+							heldContent = ""
 						} else if (markerTail(reply.text) > 0) {
 							// The reply ends in what may still become a marker: keep the frame, and
 							// fold it in if the next one completes the marker. Once buffering starts
 							// the held frame is dropped — it was markup, not prose.
 							held = held ? `${held}\n\n${frame}` : frame
+							if (delta?.content) heldContent += delta.content
 						} else {
 							emit(send(frame))
-							markForwarded(frame)
+							if (heldContent || delta?.content) {
+								reply.forwarded += heldContent + (delta?.content || "")
+							}
+							heldContent = ""
 						}
-						cut = rest.indexOf("\n\n")
+						cut = rest.indexOf("\n\n", offset)
 					}
+					if (offset > 0) rest = rest.slice(offset)
 				}
 				if (rest.trim()) {
-					absorb(rest)
+					const delta = absorb(rest)
 					if (!buffering) {
 						emit(send(rest))
-						markForwarded(rest)
+						if (heldContent || delta?.content) {
+							reply.forwarded += heldContent + (delta?.content || "")
+						}
+						heldContent = ""
 					}
 				}
 				// No marker completed: what was held was ordinary prose after all.
@@ -236,7 +272,9 @@ export function bridgeTextToolCalls(result, body, idSeed: string) {
 					// while buffering it. Restore the separator so the client dispatches the
 					// final frame instead of treating it as an unterminated event.
 					emit(`${held}\n\n`)
+					if (heldContent) reply.forwarded += heldContent
 					held = ""
+					heldContent = ""
 				}
 				if (buffering) emit(closingFrames(reply, tools, idSeed))
 			} catch (error) {

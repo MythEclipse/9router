@@ -84,9 +84,8 @@ export async function handleChat(
 
 	// Build clientRawRequest for logging (if not provided)
 	if (!clientRawRequest) {
-		const url = new URL(request.url)
 		clientRawRequest = {
-			endpoint: url.pathname,
+			endpoint: pathname,
 			body,
 			headers: Object.fromEntries(request.headers.entries()),
 		}
@@ -238,7 +237,10 @@ export async function handleChat(
 			augmentedModels,
 			adapterAdded,
 			handleSingleModel: (b, m) =>
-				handleSingleModelChat(b, m, clientRawRequest, request, apiKey, aliasModel, onServe),
+				handleSingleModelChat(b, m, clientRawRequest, request, apiKey, aliasModel, onServe, {
+					settings,
+					clientFormat,
+				}),
 			comboName: comboEntryName,
 			comboStrategy,
 			settings,
@@ -275,7 +277,10 @@ export async function handleChat(
 			augmentedModels: soloAugmented,
 			adapterAdded,
 			handleSingleModel: (b, m) =>
-				handleSingleModelChat(b, m, clientRawRequest, request, apiKey, modelStr, onServe),
+				handleSingleModelChat(b, m, clientRawRequest, request, apiKey, modelStr, onServe, {
+					settings,
+					clientFormat,
+				}),
 			comboName: modelStr,
 			comboStrategy: getActiveAdapterStrategy(requiredCapabilities, settings),
 			settings,
@@ -293,6 +298,8 @@ export async function handleChat(
 		request,
 		apiKey,
 		contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null,
+		null,
+		{ settings, clientFormat },
 	)
 }
 
@@ -307,10 +314,17 @@ async function handleSingleModelChat(
 	apiKey = null,
 	requestedModel = null,
 	onServe = null,
+	resolved?: {
+		settings?: Record<string, any>
+		clientFormat?: ReturnType<typeof detectFormatByEndpoint> | null
+	},
 ): Promise<Response> {
-	const clientFormat = request?.url
-		? detectFormatByEndpoint(new URL(request.url).pathname, body)
-		: null
+	const clientFormat =
+		resolved?.clientFormat !== undefined
+			? resolved.clientFormat
+			: request?.url
+				? detectFormatByEndpoint(new URL(request.url).pathname, body)
+				: null
 	const responses = createErrorResponses(clientFormat)
 
 	if (request?.signal?.aborted) return abortedResponse()
@@ -351,7 +365,7 @@ async function handleSingleModelChat(
 		requestedModel || (modelStr && modelStr !== `${provider}/${effectiveModel}` ? modelStr : null)
 	const calledModel = requestedModel || `${provider}/${effectiveModel}`
 
-	const chatSettings = await getSettings()
+	const chatSettings = resolved?.settings || (await getSettings())
 	const state = new FallbackState({
 		request,
 		provider,

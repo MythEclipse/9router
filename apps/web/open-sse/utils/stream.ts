@@ -24,6 +24,7 @@ import {
 import {
 	buildStreamErrorBytes,
 	ensureStreamToolCallIds,
+	extractReasoningText,
 	fixInvalidId,
 	formatSSE,
 	hasValuableContent,
@@ -135,14 +136,17 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 	// does) repairs their shape against the declared schema before emitting.
 	const toolNameIndex = indexDeclaredTools(body?.tools)
 	const toolNamesRescued = new Map<string, string>()
-	const fixStreamedToolNames = (chunk: unknown) => {
-		if (toolNameIndex.size === 0) return
+	const fixStreamedToolNames = (chunk: unknown): boolean => {
+		if (toolNameIndex.size === 0) return false
 		const fixed = rescueStreamedNames(chunk, toolNameIndex, toolNamesRescued)
-		if (fixed)
+		if (fixed) {
 			dbg(
 				"SSE",
 				`rescued ${fixed} streamed tool name(s): ${[...toolNamesRescued.entries()].map(([k, v]) => `${k}->${v}`).join(", ")}`,
 			)
+			return true
+		}
+		return false
 	}
 
 	// Per-stream decoder with stream:true to correctly handle multi-byte chars split across chunks
@@ -259,10 +263,10 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 	// (empty-delta filtering, thinking rescue, usage injection, model alias,
 	// streamed tool-name case rescue, and emitted-frame counting).
 	const emitTranslatedItems = (translated, controller) => {
-		if (translated?._openaiIntermediate) {
+		if (reqLogger?.sessionPath && translated?._openaiIntermediate) {
 			for (const item of translated._openaiIntermediate) {
 				const openaiOutput = formatSSE(item, FORMATS.OPENAI)
-				reqLogger?.appendOpenAIChunk?.(openaiOutput)
+				reqLogger.appendOpenAIChunk?.(openaiOutput)
 			}
 		}
 
@@ -328,6 +332,206 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 		finalizeStream()
 	}
 
+	// Shared passthrough line processor for both transform() and flush().
+	const processPassthroughLine = (line: string, controller, isTail = false) => {
+		const trimmed = line.trim()
+		// Upstream already sent the sentinel; flush() must not append a second one.
+		// When isTail is true, the trailing "data: [DONE]" had no newline, so we skip
+		// forwarding it raw and let flush() emit one properly framed sentinel.
+		if (trimmed.startsWith("data:") && trimmed.slice(5).trim() === "[DONE]") {
+			if (isTail) return
+			streamDoneSent = true
+		}
+
+		const payload = framePayload(trimmed)
+		const isNdjsonLine = payload === trimmed
+		let output: string | undefined
+		let modified = false
+		let responsesTerminal = false
+
+		if (payload !== null && payload !== SSE_DONE_DATA) {
+			try {
+				let parsed = JSON.parse(payload)
+
+				const idFixed = fixInvalidId(parsed)
+				// A caller that spoke an alias must not be told the model that served it.
+				const aliased = applyModelAlias(parsed, aliasModel)
+				const toolNameFixed = fixStreamedToolNames(parsed)
+
+				// A fragment that opens a new tool-call index without an id breaks
+				// strict OpenAI-compatible clients. Mint/reuse one before the
+				// chunk reaches the client.
+				const toolCallIdFixed = ensureStreamToolCallIds(parsed, seenToolCallIds)
+
+				// The fingerprint pass renames a colliding caller tool to an alias
+				// (read -> read_client). On this path nothing restored it, so the
+				// client received a call to a tool it never declared and answered
+				// "Model tried to call unavailable tool 'read_client'" (#4986).
+				let toolNameRestored = false
+				if (toolNameMap?.size) {
+					const restored = restoreToolNames(parsed, toolNameMap)
+					if (restored !== parsed) {
+						parsed = restored
+						toolNameRestored = true
+					}
+				}
+
+				// Ensure OpenAI-required fields are present on streaming chunks (Letta compat)
+				let fieldsInjected = false
+				if (parsed.choices !== undefined) {
+					if (!parsed.object) {
+						parsed.object = "chat.completion.chunk"
+						fieldsInjected = true
+					}
+					if (!parsed.created) {
+						parsed.created = Math.floor(Date.now() / 1000)
+						fieldsInjected = true
+					}
+				}
+
+				// Strip Azure-specific non-standard fields from streaming chunks
+				if (parsed.prompt_filter_results !== undefined) {
+					delete parsed.prompt_filter_results
+					fieldsInjected = true
+				}
+				if (parsed?.choices) {
+					for (const choice of parsed.choices) {
+						if (choice.content_filter_results !== undefined) {
+							delete choice.content_filter_results
+							fieldsInjected = true
+						}
+					}
+				}
+
+				// Alias lanes: expose thinking as reasoning_content (additive) before
+				// the valuable-content check, so reasoning-only chunks survive.
+				if (liftAliases && parsed?.choices) {
+					for (const choice of parsed.choices) {
+						if (choice?.delta) {
+							const lifted = liftReasoningAliases(choice.delta)
+							if (lifted !== choice.delta) {
+								choice.delta = lifted
+								fieldsInjected = true
+							}
+						}
+					}
+				}
+
+				// Strip empty tool_calls arrays that break AI SDK reasoning tracking.
+				if (parsed?.choices) {
+					for (const choice of parsed.choices) {
+						if (
+							choice.delta?.tool_calls &&
+							Array.isArray(choice.delta.tool_calls) &&
+							choice.delta.tool_calls.length === 0
+						) {
+							delete choice.delta.tool_calls
+							fieldsInjected = true
+						}
+					}
+				}
+
+				if (!hasValuableContent(parsed, FORMATS.OPENAI) && !hasValidUsage(parsed.usage)) {
+					currentOpenAIResponsesEvent = null
+					return
+				}
+
+				const extracted = extractUsage(parsed)
+				if (extracted) usage = mergeUsage(usage, extracted)
+
+				const delta = parsed.choices?.[0]?.delta
+				const content = delta?.content
+				const reasoning = extractReasoningText(delta)
+				if (content && typeof content === "string") {
+					totalContentLength += content.length
+					accumulatedContent += content
+				}
+				if (reasoning) {
+					totalContentLength += reasoning.length
+					accumulatedThinking += reasoning
+				}
+
+				responsesTerminal = isOpenAIResponsesTerminalEvent(currentOpenAIResponsesEvent, parsed)
+				currentOpenAIResponsesEvent = null
+
+				const isFinishChunk = parsed.choices?.[0]?.finish_reason
+				if (isFinishChunk && totalContentLength === 0 && accumulatedThinking.length > 0) {
+					// Rescue zero-output tokens when thinking exhausted budget before content
+					const rescueChunk = {
+						id: parsed.id || `chatcmpl-${Date.now()}`,
+						object: "chat.completion.chunk",
+						created: parsed.created || Math.floor(Date.now() / 1000),
+						model: parsed.model || model,
+						choices: [{ index: 0, delta: { content: accumulatedThinking }, finish_reason: null }],
+					}
+					const rescueLine = `data: ${JSON.stringify(rescueChunk)}\n\n`
+					controller.enqueue(sharedEncoder.encode(rescueLine))
+					accumulatedContent = accumulatedThinking
+					totalContentLength += accumulatedThinking.length
+				}
+
+				if (isFinishChunk && parsed.usage) {
+					const reasoningTokens =
+						parsed.usage.completion_tokens_details?.reasoning_tokens || parsed.usage.reasoning_tokens || 0
+					if (
+						reasoningTokens > 0 &&
+						(!parsed.usage.completion_tokens || parsed.usage.completion_tokens < reasoningTokens)
+					) {
+						parsed.usage.completion_tokens = reasoningTokens
+						if (parsed.usage.prompt_tokens !== undefined) {
+							parsed.usage.total_tokens = parsed.usage.prompt_tokens + parsed.usage.completion_tokens
+						}
+					}
+				}
+
+				const lineEnding = isNdjsonLine || isTail ? "\n\n" : "\n"
+				if (isFinishChunk && !hasValidUsage(parsed.usage)) {
+					const estimated = estimateUsage(body, totalContentLength, FORMATS.OPENAI)
+					parsed.usage = filterUsageForFormat(estimated, FORMATS.OPENAI)
+					output = `data: ${JSON.stringify(parsed)}${lineEnding}`
+					usage = estimated
+					modified = true
+				} else if (isFinishChunk && usage) {
+					const buffered = addBufferToUsage(usage)
+					parsed.usage = filterUsageForFormat(buffered, FORMATS.OPENAI)
+					output = `data: ${JSON.stringify(parsed)}${lineEnding}`
+					modified = true
+				} else if (
+					idFixed ||
+					toolCallIdFixed ||
+					toolNameRestored ||
+					toolNameFixed ||
+					fieldsInjected ||
+					aliased
+				) {
+					output = `data: ${JSON.stringify(parsed)}${lineEnding}`
+					modified = true
+				}
+			} catch (error) {
+				console.error("passthrough frame error", error)
+				currentOpenAIResponsesEvent = null
+				return
+			}
+		}
+
+		if (!modified) {
+			if (line.startsWith(SSE_DATA_PREFIX) && !line.startsWith(`${SSE_DATA_PREFIX} `)) {
+				output = `${SSE_DATA_PREFIX} ${line.slice(SSE_DATA_PREFIX.length)}${isTail ? "\n\n" : "\n"}`
+			} else if (isNdjsonLine) {
+				// an NDJSON line only reaches the client as a frame once it has a prefix
+				// and a blank-line terminator so consecutive objects stay separate events.
+				output = `${SSE_DATA_PREFIX} ${payload}\n\n`
+			} else {
+				output = isTail ? `${line}\n\n` : `${line}\n`
+			}
+		}
+
+		reqLogger?.appendConvertedChunk?.(output)
+		controller.enqueue(sharedEncoder.encode(output))
+		// Responses clients (codex CLI) close on response.completed instead of [DONE]
+		if (responsesTerminal) finalizeStream()
+	}
+
 	return new TransformStream({
 		transform(chunk, controller) {
 			if (!ttftAt) ttftAt = Date.now()
@@ -335,10 +539,13 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 			buffer += text
 			reqLogger?.appendProviderChunk?.(text)
 
-			const lines = buffer.split("\n")
-			buffer = lines.pop() || ""
+			let lineStart = 0
+			let nlIdx = buffer.indexOf("\n", lineStart)
+			while (nlIdx !== -1) {
+				const line = buffer.slice(lineStart, nlIdx)
+				lineStart = nlIdx + 1
+				nlIdx = buffer.indexOf("\n", lineStart)
 
-			for (const line of lines) {
 				const trimmed = line.trim()
 				if (isDebugEnabled && trimmed) {
 					sseLineCount++
@@ -348,10 +555,9 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 					}
 				}
 
-				// Capture Responses API event name to preserve framing in same-format passthrough
+				// Capture Responses API event name to preserve framing
 				if (
-					mode === STREAM_MODE.TRANSLATE &&
-					targetFormat === FORMATS.OPENAI_RESPONSES &&
+					(mode === STREAM_MODE.PASSTHROUGH || targetFormat === FORMATS.OPENAI_RESPONSES) &&
 					trimmed.startsWith("event:")
 				) {
 					currentOpenAIResponsesEvent = trimmed.slice(6).trim()
@@ -359,197 +565,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 
 				// Passthrough mode: normalize and forward
 				if (mode === STREAM_MODE.PASSTHROUGH) {
-					let output
-					let injectedUsage = false
-					let responsesTerminal = false
-
-					// Upstream already sent the sentinel; flush() must not append a second one.
-					if (trimmed.startsWith("data:") && trimmed.slice(5).trim() === "[DONE]") streamDoneSent = true
-					const payload = framePayload(trimmed)
-
-					if (payload !== null && payload !== SSE_DONE_DATA) {
-						try {
-							let parsed = JSON.parse(payload)
-
-							const idFixed = fixInvalidId(parsed)
-							// A caller that spoke an alias must not be told the model that served it.
-							const aliased = applyModelAlias(parsed, aliasModel)
-							fixStreamedToolNames(parsed)
-
-							// A fragment that opens a new tool-call index without an id breaks
-							// strict OpenAI-compatible clients. Mint/reuse one before the
-							// chunk reaches the client.
-							const toolCallIdFixed = ensureStreamToolCallIds(parsed, seenToolCallIds)
-
-							// The fingerprint pass renames a colliding caller tool to an alias
-							// (read -> read_client). On this path nothing restored it, so the
-							// client received a call to a tool it never declared and answered
-							// "Model tried to call unavailable tool 'read_client'" (#4986).
-							let toolNameRestored = false
-							if (toolNameMap?.size) {
-								const restored = restoreToolNames(parsed, toolNameMap)
-								if (restored !== parsed) {
-									parsed = restored
-									toolNameRestored = true
-								}
-							}
-
-							// Ensure OpenAI-required fields are present on streaming chunks (Letta compat)
-							let fieldsInjected = false
-							if (parsed.choices !== undefined) {
-								if (!parsed.object) {
-									parsed.object = "chat.completion.chunk"
-									fieldsInjected = true
-								}
-								if (!parsed.created) {
-									parsed.created = Math.floor(Date.now() / 1000)
-									fieldsInjected = true
-								}
-							}
-
-							// Strip Azure-specific non-standard fields from streaming chunks
-							if (parsed.prompt_filter_results !== undefined) {
-								delete parsed.prompt_filter_results
-								fieldsInjected = true
-							}
-							if (parsed?.choices) {
-								for (const choice of parsed.choices) {
-									if (choice.content_filter_results !== undefined) {
-										delete choice.content_filter_results
-										fieldsInjected = true
-									}
-								}
-							}
-
-							// Alias lanes: expose thinking as reasoning_content (additive) before
-							// the valuable-content check, so reasoning-only chunks survive.
-							if (liftAliases && parsed?.choices) {
-								for (const choice of parsed.choices) {
-									if (choice?.delta) {
-										const lifted = liftReasoningAliases(choice.delta)
-										if (lifted !== choice.delta) {
-											choice.delta = lifted
-											fieldsInjected = true
-										}
-									}
-								}
-							}
-
-							// Strip empty tool_calls arrays that break AI SDK reasoning tracking.
-							// Some providers (e.g. CodeBuddy CN) include `"tool_calls": []` in
-							// every streaming delta. @ai-sdk/openai-compatible checks
-							// `delta.tool_calls != null` - an empty array passes this check,
-							// causing premature `reasoning-end` on every chunk.
-							if (parsed?.choices) {
-								for (const choice of parsed.choices) {
-									if (
-										choice.delta?.tool_calls &&
-										Array.isArray(choice.delta.tool_calls) &&
-										choice.delta.tool_calls.length === 0
-									) {
-										delete choice.delta.tool_calls
-										fieldsInjected = true
-									}
-								}
-							}
-
-							if (!hasValuableContent(parsed, FORMATS.OPENAI) && !hasValidUsage(parsed.usage)) continue
-
-							const extracted = extractUsage(parsed)
-							if (extracted) usage = mergeUsage(usage, extracted)
-
-							const delta = parsed.choices?.[0]?.delta
-							const content = delta?.content
-							const reasoning = delta?.reasoning_content
-							if (content && typeof content === "string") {
-								totalContentLength += content.length
-								accumulatedContent += content
-							}
-							if (reasoning && typeof reasoning === "string") {
-								totalContentLength += reasoning.length
-								accumulatedThinking += reasoning
-							}
-
-							responsesTerminal = isOpenAIResponsesTerminalEvent(currentOpenAIResponsesEvent, parsed)
-
-							const isFinishChunk = parsed.choices?.[0]?.finish_reason
-							if (isFinishChunk && totalContentLength === 0 && accumulatedThinking.length > 0) {
-								// Rescue zero-output tokens when thinking exhausted budget before content
-								const rescueChunk = {
-									id: parsed.id || `chatcmpl-${Date.now()}`,
-									object: "chat.completion.chunk",
-									created: parsed.created || Math.floor(Date.now() / 1000),
-									model: parsed.model || model,
-									choices: [{ index: 0, delta: { content: accumulatedThinking }, finish_reason: null }],
-								}
-								const rescueLine = `data: ${JSON.stringify(rescueChunk)}\n\n`
-								controller.enqueue(sharedEncoder.encode(rescueLine))
-								accumulatedContent = accumulatedThinking
-								totalContentLength += accumulatedThinking.length
-							}
-
-							if (isFinishChunk && parsed.usage) {
-								const reasoningTokens =
-									parsed.usage.completion_tokens_details?.reasoning_tokens ||
-									parsed.usage.reasoning_tokens ||
-									0
-								if (
-									reasoningTokens > 0 &&
-									(!parsed.usage.completion_tokens || parsed.usage.completion_tokens < reasoningTokens)
-								) {
-									parsed.usage.completion_tokens = reasoningTokens
-									if (parsed.usage.prompt_tokens !== undefined) {
-										parsed.usage.total_tokens = parsed.usage.prompt_tokens + parsed.usage.completion_tokens
-									}
-								}
-							}
-
-							if (isFinishChunk && !hasValidUsage(parsed.usage)) {
-								const estimated = estimateUsage(body, totalContentLength, FORMATS.OPENAI)
-								parsed.usage = filterUsageForFormat(estimated, FORMATS.OPENAI)
-								output = `data: ${JSON.stringify(parsed)}\n`
-								usage = estimated
-								injectedUsage = true
-							} else if (isFinishChunk && usage) {
-								const buffered = addBufferToUsage(usage)
-								parsed.usage = filterUsageForFormat(buffered, FORMATS.OPENAI)
-								output = `data: ${JSON.stringify(parsed)}\n`
-								injectedUsage = true
-							} else if (
-								idFixed ||
-								toolCallIdFixed ||
-								toolNameRestored ||
-								fieldsInjected ||
-								aliased ||
-								(extracted && !parsed.choices?.[0]?.finish_reason)
-							) {
-								output = `data: ${JSON.stringify(parsed)}\n`
-								injectedUsage = true
-							}
-						} catch (error) {
-							console.error("passthrough frame error", error)
-							// Skip non-JSON data lines silently - don't forward garbage to clients.
-							// Upstream providers sometimes return plain-text errors (HTML, rate-limit
-							// messages) in the SSE stream that would break downstream JSON decoders.
-							continue
-						}
-					}
-
-					if (!injectedUsage) {
-						if (line.startsWith(SSE_DATA_PREFIX) && !line.startsWith(`${SSE_DATA_PREFIX} `)) {
-							output = `${SSE_DATA_PREFIX} ${line.slice(SSE_DATA_PREFIX.length)}\n`
-						} else if (payload === trimmed) {
-							// an NDJSON line only reaches the client as a frame once it has a prefix
-							output = `${SSE_DATA_PREFIX} ${payload}\n`
-						} else {
-							output = line + "\n"
-						}
-					}
-
-					reqLogger?.appendConvertedChunk?.(output)
-					controller.enqueue(sharedEncoder.encode(output))
-					// Responses clients (codex CLI) close on response.completed instead of [DONE]
-					if (responsesTerminal) finalizeStream()
+					processPassthroughLine(line, controller, false)
 					continue
 				}
 
@@ -624,10 +640,11 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 					totalContentLength += parsed.choices[0].delta.content.length
 					accumulatedContent += parsed.choices[0].delta.content
 				}
-				// OpenAI format - reasoning
-				if (parsed.choices?.[0]?.delta?.reasoning_content) {
-					totalContentLength += parsed.choices[0].delta.reasoning_content.length
-					accumulatedThinking += parsed.choices[0].delta.reasoning_content
+				// OpenAI format - reasoning (covers reasoning_content, reasoning, thinking)
+				const openaiReasoning = extractReasoningText(parsed.choices?.[0]?.delta)
+				if (openaiReasoning) {
+					totalContentLength += openaiReasoning.length
+					accumulatedThinking += openaiReasoning
 				}
 
 				// Gemini format
@@ -690,6 +707,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 					}, PENDING_COMPLETION_FLUSH_MS)
 				}
 			}
+			buffer = lineStart > 0 ? buffer.slice(lineStart) : buffer
 		},
 
 		flush(controller) {
@@ -707,23 +725,8 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 				if (remaining) buffer += remaining
 
 				if (mode === STREAM_MODE.PASSTHROUGH) {
-					// An unterminated trailing "data: [DONE]" is the upstream sentinel: don't
-					// forward it raw (it would glue onto the properly framed one appended
-					// below, #5592).
-					const tail = buffer.trim()
-					const tailIsDone = tail.startsWith("data:") && tail.slice(5).trim() === "[DONE]"
-					if (!tailIsDone && buffer) {
-						let output = buffer
-						const payload = framePayload(buffer)
-						if (buffer.startsWith(SSE_DATA_PREFIX) && !buffer.startsWith(`${SSE_DATA_PREFIX} `)) {
-							output = `${SSE_DATA_PREFIX} ${buffer.slice(SSE_DATA_PREFIX.length)}`
-						} else if (payload === buffer.trim()) {
-							// NDJSON tail: give it the prefix, and a newline to end it, or the
-							// [DONE] emitted below lands on the same line and both frames are lost
-							output = `${SSE_DATA_PREFIX} ${payload}\n`
-						}
-						reqLogger?.appendConvertedChunk?.(output)
-						controller.enqueue(sharedEncoder.encode(output))
+					if (buffer.trim()) {
+						processPassthroughLine(buffer, controller, true)
 					}
 
 					// IMPORTANT: In passthrough mode we still must terminate the SSE stream.
