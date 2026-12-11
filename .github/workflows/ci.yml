@@ -272,6 +272,34 @@ jobs:
         "grep -q '^MIGRATIONS_DIR=' $APP_DIR/.env 2>/dev/null \
           || echo 'MIGRATIONS_DIR=$APP_DIR/migrations' | sudo tee -a $APP_DIR/.env >/dev/null"
 
+      # CodeBuddy publishes its per-model context window and output limit only in
+      # the `product.json` shipped inside its CLI package; there is no public
+      # endpoint for it (api/v1/product is a local CLI controller and 404s on
+      # codebuddy.ai, workbuddy.ai and copilot.tencent.com). The gateway reads
+      # that file to report those limits, and falls back to its own default
+      # window when it cannot.
+      #
+      # It cannot find the file on its own here: the reader resolves candidate
+      # paths under `os.homedir()`, and this service runs as 9router with HOME
+      # /var/lib/9router, while the CLI is installed under the deploy user's home.
+      # So resolve the path as the deploy user at deploy time — a live read, not a
+      # hardcoded path — and pass it in ACC_PRODUCT_CONFIG_PATH, which the reader
+      # honours first. Rewritten every deploy so an upgrade that moves the package
+      # cannot leave a stale path behind.
+      echo "=== Resolving CodeBuddy product config ==="
+      CB_PRODUCT="$(ssh "$VPS_USER@$VPS_HOST" 'root=$(npm root -g 2>/dev/null) && [ -n "$root" ] && echo "$root/@tencent-ai/codebuddy-code/product.json"' || true)"
+      ssh "$VPS_USER@$VPS_HOST" "sudo sed -i '/^ACC_PRODUCT_CONFIG_PATH=/d' $APP_DIR/.env 2>/dev/null || true"
+      if [ -n "$CB_PRODUCT" ] && ssh "$VPS_USER@$VPS_HOST" "test -r '$CB_PRODUCT'"; then
+        echo "product config: $CB_PRODUCT"
+        # The service user must be able to traverse into the deploy user's home;
+        # the file itself is world-readable. o+x grants traversal only, never
+        # listing, so protected entries (.ssh is 700) stay closed.
+        ssh "$VPS_USER@$VPS_HOST" \
+          "sudo chmod o+x ~ && echo 'ACC_PRODUCT_CONFIG_PATH=$CB_PRODUCT' | sudo tee -a $APP_DIR/.env >/dev/null"
+      else
+        echo "::warning::no CodeBuddy product.json found for $VPS_USER — CodeBuddy windows will use the default"
+      fi
+
       # The unit execs /opt/9router/bin/9router, which lives on the host and
       # was written for Node. apps/api needs the Bun runtime, so a stale
       # launcher leaves every database route answering 500 while /api/health
