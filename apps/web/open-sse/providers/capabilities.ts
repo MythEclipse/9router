@@ -19,6 +19,12 @@
 // short-circuits: a hand-written PROVIDER_CAPABILITIES truncation is the
 // gateway's own number and must not be overwritten.
 //
+// A provider that publishes its own catalogue (CodeBuddy ships one in its
+// `product.json`) is applied last, outside that chain: the server installs a
+// reader via setCodebuddyVendorSource() and a positive window or output limit it
+// declares wins over every layer above. This is what keeps step 1's short-circuit
+// from leaving a CodeBuddy row on DEFAULT_CAPABILITIES.contextWindow.
+//
 // ── HOW TO ADD / UPDATE A MODEL ──────────────────────────────────────
 // Authoritative data source: https://models.dev/api.json (145 providers, 4000+
 // models, MIT). Each model exposes the exact fields we map below:
@@ -2538,6 +2544,54 @@ function getCatalogSource() {
 	return globalThis.__9rCatalogSource || null
 }
 
+// Vendor-declared limits, installed by the server at startup.
+//
+// Same mechanism and same reason as the catalog source above: this module is bundled into the
+// browser, so a provider whose own catalogue is a file on disk cannot be read here. CodeBuddy
+// publishes its per-model window and output limit in `product.json`, and the override table
+// deliberately carries neither (its copies had drifted from the vendor's numbers). Without
+// this the CodeBuddy rows fell through to DEFAULT_CAPABILITIES.contextWindow — 200000 for a
+// model the vendor declares at 300000 — because step 1 below returns before `refine()`.
+let vendorSource = null
+
+/**
+ * Install the vendor-catalogue reader (server only).
+ * @param {{ getLimits: (provider: string, model: string) => {contextWindow?: number, maxOutput?: number}|null } | null} source
+ */
+export function setCodebuddyVendorSource(source) {
+	vendorSource = source
+	if (typeof globalThis !== "undefined") globalThis.__9rCodebuddyVendorSource = source
+}
+
+function getVendorSource() {
+	if (typeof globalThis === "undefined") return vendorSource
+	return globalThis.__9rCodebuddyVendorSource || null
+}
+
+/**
+ * Overlay the vendor's own limits on a resolved result.
+ *
+ * The vendor file is the only statement of what its models actually allow, so where it
+ * declares a positive window or output limit that number wins — over the static tables, over
+ * a pattern match, and over the synced models.dev catalog, which describes the public
+ * DeepSeek/GLM APIs rather than this vendor's plan. A field the vendor does not declare is
+ * left exactly as resolved, so a missing entry is never mistaken for a zero.
+ */
+function applyVendorLimits(result, provider, model) {
+	const source = getVendorSource()
+	if (!source) return result
+	const limits = source.getLimits(provider, model)
+	if (!limits) return result
+	const merged = { ...result }
+	if (Number.isFinite(limits.contextWindow) && limits.contextWindow > 0) {
+		merged.contextWindow = limits.contextWindow
+	}
+	if (Number.isFinite(limits.maxOutput) && limits.maxOutput > 0) {
+		merged.maxOutput = limits.maxOutput
+	}
+	return merged
+}
+
 // Apply the synced catalog + name heuristic on top of a table-resolved result.
 // Strictly additive: a capability already true stays true, and a false one only
 // flips when an outside source positively declares support.
@@ -2602,7 +2656,13 @@ function isCommandCodeTextOnly(model) {
 	}
 	return false
 }
-export function getCapabilitiesForModel(
+/**
+ * Resolve capabilities from the tables alone, with the synced catalog as a refinement.
+ *
+ * Callers never reach this directly: `getCapabilitiesForModel` wraps it so the vendor file's
+ * limits are applied on every path, including step 1's early return.
+ */
+function resolveFromTables(
 	provider: string | null,
 	model: string | null | undefined,
 ): ModelCapabilities {
@@ -2658,6 +2718,26 @@ export function getCapabilitiesForModel(
 
 	// 4. Floor
 	return refine(null, provider, model)
+}
+
+/**
+ * Resolve a model's capabilities.
+ *
+ * The tables and the synced catalog resolve first, then the vendor's own catalogue is applied
+ * on top. That order matters: step 1 of the table chain short-circuits on a provider override,
+ * and the CodeBuddy overrides deliberately carry no window (their copies had drifted from the
+ * vendor file), so a vendor overlay has to sit outside the chain to reach every path — not
+ * inside `refine()`, which steps 2-4 alone call.
+ *
+ * @param {string|null} provider
+ * @param {string|null|undefined} model
+ * @returns {ModelCapabilities} full capabilities object
+ */
+export function getCapabilitiesForModel(
+	provider: string | null,
+	model: string | null | undefined,
+): ModelCapabilities {
+	return applyVendorLimits(resolveFromTables(provider, model), provider, model)
 }
 
 // Gemini 4 (Hydrogen/Carbon/Argon) drops sampling params and requires functionResponse-last merged user turns.
