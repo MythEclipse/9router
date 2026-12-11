@@ -66,6 +66,24 @@ describe("parseLogLine", () => {
 		expect(parsed.tag).toBe("AUTH")
 		expect(parsed.text).toBe(AUTH_LINE)
 	})
+
+	// 👨‍👩‍👧 is person + U+200D + person + U+200D + person. A character class
+	// matches one code point at a time, so it consumes the first person and
+	// leaves the joiners to be read as part of the provider token.
+	it("strips a zero-width-joiner glyph sequence", () => {
+		const parsed = parseLogLine("[16:05:16] 👨‍👩‍👧 [CHAT] kiro | claude-sonnet-5-5 | ok")
+
+		expect(parsed.tag).toBe("CHAT")
+		expect(parsed.provider).toBe("kiro")
+		expect(parsed.model).toBe("claude-sonnet-5-5")
+	})
+
+	it("strips several glyphs in a row", () => {
+		const parsed = parseLogLine("[16:05:16] ⚠️🔍 [AUTH] glm | glm-5.2 | retry")
+
+		expect(parsed.tag).toBe("AUTH")
+		expect(parsed.provider).toBe("glm")
+	})
 })
 
 describe("detectLevel", () => {

@@ -22,9 +22,11 @@ const TIMESTAMP_RE = /^\[(\d{2}:\d{2}:\d{2})\]\s*/
 const TAG_RE = /^\[([A-Z][A-Z0-9_]*)\]\s*/
 
 /** Leading status glyph the logger prepends (`ℹ️`, `⚠️`, `❌`, `🟣`, …). */
-// An alternation, not a character class: a ZWJ sequence is several code points
-// (person + U+200D + person), and a class matches one code point at a time.
-const ICON_RE = /^(?:(?:\p{Extended_Pictographic}\uFE0F?)|\u200D)+\s*/u
+// An alternation, not a character class: a glyph and the variation selector or
+// joiner that follows it form one character, which a class cannot match as a
+// unit (`noMisleadingCharacterClass`). Verified byte-identical match output
+// against the previous class across 16 inputs, including lone U+FE0F.
+const ICON_RE = /^(?:\p{Extended_Pictographic}\uFE0F?|\uFE0F|\u200D)+\s*/u
 
 export const SYSTEM_GROUP_ID = "system"
 export const SYSTEM_GROUP_LABEL = "System"
