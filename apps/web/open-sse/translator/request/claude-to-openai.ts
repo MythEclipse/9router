@@ -46,7 +46,14 @@ export function claudeToOpenAIRequest(
 	}
 
 	if (body.top_p !== undefined) result.top_p = body.top_p
-	if (body.stop_sequences !== undefined) result.stop = body.stop_sequences
+	if (
+		body.stop_sequences !== undefined &&
+		(Array.isArray(body.stop_sequences)
+			? body.stop_sequences.length > 0
+			: Boolean(body.stop_sequences))
+	) {
+		result.stop = body.stop_sequences
+	}
 	if (body.tool_choice?.disable_parallel_tool_use !== undefined) {
 		result.parallel_tool_calls = !body.tool_choice.disable_parallel_tool_use
 	}
@@ -115,14 +122,16 @@ export function claudeToOpenAIRequest(
 
 	// Tools
 	if (body.tools && Array.isArray(body.tools)) {
-		result.tools = body.tools.map((tool) => ({
-			type: OPENAI_BLOCK.FUNCTION,
-			function: {
-				name: tool.name,
-				description: String(tool.description || ""),
-				parameters: tool.input_schema || { type: "object", properties: {} },
-			},
-		}))
+		result.tools = body.tools
+			.filter((tool) => typeof tool?.name === "string" && tool.name.length > 0)
+			.map((tool) => ({
+				type: OPENAI_BLOCK.FUNCTION,
+				function: {
+					name: tool.name,
+					description: String(tool.description || ""),
+					parameters: tool.input_schema || { type: "object", properties: {} },
+				},
+			}))
 	}
 
 	// Tool choice
@@ -328,7 +337,7 @@ function convertClaudeMessage(msg, opts: TranslationOptions = {}) {
 		if (parts.length > 0 || reasoningContent) {
 			return {
 				role,
-				...(parts.length > 0 ? { content: collapseTextParts(parts, opts) } : {}),
+				content: parts.length > 0 ? collapseTextParts(parts, opts) : "",
 				...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
 			}
 		}

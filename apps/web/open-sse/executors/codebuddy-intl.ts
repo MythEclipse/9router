@@ -5,7 +5,11 @@ import {
 	readCodebuddyThinkingDeclarations,
 } from "9router-api/domain/codebuddy-thinking"
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
-import { applyCodebuddyBodyDefaults, parseCodebuddyError } from "../shared/codebuddyChat.ts"
+import {
+	applyCodebuddyBodyDefaults,
+	normalizeCodebuddyMessages,
+	parseCodebuddyError,
+} from "../shared/codebuddyChat.ts"
 import { applyCodebuddyChatHeaders } from "../shared/codebuddyHeaders.ts"
 import { CODEBUDDY_INTL_CLI_VERSION } from "../shared/codebuddyIdentity.ts"
 import { composeSystemPrompt } from "../shared/nativeSystemPrompt.ts"
@@ -184,7 +188,11 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 
 	transformRequest(model, body, stream, credentials) {
 		const transformed = super.transformRequest(model, body, stream, credentials)
-		applyCodebuddyBodyDefaults(transformed, { cliVersion: CODEBUDDY_INTL_CLI_VERSION })
+		applyCodebuddyBodyDefaults(transformed, {
+			cliVersion: CODEBUDDY_INTL_CLI_VERSION,
+			provider: this.provider,
+			model,
+		})
 
 		// CodeBuddy surfaces reasoning only when the request carries reasoning_effort plus
 		// reasoning_summary. The summary value and the honoured effort set come from the
@@ -227,16 +235,8 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 				role: "system",
 				content: composed.text,
 			},
+			...normalizeCodebuddyMessages(source, { userAsBlocks: true }),
 		]
-		for (const message of source) {
-			if (!message || typeof message !== "object" || ["system", "developer"].includes(message.role))
-				continue
-			if (message.role === "user" && typeof message.content === "string") {
-				transformed.messages.push({ ...message, content: [{ type: "text", text: message.content }] })
-			} else {
-				transformed.messages.push({ ...message })
-			}
-		}
 
 		return transformed
 	}

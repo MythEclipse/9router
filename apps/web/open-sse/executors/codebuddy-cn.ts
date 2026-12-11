@@ -4,7 +4,11 @@ import {
 	readCodebuddyThinkingDeclarations,
 } from "9router-api/domain/codebuddy-thinking"
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
-import { applyCodebuddyBodyDefaults, parseCodebuddyError } from "../shared/codebuddyChat.ts"
+import {
+	applyCodebuddyBodyDefaults,
+	normalizeCodebuddyMessages,
+	parseCodebuddyError,
+} from "../shared/codebuddyChat.ts"
 import { CODEBUDDY_CN_CLI_VERSION } from "../shared/codebuddyIdentity.ts"
 import { composeSystemPrompt } from "../shared/nativeSystemPrompt.ts"
 import { DefaultExecutor } from "./default.ts"
@@ -25,7 +29,11 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 
 	transformRequest(model, body, stream, credentials) {
 		const transformed = super.transformRequest(model, body, stream, credentials)
-		applyCodebuddyBodyDefaults(transformed, { cliVersion: CODEBUDDY_CN_CLI_VERSION })
+		applyCodebuddyBodyDefaults(transformed, {
+			cliVersion: CODEBUDDY_CN_CLI_VERSION,
+			provider: this.provider,
+			model,
+		})
 
 		// Tencent's filter rejects third-party CLI agent identities, so the system
 		// prompt is rebuilt from CodeBuddy's own captured prompt. Whatever the client
@@ -44,7 +52,7 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 			})
 			transformed.messages = [
 				{ role: "system", content: composed.text },
-				...transformed.messages.filter((m) => m && !["system", "developer"].includes(m.role)),
+				...normalizeCodebuddyMessages(transformed.messages, { userAsBlocks: false }),
 			]
 		}
 

@@ -129,13 +129,27 @@ export function clampCodebuddyEffort(
 	effort: string,
 	declaration: CodebuddyThinkingDeclaration | null | undefined,
 ): string {
+	// A model that pins one effort (e.g. deepseek-v4.1-flash -> "high") always runs
+	// at that effort; never leak "auto" or an unsupported level onto the wire.
+	if (declaration?.fixedEffort) {
+		return declaration.fixedEffort
+	}
+
 	const supported = (declaration?.supportedEfforts ?? []).filter(
 		(level): level is string => typeof level === "string" && level.length > 0,
 	)
 	if (supported.length === 0) {
-		// No declared set: the client's own fallback is that only low..high are real, so the
-		// two top rungs collapse rather than being sent and quietly downgraded.
-		return effort === "max" || effort === "xhigh" ? "high" : effort
+		if (effort === "auto") return declaration?.defaultEffort || "high"
+		if (effort === "minimal") return "low"
+		if (effort === "max" || effort === "xhigh" || effort === "ultra") return "high"
+		if (effort === "low" || effort === "medium" || effort === "high") return effort
+		return declaration?.defaultEffort || "high"
+	}
+	if (effort === "auto") {
+		if (declaration?.defaultEffort && supported.includes(declaration.defaultEffort)) {
+			return declaration.defaultEffort
+		}
+		return supported.includes("high") ? "high" : supported[0]
 	}
 	if (supported.includes(effort)) return effort
 	const index = EFFORT_LADDER.indexOf(effort as (typeof EFFORT_LADDER)[number])
