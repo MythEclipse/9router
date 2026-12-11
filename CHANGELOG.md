@@ -7,6 +7,15 @@
 
   `codebuddyVendorOverride.ts` installs a reader into the resolver with `setCodebuddyVendorSource`, the same shape `catalogOverride.ts` uses for the synced models.dev catalog and for the same reason: `capabilities.ts` is bundled into the dashboard, so a file reader has to be pushed in by the server rather than imported. `instrumentation.ts` installs it at Node startup. The overlay is applied in `getCapabilitiesForModel` outside the table chain, because step 1's short-circuit is exactly what it has to reach; a positive window or output limit the vendor declares wins over every layer above, and a field it does not declare keeps its resolved value, so an entry that declares an output limit and no input window still contributes that limit without zeroing the window the table had. The parse is cached against the candidate paths' mtime and size, since the resolver runs per request and the file is ~368KB.
 
+- **Deploy**: pass CodeBuddy's product config to the service
+
+  The reader above was correct and still had no effect on the VPS. It resolves candidate paths under `os.homedir()`, the unit runs as `9router` with `HOME=/var/lib/9router`, and the CLI is installed under the deploy user's home — so no candidate existed and every CodeBuddy row kept the 200000 default. `/v1/models` on the public host still reported `cbai/deepseek-v4.1-flash ctx=200000 out=64000` after the code shipped.
+
+  The deploy job now resolves the file as the deploy user (`npm root -g`, not a hardcoded path) and writes `ACC_PRODUCT_CONFIG_PATH` into `$APP_DIR/.env`, which the reader honours first and `custom-server.js` already loads for `MIGRATIONS_DIR`. The line is rewritten on every deploy so an upgrade that moves the package cannot leave a stale path behind, and it is dropped when no file is found rather than pointing at nothing. Traversal into the deploy user's home is granted with `o+x`, which permits traversal only and never listing, so protected entries such as `.ssh` (700) stay closed.
+
+## Internal
+- **General**: adjust package.json version (bump)
+
 # v33.5.2 (2026-12-10) · 16 commits
 
 ## Fixes
