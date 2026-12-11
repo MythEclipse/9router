@@ -1,3 +1,12 @@
+# v33.7.4 (2026-12-11) · 1 commit
+
+## Fixes
+- **Codebuddy**: resolve model windows from the vendor catalogue
+
+  Every CodeBuddy row reported `contextWindow` 200000 and `maxOutput` 64000 regardless of what the model actually allows. `getCapabilitiesForModel` never consulted the vendor's own `product.json`, so `cbai/deepseek-v4.1-flash` — declared there with a 300000 effective window and a 128000 output limit — fell through to `DEFAULT_CAPABILITIES.contextWindow`. The static `codebuddy-intl` / `codebuddy-cn` blocks carry neither number on purpose: commit 3aeb95a7 removed them because the copies there had drifted from the vendor's file (glm-5.2 output 131072 against 48000, deepseek-v4.1-flash 393216 against 128000) and left a comment saying the numbers are read from the vendor file instead. Nothing read it on this path — only the CLI-tools settings card and the `/v1/models` cost text did — and step 1 of the resolver returns from the override table before `refine()` runs, so the comment was true of no call site that mattered.
+
+  `codebuddyVendorOverride.ts` installs a reader into the resolver with `setCodebuddyVendorSource`, the same shape `catalogOverride.ts` uses for the synced models.dev catalog and for the same reason: `capabilities.ts` is bundled into the dashboard, so a file reader has to be pushed in by the server rather than imported. `instrumentation.ts` installs it at Node startup. The overlay is applied in `getCapabilitiesForModel` outside the table chain, because step 1's short-circuit is exactly what it has to reach; a positive window or output limit the vendor declares wins over every layer above, and a field it does not declare keeps its resolved value, so an entry that declares an output limit and no input window still contributes that limit without zeroing the window the table had. The parse is cached against the candidate paths' mtime and size, since the resolver runs per request and the file is ~368KB.
+
 # v33.5.2 (2026-12-10) · 16 commits
 
 ## Fixes
