@@ -385,29 +385,34 @@ export async function dispatchExecutor(
 			toolNameMap = _fb.toolNameMap
 			toolFallbackRecovered = fbResult.toolFallbackRecovered
 		}
-		const _rec = await recordUpstreamError({
-			firstFailure,
-			providerResponse,
-			provider,
-			connectionId,
-			trackedModel,
-			model,
-			requestedModel,
-			requestStartTime,
-			body,
-			stream,
-			finalBody,
-			translatedBody,
-			pxpipeSummary,
-			apiKey,
-			clientRawRequest,
-			log,
-			reqTag,
-			providerUrl,
-			reqLogger,
-			hideError,
-		})
-		if (_rec) return _rec
+		if (!toolFallbackRecovered) {
+			const _rec = await recordUpstreamError({
+				firstFailure,
+				providerResponse,
+				provider,
+				connectionId,
+				trackedModel,
+				model,
+				requestedModel,
+				requestStartTime,
+				body,
+				stream,
+				finalBody,
+				translatedBody,
+				pxpipeSummary,
+				apiKey,
+				clientRawRequest,
+				log,
+				reqTag,
+				providerUrl,
+				providerHeaders,
+				targetFormat,
+				clientTool,
+				reqLogger,
+				hideError,
+			})
+			if (_rec) return _rec
+		}
 	}
 
 	return {

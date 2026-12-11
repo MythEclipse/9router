@@ -78,6 +78,7 @@ export {
 // Error Logs
 export {
 	clearErrorLogs,
+	getErrorLogById,
 	getErrorLogs,
 	recordErrorLog,
 } from "./repos/errorLogRepo.ts"

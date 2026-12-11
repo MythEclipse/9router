@@ -5,7 +5,7 @@
  * errors, so the only translation here is narrowing the untyped row shape to
  * the port's contract.
  */
-import { clearErrorLogs, getErrorLogs } from "@9router/db/repos/errorLogRepo"
+import { clearErrorLogs, getErrorLogById, getErrorLogs } from "@9router/db/repos/errorLogRepo"
 import type { ErrorLogEntry, ErrorLogPort } from "../../../application/dependencies.ts"
 
 /** The repo returns `DbRow[]`; the port promises an `id` on every entry. */
@@ -19,6 +19,10 @@ export function createErrorLogRepository(): ErrorLogPort {
 		async list(limit) {
 			const rows = await getErrorLogs(limit)
 			return rows.map((row) => toEntry(row as Record<string, unknown>))
+		},
+		async getById(id) {
+			const row = await getErrorLogById(id)
+			return row ? toEntry(row as Record<string, unknown>) : null
 		},
 		clear: () => clearErrorLogs(),
 	}

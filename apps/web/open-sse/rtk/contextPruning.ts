@@ -39,6 +39,31 @@ export function resolvePruningLimit(level, fallback = 20) {
 	return preset ? preset.maxMessages : fallback
 }
 
+function isToolReplyMessage(m: unknown): boolean {
+	if (!m || typeof m !== "object") return false
+	const msg = m as Record<string, unknown>
+	if (msg.role === "tool") return true
+	if (msg.role === "user" && Array.isArray(msg.content)) {
+		return msg.content.some(
+			(b) => b && typeof b === "object" && (b as Record<string, unknown>).type === "tool_result",
+		)
+	}
+	return false
+}
+
+function hasAssistantToolCalls(m: unknown): boolean {
+	if (!m || typeof m !== "object") return false
+	const msg = m as Record<string, unknown>
+	if (msg.role !== "assistant") return false
+	if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) return true
+	if (Array.isArray(msg.content)) {
+		return msg.content.some(
+			(b) => b && typeof b === "object" && (b as Record<string, unknown>).type === "tool_use",
+		)
+	}
+	return false
+}
+
 export function pruneContextMessages(body, limit = 20) {
 	if (!body || typeof body !== "object") return
 	const maxKeep = Math.max(4, Number(limit) || 20)
@@ -49,7 +74,15 @@ export function pruneContextMessages(body, limit = 20) {
 		const nonSystemMsgs = body.messages.filter((m) => m.role !== "system")
 
 		if (nonSystemMsgs.length > maxKeep) {
-			const keptNonSystem = nonSystemMsgs.slice(-maxKeep)
+			let startIdx = nonSystemMsgs.length - maxKeep
+			while (startIdx < nonSystemMsgs.length && isToolReplyMessage(nonSystemMsgs[startIdx])) {
+				if (startIdx > 0 && hasAssistantToolCalls(nonSystemMsgs[startIdx - 1])) {
+					startIdx -= 1
+					break
+				}
+				startIdx += 1
+			}
+			const keptNonSystem = nonSystemMsgs.slice(startIdx)
 			body.messages = [...systemMsgs, ...keptNonSystem]
 		}
 	}

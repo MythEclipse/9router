@@ -1,6 +1,7 @@
 /** Executor dispatch upstream-error recording. */
 import { appendRequestLog, saveRequestDetail, trackPendingRequest } from "@/lib/usageDb"
 import { createErrorResult, formatProviderError } from "../../utils/error.ts"
+import { captureUpstreamErrorPayload } from "../../utils/errorPayloadLogger.ts"
 import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.ts"
 import { buildRequestDetail, extractRequestConfig, saveFailedUsage } from "./requestDetail.ts"
 
@@ -26,6 +27,9 @@ export async function recordUpstreamError(
 		log,
 		reqTag,
 		providerUrl,
+		providerHeaders,
+		targetFormat,
+		clientTool,
 		reqLogger,
 		hideError,
 	} = state
@@ -65,12 +69,31 @@ export async function recordUpstreamError(
 		})
 
 		const errMsg = formatProviderError(new Error(message), provider, model, statusCode)
+		const captured = await captureUpstreamErrorPayload({
+			provider,
+			model,
+			requestedModel,
+			statusCode,
+			providerUrl,
+			endpoint: clientRawRequest?.endpoint || "chat",
+			targetFormat,
+			clientTool,
+			latencyMs: Date.now() - requestStartTime,
+			rawMessage: message,
+			formattedMessage: errMsg,
+			requestHeaders: providerHeaders,
+			responseHeaders: providerResponse?.headers,
+			clientRequest: body,
+			translatedRequest: translatedBody,
+			providerRequest: finalBody || translatedBody || null,
+		})
 		if (log?.errorLine) {
 			const urlStr = providerUrl ? `\n    URL: ${providerUrl}` : ""
+			const dumpStr = captured.dumpFile ? `\n    Payload dump: ${captured.dumpFile}` : ""
 			log.errorLine(
 				reqTag,
 				"✗",
-				`ERROR ${statusCode} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${urlStr}\n    ${errMsg}`,
+				`ERROR ${statusCode} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${urlStr}${dumpStr}\n    ${errMsg}`,
 			)
 		}
 		reqLogger.logError(new Error(message), finalBody || translatedBody)
@@ -83,6 +106,7 @@ export async function recordUpstreamError(
 				statusCode,
 				errorMessage: errMsg,
 				errorType: "upstream_error",
+				payload: captured.payloadJson,
 			})
 		} catch {
 			/* fail open */

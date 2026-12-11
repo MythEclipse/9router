@@ -8,6 +8,7 @@ import m003 from "./003-drop-prd-docs.ts"
 import m004 from "./004-drop-prd-builder.ts"
 import m005 from "./005-api-key-endpoint-allowlist.ts"
 import m006 from "./006-usage-latency.ts"
+import m007 from "./007-error-log-payload.ts"
 
 /** One entry of the versioned migration chain. */
 export interface Migration {
@@ -19,7 +20,7 @@ export interface Migration {
 	up(db: DbAdapter): void
 }
 
-export const MIGRATIONS: Migration[] = [m001, m002, m003, m004, m005, m006].sort(
+export const MIGRATIONS: Migration[] = [m001, m002, m003, m004, m005, m006, m007].sort(
 	(a, b) => a.version - b.version,
 )
 

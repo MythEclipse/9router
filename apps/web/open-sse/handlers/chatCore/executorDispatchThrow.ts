@@ -2,6 +2,7 @@
 import { appendRequestLog, saveRequestDetail, trackPendingRequest } from "@/lib/usageDb"
 import { HTTP_STATUS } from "../../config/runtimeConfig.ts"
 import { createErrorResult, formatProviderError } from "../../utils/error.ts"
+import { captureUpstreamErrorPayload } from "../../utils/errorPayloadLogger.ts"
 import type { ExecutorDispatchContext, ExecutorDispatchResult } from "./executorDispatch.ts"
 import { buildRequestDetail, extractRequestConfig, saveFailedUsage } from "./requestDetail.ts"
 
@@ -92,11 +93,28 @@ export async function executorThrowResult(
 				log.errorLine(reqTag, "⏭️", skipMsg)
 			}
 		} else {
+			const captured = await captureUpstreamErrorPayload({
+				provider,
+				model,
+				requestedModel,
+				statusCode: effectiveStatus,
+				endpoint: clientRawRequest?.endpoint || "chat",
+				targetFormat: ctx.targetFormat,
+				clientTool: ctx.clientTool,
+				latencyMs: Date.now() - requestStartTime,
+				rawMessage: error.message || String(error),
+				formattedMessage: errMsg,
+				clientRequest: body,
+				translatedRequest: translatedBody,
+				providerRequest: translatedBody,
+				stack: error.stack || "",
+			})
 			if (log?.errorLine) {
+				const dumpStr = captured.dumpFile ? `\n    Payload dump: ${captured.dumpFile}` : ""
 				log.errorLine(
 					reqTag,
 					"✗",
-					`ERROR ${effectiveStatus} · ${provider}/${model} · ${Date.now() - requestStartTime}ms\n    ${errMsg}${error.stack ? `\n    ${error.stack}` : ""}`,
+					`ERROR ${effectiveStatus} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${dumpStr}\n    ${errMsg}${error.stack ? `\n    ${error.stack}` : ""}`,
 				)
 			}
 			try {
@@ -109,6 +127,7 @@ export async function executorThrowResult(
 					errorMessage: errMsg,
 					errorType: "executor_error",
 					stack: error.stack || "",
+					payload: captured.payloadJson,
 				})
 			} catch {
 				/* fail open */

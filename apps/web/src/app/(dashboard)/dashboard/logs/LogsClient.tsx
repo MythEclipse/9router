@@ -118,6 +118,9 @@ export default function LogsClient({ initialTab = "errors" }) {
 	const [errorStatusFilter, setErrorStatusFilter] = useState("all")
 	const [expandedErrorIds, setExpandedErrorIds] = useState(new Set())
 	const [errorCopiedId, setErrorCopiedId] = useState(null)
+	const [expandedPayloadIds, setExpandedPayloadIds] = useState(new Set())
+	const [payloadCache, setPayloadCache] = useState({})
+	const [payloadViewTab, setPayloadViewTab] = useState({})
 
 	/* Connect to SSE Console Stream */
 	useEffect(() => {
@@ -199,8 +202,65 @@ export default function LogsClient({ initialTab = "errors" }) {
 	const copyText = (text, id, setter) => {
 		navigator.clipboard.writeText(text)
 		setter(id)
-		setTimeout(() => setter(null), 2000)
+		setTimeout(() => setter(null), 1500)
 	}
+
+	const loadErrorPayload = useCallback(
+		async (id) => {
+			if (payloadCache[id]?.data || payloadCache[id]?.loading) {
+				return payloadCache[id]?.data ?? null
+			}
+			setPayloadCache((prev) => ({ ...prev, [id]: { loading: true } }))
+			try {
+				const res = await fetch(`/api/error-logs/${id}`, { cache: "no-store" })
+				if (!res.ok) throw new Error(`HTTP ${res.status}`)
+				const json = await res.json()
+				const data = json?.log?.payload ?? null
+				setPayloadCache((prev) => ({ ...prev, [id]: { loading: false, data } }))
+				return data
+			} catch (err) {
+				setPayloadCache((prev) => ({
+					...prev,
+					[id]: { loading: false, error: err?.message || "Failed to load payload" },
+				}))
+				return null
+			}
+		},
+		[payloadCache],
+	)
+
+	const togglePayloadExpand = useCallback(
+		(id) => {
+			setExpandedPayloadIds((prev) => {
+				const next = new Set(prev)
+				if (next.has(id)) {
+					next.delete(id)
+				} else {
+					next.add(id)
+					void loadErrorPayload(id)
+				}
+				return next
+			})
+		},
+		[loadErrorPayload],
+	)
+
+	const handleDownloadPayload = useCallback(
+		async (log) => {
+			const data = await loadErrorPayload(log.id)
+			if (!data) return
+			const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })
+			const url = URL.createObjectURL(blob)
+			const a = document.createElement("a")
+			a.href = url
+			a.download = `error-${log.id}-${log.provider || "provider"}-${log.statusCode || 500}.json`
+			document.body.appendChild(a)
+			a.click()
+			a.remove()
+			URL.revokeObjectURL(url)
+		},
+		[loadErrorPayload],
+	)
 
 	const handleCopyAllConsole = () => {
 		const text = filteredConsoleItems.map((item) => item.raw).join("\n")
@@ -508,6 +568,32 @@ export default function LogsClient({ initialTab = "errors" }) {
 														<Icon name={errorCopiedId === log.id ? "check" : "content_copy"} size={16} />
 													</button>
 
+													{log.hasPayload ? (
+														<>
+															<button
+																type="button"
+																onClick={() => togglePayloadExpand(log.id)}
+																className={`px-2 py-1 rounded text-[11px] font-mono border transition-colors flex items-center gap-1 ${
+																	expandedPayloadIds.has(log.id)
+																		? "border-brand-500/50 bg-brand-500/10 text-text-main"
+																		: "border-border-subtle text-text-muted hover:text-text-main"
+																}`}
+																title="Inspect debug payload"
+															>
+																<Icon name="code" size={14} />
+																Payload
+															</button>
+															<button
+																type="button"
+																onClick={() => void handleDownloadPayload(log)}
+																className="p-1 rounded text-text-muted hover:text-text-main transition-colors"
+																title="Download payload JSON"
+															>
+																<Icon name="download" size={16} />
+															</button>
+														</>
+													) : null}
+
 													{log.stack && (
 														<button
 															type="button"
@@ -527,6 +613,141 @@ export default function LogsClient({ initialTab = "errors" }) {
 														Stack Trace
 													</div>
 													{log.stack}
+												</div>
+											)}
+
+											{expandedPayloadIds.has(log.id) && (
+												<div className="mt-2.5 p-3 rounded-[var(--r-control)] bg-surface-2 text-text-main font-mono text-[11px] border border-border-subtle space-y-2.5">
+													{payloadCache[log.id]?.loading ? (
+														<div className="text-text-muted py-2">Loading payload dump...</div>
+													) : payloadCache[log.id]?.error ? (
+														<div className="text-danger py-2">{payloadCache[log.id].error}</div>
+													) : payloadCache[log.id]?.data ? (
+														(() => {
+															const p = payloadCache[log.id].data
+															const diag = p.diagnostics || {}
+															const msgs = diag.messages || {}
+															const tools = diag.tools || {}
+															const activeTabKey = payloadViewTab[log.id] || "diagnostics"
+															const viewData =
+																activeTabKey === "diagnostics"
+																	? diag
+																	: activeTabKey === "providerRequest"
+																		? p.providerRequest
+																		: activeTabKey === "clientRequest"
+																			? (p.clientRequest ?? { omitted: true })
+																			: activeTabKey === "headers"
+																				? {
+																						requestHeaders: p.requestHeaders,
+																						responseHeaders: p.responseHeaders,
+																					}
+																				: p
+															const viewJson = JSON.stringify(viewData ?? null, null, 2)
+															return (
+																<>
+																	<div className="flex flex-wrap items-center justify-between gap-2">
+																		<div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+																			{diag.providerUrl && (
+																				<span className="px-1.5 py-0.5 rounded bg-surface-1 border border-border-subtle text-text-muted">
+																					{diag.providerUrl}
+																				</span>
+																			)}
+																			{msgs.count !== undefined && (
+																				<span className="px-1.5 py-0.5 rounded bg-surface-1 border border-border-subtle text-text-muted">
+																					msgs: {msgs.count} (last: {msgs.lastRole || "-"})
+																				</span>
+																			)}
+																			{tools.count !== undefined && (
+																				<span className="px-1.5 py-0.5 rounded bg-surface-1 border border-border-subtle text-text-muted">
+																					tools: {tools.count}
+																				</span>
+																			)}
+																			{Array.isArray(msgs.orphanToolResultIds) &&
+																				msgs.orphanToolResultIds.length > 0 && (
+																					<span className="px-1.5 py-0.5 rounded bg-danger/15 text-danger border border-danger/30">
+																						orphan tool_results: {msgs.orphanToolResultIds.length}
+																					</span>
+																				)}
+																			{Array.isArray(msgs.missingToolResultIds) &&
+																				msgs.missingToolResultIds.length > 0 && (
+																					<span className="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/30">
+																						missing tool_results: {msgs.missingToolResultIds.length}
+																					</span>
+																				)}
+																			{msgs.emptyToolCallsCount > 0 && (
+																				<span className="px-1.5 py-0.5 rounded bg-warning/15 text-warning border border-warning/30">
+																					empty tool_calls[]: {msgs.emptyToolCallsCount}
+																				</span>
+																			)}
+																		</div>
+																		<div className="flex items-center gap-1.5">
+																			<button
+																				type="button"
+																				onClick={() => copyText(viewJson, `payload-${log.id}`, setErrorCopiedId)}
+																				className="px-2 py-0.5 rounded border border-border-subtle text-[10px] text-text-muted hover:text-text-main"
+																			>
+																				{errorCopiedId === `payload-${log.id}` ? "Copied" : "Copy JSON"}
+																			</button>
+																			<button
+																				type="button"
+																				onClick={() => void handleDownloadPayload(log)}
+																				className="px-2 py-0.5 rounded border border-border-subtle text-[10px] text-text-muted hover:text-text-main"
+																			>
+																				Download .json
+																			</button>
+																		</div>
+																	</div>
+
+																	{p.dumpFile && (
+																		<div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-surface-1 border border-border-subtle text-[10px] text-text-muted">
+																			<span className="truncate">Dump: {p.dumpFile}</span>
+																			<button
+																				type="button"
+																				onClick={() => copyText(p.dumpFile, `dump-${log.id}`, setErrorCopiedId)}
+																				className="shrink-0 text-primary hover:underline"
+																			>
+																				{errorCopiedId === `dump-${log.id}` ? "Copied" : "Copy path"}
+																			</button>
+																		</div>
+																	)}
+
+																	<div className="flex flex-wrap items-center gap-1 border-b border-border-subtle pb-1.5">
+																		{[
+																			{ key: "diagnostics", label: "Diagnostics" },
+																			{ key: "providerRequest", label: "Provider Request" },
+																			{ key: "clientRequest", label: "Client Request" },
+																			{ key: "headers", label: "Headers" },
+																			{ key: "raw", label: "Raw JSON" },
+																		].map((tab) => (
+																			<button
+																				key={tab.key}
+																				type="button"
+																				onClick={() =>
+																					setPayloadViewTab((prev) => ({
+																						...prev,
+																						[log.id]: tab.key,
+																					}))
+																				}
+																				className={`px-2 py-0.5 rounded text-[10px] font-sans transition-colors ${
+																					activeTabKey === tab.key
+																						? "bg-brand-500/15 text-text-main font-semibold"
+																						: "text-text-muted hover:text-text-main"
+																				}`}
+																			>
+																				{tab.label}
+																			</button>
+																		))}
+																	</div>
+
+																	<pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed select-text">
+																		{viewJson}
+																	</pre>
+																</>
+															)
+														})()
+													) : (
+														<div className="text-text-muted py-2">No payload captured for this record.</div>
+													)}
 												</div>
 											)}
 										</div>

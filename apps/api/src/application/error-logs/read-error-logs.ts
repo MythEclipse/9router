@@ -7,7 +7,7 @@
  */
 
 import { resolveErrorLogLimit } from "../../domain/error-log.ts"
-import { internal } from "../../domain/errors.ts"
+import { internal, invalid, notFound } from "../../domain/errors.ts"
 import type { ErrorLogEntry, ErrorLogPort } from "../dependencies.ts"
 
 export interface ErrorLogPage {
@@ -39,5 +39,20 @@ export function makeClearErrorLogs(port: ErrorLogPort) {
 			throw internal("Could not clear error logs")
 		}
 		return { cleared: true }
+	}
+}
+
+export function makeGetErrorLog(port: ErrorLogPort) {
+	return async (requestedId: unknown): Promise<ErrorLogEntry> => {
+		const id =
+			typeof requestedId === "number" ? requestedId : Number(String(requestedId ?? "").trim())
+		if (!Number.isFinite(id) || !Number.isInteger(id) || id <= 0) {
+			throw invalid("Invalid error log id")
+		}
+		const entry = port.getById ? await port.getById(id) : null
+		if (!entry) {
+			throw notFound("Error log not found")
+		}
+		return entry
 	}
 }

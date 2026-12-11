@@ -6,6 +6,12 @@ import {
 } from "../../apps/api/src/domain/codebuddy-thinking.js"
 import { CodeBuddyExecutor } from "../../apps/web/open-sse/executors/codebuddy-cn.js"
 import { CodeBuddyIntlExecutor } from "../../apps/web/open-sse/executors/codebuddy-intl.js"
+import { pruneContextMessages } from "../../apps/web/open-sse/rtk/contextPruning.js"
+import {
+	applyCodebuddyBodyDefaults,
+	normalizeCodebuddyMessages,
+} from "../../apps/web/open-sse/shared/codebuddyChat.js"
+import { fixMissingToolResponses } from "../../apps/web/open-sse/translator/concerns/toolCall.js"
 import { FORMATS } from "../../apps/web/open-sse/translator/formats.js"
 import { translateRequest } from "../../apps/web/open-sse/translator/index.js"
 import "../translator/registerAll.js"
@@ -152,5 +158,85 @@ describe("CodeBuddy 400 (11133 / 400001) prevention for Claude Code", () => {
 		for (const m of out.messages.filter((msg) => msg.role === "assistant")) {
 			expect(typeof m.content).toBe("string")
 		}
+	})
+
+	it("repairs missing Claude tool_result without injecting OpenAI role:tool before claudeToOpenAIRequest", () => {
+		const claudeBody = buildClaudeCodeBody({
+			messages: [
+				{ role: "user", content: "run ls" },
+				{
+					role: "assistant",
+					content: [{ type: "tool_use", id: "toolu_missing", name: "Bash", input: { command: "ls" } }],
+				},
+				{ role: "user", content: "continue" },
+			],
+		})
+		fixMissingToolResponses(claudeBody)
+		const translated = translateRequest(
+			FORMATS.CLAUDE,
+			FORMATS.OPENAI,
+			MODEL,
+			claudeBody,
+			true,
+			{},
+			"codebuddy-intl",
+		)
+		const toolMsgs = translated.messages.filter((m: any) => m.role === "tool")
+		expect(toolMsgs).toHaveLength(1)
+		expect(toolMsgs[0].tool_call_id).toBe("toolu_missing")
+	})
+
+	it("never leaves an orphan leading role:tool message after pruneContextMessages", () => {
+		const body = {
+			messages: [
+				{ role: "system", content: "sys" },
+				{ role: "user", content: "u1" },
+				{
+					role: "assistant",
+					content: "",
+					tool_calls: [{ id: "c1", type: "function", function: { name: "Bash", arguments: "{}" } }],
+				},
+				{ role: "tool", tool_call_id: "c1", content: "r1" },
+				{ role: "user", content: "u2" },
+				{ role: "assistant", content: "a2" },
+				{ role: "user", content: "u3" },
+			],
+		}
+		// limit=4 slices right onto role:"tool" (index 3 of nonSystem); pruner must pull in its assistant turn
+		pruneContextMessages(body, 4)
+		const firstNonSystem = body.messages.find((m) => m.role !== "system")
+		expect(firstNonSystem?.role).toBe("assistant")
+	})
+
+	it("reconciles orphan tool messages, drops empty tool_calls[], and strips orphan tool_choice for CodeBuddy", () => {
+		const normalized = normalizeCodebuddyMessages(
+			[
+				{ role: "tool", tool_call_id: "orphan_0", content: "stale" },
+				{ role: "user", content: "hi" },
+				{ role: "assistant", content: "ok", tool_calls: [] },
+				{
+					role: "assistant",
+					content: "",
+					tool_calls: [{ id: "call_1", type: "function", function: { name: "Bash", arguments: "{}" } }],
+				},
+				{ role: "user", content: "next" },
+			],
+			{ userAsBlocks: true },
+		)
+		expect(normalized[0].role).toBe("user")
+		expect((normalized[1] as any).tool_calls).toBeUndefined()
+		expect(normalized[2].role).toBe("assistant")
+		expect(normalized[3]).toEqual({
+			role: "tool",
+			tool_call_id: "call_1",
+			content: "[No response received]",
+		})
+
+		const body = applyCodebuddyBodyDefaults(
+			{ tools: [{ type: "web_search_20250305" }], tool_choice: "auto", messages: [] },
+			{ cliVersion: "2.181.0", provider: "codebuddy-intl", model: MODEL },
+		)
+		expect(body.tools).toBeUndefined()
+		expect(body.tool_choice).toBeUndefined()
 	})
 })

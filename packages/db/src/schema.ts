@@ -264,6 +264,7 @@ export const TABLES: SchemaTables = {
 			errorMessage: "TEXT NOT NULL",
 			errorType: "TEXT",
 			stack: "TEXT",
+			payload: "TEXT",
 		},
 		indexes: ["CREATE INDEX IF NOT EXISTS idx_el_ts ON errorLogs(timestamp DESC)"],
 	},

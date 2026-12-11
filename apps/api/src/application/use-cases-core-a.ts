@@ -19,7 +19,11 @@ import type {
 	makePreviewComboPresets,
 	makeUpdateCombo,
 } from "./combos/manage-combos.ts"
-import type { makeClearErrorLogs, makeListErrorLogs } from "./error-logs/read-error-logs.ts"
+import type {
+	makeClearErrorLogs,
+	makeGetErrorLog,
+	makeListErrorLogs,
+} from "./error-logs/read-error-logs.ts"
 import type { makeFiles } from "./files/files.ts"
 import type { makeIdempotency } from "./idempotency/idempotency.ts"
 import type { makeDispatchAlerts } from "./notifications/dispatch-alerts.ts"
@@ -107,6 +111,7 @@ export interface UseCasesCoreA {
 	readonly previewComboPresets: ReturnType<typeof makePreviewComboPresets>
 	readonly createComboPresets: ReturnType<typeof makeCreateComboPresets>
 	readonly listErrorLogs: ReturnType<typeof makeListErrorLogs>
+	readonly getErrorLog: ReturnType<typeof makeGetErrorLog>
 	readonly clearErrorLogs: ReturnType<typeof makeClearErrorLogs>
 	readonly settings: ReturnType<typeof makeManageSettings>
 	readonly settingsHistory: ReturnType<typeof makeSettingsHistory>

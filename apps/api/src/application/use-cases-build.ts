@@ -16,7 +16,11 @@ import {
 	makeUpdateCombo,
 } from "./combos/manage-combos.ts"
 import type { Dependencies } from "./dependencies.ts"
-import { makeClearErrorLogs, makeListErrorLogs } from "./error-logs/read-error-logs.ts"
+import {
+	makeClearErrorLogs,
+	makeGetErrorLog,
+	makeListErrorLogs,
+} from "./error-logs/read-error-logs.ts"
 import { readLoginGate } from "./settings/login-gate.ts"
 import { makeManageSettings } from "./settings/manage-settings.ts"
 import type { TunnelStatusCache } from "./tunnel/manage-tunnel.ts"
@@ -103,6 +107,7 @@ export function buildUseCases(deps: Dependencies): UseCases {
 		previewComboPresets: makePreviewComboPresets(combos),
 		createComboPresets: makeCreateComboPresets(combos),
 		listErrorLogs: makeListErrorLogs(deps.errorLogs),
+		getErrorLog: makeGetErrorLog(deps.errorLogs),
 		clearErrorLogs: makeClearErrorLogs(deps.errorLogs),
 		settings: makeManageSettings({
 			store: deps.settingsStore,

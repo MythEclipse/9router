@@ -18,5 +18,11 @@ export const errorLogsRouter = {
 		return context.useCases.listErrorLogs(input?.limit)
 	}),
 
+	get: authed
+		.input(z.object({ id: z.union([z.string(), z.number()]) }))
+		.handler(async ({ input, context }) => {
+			return context.useCases.getErrorLog(input.id)
+		}),
+
 	clear: authed.handler(async ({ context }) => context.useCases.clearErrorLogs()),
 }

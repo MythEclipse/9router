@@ -117,24 +117,119 @@ function sanitizeUserContentBlocks(blocks: unknown[]): Array<Record<string, unkn
 	return [{ type: "text", text: "" }]
 }
 
+function normalizeToolCalls(toolCalls: unknown): Array<Record<string, unknown>> | undefined {
+	if (!Array.isArray(toolCalls)) return undefined
+	const normalized: Array<Record<string, unknown>> = []
+	for (let i = 0; i < toolCalls.length; i++) {
+		const tc = toolCalls[i]
+		if (!tc || typeof tc !== "object") continue
+		const t = tc as Record<string, unknown>
+		const fn = t.function as Record<string, unknown> | undefined
+		const name = typeof fn?.name === "string" ? fn.name : ""
+		if (!name) continue
+		const id = typeof t.id === "string" && t.id ? t.id : `call_${i}_${randomUUID().slice(0, 8)}`
+		let args = "{}"
+		if (typeof fn?.arguments === "string") {
+			try {
+				JSON.parse(fn.arguments)
+				args = fn.arguments
+			} catch {
+				args = "{}"
+			}
+		} else if (fn?.arguments && typeof fn.arguments === "object") {
+			try {
+				args = JSON.stringify(fn.arguments)
+			} catch {
+				args = "{}"
+			}
+		}
+		normalized.push({
+			...t,
+			id,
+			type: "function",
+			function: {
+				...fn,
+				name,
+				arguments: args,
+			},
+		})
+	}
+	return normalized.length > 0 ? normalized : undefined
+}
+
+function reconcileCodebuddyToolPairs(
+	messages: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+	const out: Array<Record<string, unknown>> = []
+	for (let i = 0; i < messages.length; i++) {
+		const msg = messages[i]
+		if (msg.role === "tool") {
+			// Standalone orphan tool message with no preceding assistant.tool_calls -> drop
+			continue
+		}
+		out.push(msg)
+		if (msg.role === "assistant" && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+			const expectedIds = msg.tool_calls
+				.map((tc) => (tc && typeof tc === "object" ? (tc as Record<string, unknown>).id : null))
+				.filter((id): id is string => typeof id === "string" && id.length > 0)
+			const expected = new Set(expectedIds)
+			const seen = new Set<string>()
+			while (i + 1 < messages.length && messages[i + 1].role === "tool") {
+				i += 1
+				const reply = messages[i]
+				const tcId = typeof reply.tool_call_id === "string" ? reply.tool_call_id : ""
+				if (tcId && expected.has(tcId) && !seen.has(tcId)) {
+					seen.add(tcId)
+					out.push(reply)
+				}
+			}
+			for (const id of expectedIds) {
+				if (!seen.has(id)) {
+					out.push({
+						role: "tool",
+						tool_call_id: id,
+						content: "[No response received]",
+					})
+				}
+			}
+		}
+	}
+	return out
+}
+
 /**
  * Normalize messages for CodeBuddy/DeepSeek OpenAI-compatible validation:
  * - Assistant & tool messages always carry plain string `content` (never array or undefined).
  * - User messages on `codebuddy-intl` (`userAsBlocks: true`) are normalized to clean typed blocks
  *   without Anthropic-only `cache_control` or empty redundant text parts.
+ * - Reconciles `assistant.tool_calls` ↔ `role: "tool"` pairing and drops empty `tool_calls: []`.
  */
 export function normalizeCodebuddyMessages(
 	messages: unknown,
 	{ userAsBlocks = false }: { userAsBlocks?: boolean } = {},
 ) {
 	if (!Array.isArray(messages)) return []
-	const out = []
+	const out: Array<Record<string, unknown>> = []
 	for (const message of messages) {
 		if (!message || typeof message !== "object") continue
 		const msg = message as Record<string, unknown>
 		if (msg.role === "system" || msg.role === "developer") continue
 
-		if (msg.role === "assistant" || msg.role === "tool") {
+		if (msg.role === "assistant") {
+			const nextMsg: Record<string, unknown> = {
+				...msg,
+				content: flattenTextBlocks(msg.content),
+			}
+			if (msg.tool_calls !== undefined) {
+				const validCalls = normalizeToolCalls(msg.tool_calls)
+				if (validCalls) nextMsg.tool_calls = validCalls
+				else delete nextMsg.tool_calls
+			}
+			out.push(nextMsg)
+			continue
+		}
+
+		if (msg.role === "tool") {
 			out.push({
 				...msg,
 				content: flattenTextBlocks(msg.content),
@@ -155,7 +250,7 @@ export function normalizeCodebuddyMessages(
 
 		out.push({ ...msg })
 	}
-	return out
+	return reconcileCodebuddyToolPairs(out)
 }
 
 export function applyCodebuddyBodyDefaults(
@@ -196,6 +291,10 @@ export function applyCodebuddyBodyDefaults(
 					parameters: stripJsonSchemaMeta(t.function.parameters || { type: "object", properties: {} }),
 				},
 			}))
+		if (body.tools.length === 0) delete body.tools
+	}
+	if ((!Array.isArray(body.tools) || body.tools.length === 0) && body.tool_choice !== undefined) {
+		delete body.tool_choice
 	}
 	// The CLI pins this per session; an explicit caller value wins.
 	if (body.cache_retention === undefined) {

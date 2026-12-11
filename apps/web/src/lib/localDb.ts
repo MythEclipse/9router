@@ -29,6 +29,7 @@ export {
 	getCombos,
 	getCustomModels,
 	getDbSummary,
+	getErrorLogById,
 	getErrorLogs,
 	getMitmAlias,
 	getModelAliases,

@@ -152,7 +152,13 @@ export function fixMissingToolResponses(body) {
 			next = body.messages[i + 1]
 		}
 
+		const isClaudeAssistant =
+			Array.isArray(msg.content) &&
+			msg.content.some((b) => b?.type === "tool_use") &&
+			!(Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
+
 		// Claude-style histories carry all results in one user message.
+		let pushedClaudeResultMsg: { role: string; content: unknown[] } | null = null
 		if (next?.role === "user" && Array.isArray(next.content)) {
 			const hasToolResults = next.content.some((block) => block?.type === "tool_result")
 			if (hasToolResults) {
@@ -163,14 +169,29 @@ export function fixMissingToolResponses(body) {
 				const content = next.content.filter(
 					(block) => block?.type !== "tool_result" || expected.has(block.tool_use_id),
 				)
-				newMessages.push({ ...next, content })
+				pushedClaudeResultMsg = { ...next, content }
+				newMessages.push(pushedClaudeResultMsg)
 				i += 1
 			}
 		}
 
-		for (const id of toolCallIds) {
-			if (!seen.has(id)) {
-				newMessages.push({ role: "tool", tool_call_id: id, content: "" })
+		const missingIds = toolCallIds.filter((id) => !seen.has(id))
+		if (missingIds.length > 0) {
+			if (isClaudeAssistant) {
+				const missingBlocks = missingIds.map((id) => ({
+					type: "tool_result",
+					tool_use_id: id,
+					content: "",
+				}))
+				if (pushedClaudeResultMsg && Array.isArray(pushedClaudeResultMsg.content)) {
+					pushedClaudeResultMsg.content.unshift(...missingBlocks)
+				} else {
+					newMessages.push({ role: "user", content: missingBlocks })
+				}
+			} else {
+				for (const id of missingIds) {
+					newMessages.push({ role: "tool", tool_call_id: id, content: "" })
+				}
 			}
 		}
 	}

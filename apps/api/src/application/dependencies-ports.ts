@@ -103,6 +103,8 @@ export interface ErrorLogEntry {
 export interface ErrorLogPort {
 	/** Newest first, capped by the caller. */
 	list(limit: number): Promise<ErrorLogEntry[]>
+	/** Single entry with full debug payload, or null when missing. */
+	getById?(id: number): Promise<ErrorLogEntry | null>
 	/**
 	 * Returns false when the delete did not happen. The handler used to report
 	 * success regardless, so a failed clear looked like a successful one.
