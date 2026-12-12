@@ -27,6 +27,7 @@
     "cli:publish": "bun --filter 9router publish:cli",
     "bump": "node scripts/bump-version.mjs",
     "sync:opencode-harness": "node scripts/sync-opencode-harness.mjs",
+    "mitm:hosts": "bun scripts/mitm-hosts.ts",
     "prepare": "if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then lefthook install; fi",
     "typecheck:web": "cd apps/web && node ../../node_modules/typescript/bin/tsc --noEmit",
     "typecheck:api": "cd apps/api && node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json"
