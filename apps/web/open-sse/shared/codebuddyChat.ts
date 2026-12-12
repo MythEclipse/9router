@@ -25,35 +25,78 @@ import { buildCodebuddyExtraVars, CODEBUDDY_DEFAULT_CACHE_RETENTION } from "./co
  * the executor's normal parser.
  */
 export function parseCodebuddyError(response, bodyText) {
-	if (bodyText) {
-		try {
-			const data = JSON.parse(bodyText)
-			const msg = data?.msg || data?.message || data?.error?.message || ""
-			if (data?.code === 6004 || /超出频率限制|frequency limit|限额/i.test(msg)) {
-				let resetsAtMs = null
-				const match = msg.match(/(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\s*UTC\+?([0-9:]+))?/i)
-				if (match) {
-					const dp = match[1]
-					const tp = match[2]
-					const tz = match[3]
-						? match[3].includes(":")
-							? match[3].startsWith("+")
-								? match[3]
-								: `+${match[3]}`
-							: `+${match[3].padStart(2, "0")}:00`
-						: "+08:00"
-					const dt = new Date(`${dp}T${tp}${tz}`)
-					if (!Number.isNaN(dt.getTime())) resetsAtMs = dt.getTime()
-				}
-				return {
-					status: 429,
-					message: msg || "CodeBuddy frequency limit (6004)",
-					resetsAtMs,
-				}
-			}
-		} catch {}
+	if (!bodyText || typeof bodyText !== "string") return null
+
+	// The gateway has answered this error in three shapes: a JSON object, a bare
+	// sentence, and an SSE `data:` frame carrying either. parseError receives the
+	// raw upstream body, so all three must be unwrapped here — otherwise the
+	// caller falls back to a guessed backoff instead of the reset instant the
+	// response actually gave us.
+	let msg = ""
+	let code: unknown
+	let sawObject = false
+	const extract = (data: unknown) => {
+		if (!data || typeof data !== "object") return
+		sawObject = true
+		const obj = data as Record<string, unknown>
+		if (obj.code !== undefined) code = obj.code
+		const candidate =
+			obj.msg ??
+			obj.message ??
+			(obj.error as Record<string, unknown> | undefined)?.message ??
+			obj.error
+		if (typeof candidate === "string") msg = candidate
 	}
-	return null
+	const parseJson = (text: string) => {
+		try {
+			return JSON.parse(text)
+		} catch {
+			return null
+		}
+	}
+
+	const direct = parseJson(bodyText)
+	if (direct) extract(direct)
+
+	if (!msg && !sawObject) {
+		for (const line of bodyText.split(/\r?\n/)) {
+			const trimmed = line.trim()
+			if (!trimmed.startsWith("data:")) continue
+			const payload = trimmed.slice(5).trim()
+			if (!payload) continue
+			const parsed = parseJson(payload)
+			if (parsed) extract(parsed)
+			else if (!msg) msg = payload
+		}
+	}
+
+	if (!msg && !sawObject) msg = bodyText.trim()
+	// A body can already carry the client-facing `[429]: ` prefix when it is
+	// re-fed through the router; do not let formatProviderError stack a second.
+	msg = msg.replace(/^\[\d+\]:\s*/, "")
+
+	if (code !== 6004 && !/超出频率限制|frequency limit|限额/i.test(msg)) return null
+
+	let resetsAtMs = null
+	const match = msg.match(/(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\s*UTC\+?([0-9:]+))?/i)
+	if (match) {
+		const dp = match[1]
+		const tp = match[2]
+		const tz = match[3]
+			? match[3].includes(":")
+				? match[3].startsWith("+")
+					? match[3]
+					: `+${match[3]}`
+				: `+${match[3].padStart(2, "0")}:00`
+			: "+08:00"
+		const dt = new Date(`${dp}T${tp}${tz}`)
+		if (!Number.isNaN(dt.getTime())) resetsAtMs = dt.getTime()
+	}
+	return {
+		status: 429,
+		message: msg || "CodeBuddy frequency limit (6004)",
+		resetsAtMs,
+	}
 }
 
 /**

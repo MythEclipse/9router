@@ -94,6 +94,35 @@ describe("CodeBuddy Intl block backoff (#5024)", () => {
 		)
 	})
 
+	it.each(["cbai", "cbcn"])(
+		"locks %s until the exact reset instant from the frequency-limit body",
+		async (provider) => {
+			vi.setSystemTime(new Date("2026-12-12T20:00:00+08:00"))
+			const resetsAtMs = new Date("2026-12-12T21:49:50+08:00").getTime()
+			// 1h49m50s — longer than MAX_RATE_LIMIT_COOLDOWN_MS, so a capped
+			// release would put the account back in rotation at 20:30 with the
+			// upstream window still closed.
+			const result = await markAccountUnavailable(
+				"cb-account",
+				429,
+				"usage exceeds frequency limit, your usage will reset at 2026-12-12 21:49:50 UTC+8",
+				provider,
+				"test-model",
+				resetsAtMs,
+			)
+
+			expect(result.shouldFallback).toBe(true)
+			expect(result.cooldownMs).toBe(resetsAtMs - Date.now())
+			expect(db.updateProviderConnection).toHaveBeenCalledWith(
+				"cb-account",
+				expect.objectContaining({
+					"modelLock_test-model": new Date(resetsAtMs).toISOString(),
+					backoffLevel: 0,
+				}),
+			)
+		},
+	)
+
 	it.each(["codebuddy-intl", "cbai"])("advances a combo after a %s block", async (provider) => {
 		const backup = Response.json({ choices: [{ message: { content: "backup response" } }] })
 		const dispatch = vi

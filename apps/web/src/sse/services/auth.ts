@@ -94,6 +94,14 @@ export function acquireSelectionMutex(key) {
 
 const GITHUB_MONTHLY_USAGE_LIMIT = "you've reached your additional usage limit for your plan"
 
+/**
+ * Providers whose 429 body names the exact second the quota window reopens.
+ * A guessed cap would release the account back into rotation while the
+ * upstream limit is still live, which is how a large pool ends up burning
+ * attempts against a handful of accounts that happen to unlock first.
+ */
+const EXACT_RESET_PROVIDERS = new Set(["antigravity", "codebuddy-cn", "codebuddy-intl"])
+
 function githubMonthlyResetMs(status, errorText, provider) {
 	if (resolveProviderId(provider) !== "github" || Number(status) !== 402) return null
 	if (
@@ -377,14 +385,32 @@ export async function getProviderCredentials(
 		// Failure history survives the timed model lock. Prefer accounts with fewer
 		// recorded failures so an expired lock does not immediately send traffic
 		// back to the same account while healthier accounts remain available.
+		//
+		// This is a PREFERENCE, never an exclusion. Filtering down to the accounts
+		// with the lowest count made the choice self-reinforcing: an account with
+		// one old strike was never selected, never succeeded, and therefore never
+		// had that strike cleared — while the few accounts sitting at zero took
+		// all of the traffic. A 25-account pool could rotate the same 7 forever.
+		// Keep every eligible account selectable; the strategies below rank by
+		// the count instead of dropping the rest of the pool.
 		const failureCounts = availableConnections.map((connection) => {
 			const count = Math.max(0, Number(connection.rateLimitCount) || 0)
 			return connection.lastRateLimitAt && count === 0 ? 1 : count
 		})
-		const lowestFailureCount = Math.min(...failureCounts)
-		const selectionConnections = availableConnections.filter(
-			(_, index) => failureCounts[index] === lowestFailureCount,
+		const selectionConnections = availableConnections
+		const failureCountOf = new Map(
+			availableConnections.map((connection, index) => [connection.id, failureCounts[index]]),
 		)
+		const preferHealthier = (
+			a: { id?: string; priority?: unknown },
+			b: { id?: string; priority?: unknown },
+		) => {
+			const fa = failureCountOf.get(a.id) ?? 0
+			const fb = failureCountOf.get(b.id) ?? 0
+			const pa = typeof a.priority === "number" ? a.priority : 999
+			const pb = typeof b.priority === "number" ? b.priority : 999
+			return fa - fb || pa - pb
+		}
 
 		const settings = await getSettings()
 		// Per-provider strategy overrides global setting
@@ -409,7 +435,7 @@ export async function getProviderCredentials(
 
 			// Sort by lastUsed (most recent first) to find current candidate
 			const byRecency = [...selectionConnections].sort((a, b) => {
-				if (!a.lastUsedAt && !b.lastUsedAt) return (a.priority || 999) - (b.priority || 999)
+				if (!a.lastUsedAt && !b.lastUsedAt) return preferHealthier(a, b)
 				if (!a.lastUsedAt) return 1
 				if (!b.lastUsedAt) return -1
 				return Date.parse(String(b.lastUsedAt)) - Date.parse(String(a.lastUsedAt))
@@ -429,7 +455,7 @@ export async function getProviderCredentials(
 			} else {
 				// Pick the least recently used (excluding current if possible)
 				const sortedByOldest = [...selectionConnections].sort((a, b) => {
-					if (!a.lastUsedAt && !b.lastUsedAt) return (a.priority || 999) - (b.priority || 999)
+					if (!a.lastUsedAt && !b.lastUsedAt) return preferHealthier(a, b)
 					if (!a.lastUsedAt) return -1
 					if (!b.lastUsedAt) return 1
 					return Date.parse(String(a.lastUsedAt)) - Date.parse(String(b.lastUsedAt))
@@ -444,17 +470,14 @@ export async function getProviderCredentials(
 				})
 			}
 		} else {
-			// Default: fill-first (priority tiers keep their order; within a tier prefer
-			// accounts with more remaining quota when quota readings are available).
-			const priorityOf = (c: { priority?: unknown }) =>
-				typeof c.priority === "number" ? c.priority : 999
+			// Default: fill-first. Fewer recorded failures wins first, then the
+			// operator's priority tier, then remaining quota when readings exist.
 			const quotaRanked =
 				selectionConnections.length < 2
 					? selectionConnections
 					: [...selectionConnections].sort((a, b) => {
-							const pa = priorityOf(a)
-							const pb = priorityOf(b)
-							if (pa !== pb) return pa - pb
+							const healthier = preferHealthier(a, b)
+							if (healthier !== 0) return healthier
 							const qa = getConnectionRemainingQuotaPct(a.id, model)
 							const qb = getConnectionRemainingQuotaPct(b.id, model)
 							if (qa === null && qb === null) return 0
@@ -579,11 +602,13 @@ export async function markAccountUnavailable(
 		newBackoffLevel = 0
 	} else if (resetsAtMs && resetsAtMs > Date.now()) {
 		shouldFallback = true
-		// Antigravity quota API provides exact per-model resetAt. Do not truncate it.
-		cooldownMs =
-			resolveProviderId(provider) === "antigravity"
-				? resetsAtMs - Date.now()
-				: Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS)
+		// Antigravity quota API and CodeBuddy's 6004/frequency-limit body both name
+		// the exact second the window reopens. Do not truncate that instant to a
+		// guessed cap: a released account still answering 429 steals attempts from
+		// the rest of the pool until its real reset.
+		cooldownMs = EXACT_RESET_PROVIDERS.has(resolveProviderId(provider))
+			? resetsAtMs - Date.now()
+			: Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS)
 		newBackoffLevel = 0
 	} else {
 		;({ shouldFallback, cooldownMs, shouldLock, newBackoffLevel } = checkFallbackError(

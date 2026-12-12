@@ -35,6 +35,26 @@ describe("CodeBuddy parseError", () => {
 		expect(parsed.resetsAtMs).toBe(expected)
 	})
 
+	it("parses the exact English frequency-limit body, plain and already formatted", () => {
+		const expected = new Date("2026-12-12T21:49:50+08:00").getTime()
+		const sentence =
+			"usage exceeds frequency limit, but don't worry, your usage will reset at " +
+			"2026-12-12 21:49:50 UTC+8, alternatively, you can switch to the other models to continue using it."
+		const executor = new CodeBuddyIntlExecutor()
+
+		for (const bodyText of [
+			JSON.stringify({ msg: sentence }),
+			sentence,
+			`[429]: ${sentence}`,
+			`event: error\ndata: ${JSON.stringify({ msg: sentence })}\n\n`,
+		]) {
+			const parsed = executor.parseError({ status: 429 }, bodyText)
+			expect(parsed.status).toBe(429)
+			expect(parsed.resetsAtMs).toBe(expected)
+			expect(parsed.message).not.toContain("[429]:")
+		}
+	})
+
 	it("falls back to super.parseError for unrelated errors", () => {
 		const executor = new CodeBuddyExecutor()
 		const bodyText = JSON.stringify({
