@@ -7,7 +7,7 @@ import path from "node:path"
 import tls from "node:tls"
 import { promisify } from "node:util"
 import { applyAntigravityIdeVersionOverride } from "./antigravityIdeVersion.js"
-import { generateCert, getCertForDomain } from "./cert/generate.js"
+import { generateCert, getCertForDomain, loadServerCert } from "./cert/generate.js"
 import {
 	extractModel,
 	getToolForHost,
@@ -79,10 +79,19 @@ try {
 		generateCert()
 	}
 
-	const rootKey = fs.readFileSync(path.join(MITM_DIR, "rootCA.key"))
-	const rootCert = fs.readFileSync(path.join(MITM_DIR, "rootCA.crt"))
-	rootCAPem = rootCert.toString("utf8")
-	sslOptions = { key: rootKey, cert: rootCert, SNICallback: sniCallback }
+	rootCAPem = fs.readFileSync(path.join(MITM_DIR, "rootCA.crt"), "utf8")
+
+	// The listener's default certificate must be a real leaf. Bun never calls
+	// SNICallback on https.createServer, so whatever is handed here is the only
+	// certificate a client ever validates - serving the Root CA (keyCertSign
+	// only) made every handshake fail with KEY_USAGE_BIT_INCORRECT, which is
+	// what the manager's health poll then reported as "port 443 in use".
+	const serverCert = loadServerCert(TARGET_HOSTS)
+	sslOptions = {
+		key: serverCert.key,
+		cert: `${serverCert.cert}\n${rootCAPem}`,
+		SNICallback: sniCallback,
+	}
 } catch (e) {
 	err(`Root CA not found: ${e.message}`)
 	process.exit(1)

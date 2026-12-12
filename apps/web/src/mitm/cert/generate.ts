@@ -1,4 +1,4 @@
-import { generateLeafCert, generateRootCA, loadRootCA } from "./rootCA.ts"
+import { generateLeafCert, generateRootCA, loadRootCA, loadServerCert } from "./rootCA.ts"
 
 /**
  * Generate Root CA certificate (one-time setup)
@@ -26,4 +26,4 @@ function getCertForDomain(domain) {
 	}
 }
 
-export { generateCert, getCertForDomain }
+export { generateCert, getCertForDomain, loadServerCert }

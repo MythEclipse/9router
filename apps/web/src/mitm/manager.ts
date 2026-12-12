@@ -156,7 +156,14 @@ function getProcessUsingPort443() {
 				if (processMatch) return processMatch[1].replace(".exe", "")
 			}
 		} else {
-			const result = execSync(`${LSOF_BIN} -i :443`, { encoding: "utf8", windowsHide: true })
+			// `-sTCP:LISTEN` matters: without it every outbound TLS connection to
+			// any host on :443 (a browser, a package manager) is reported as the
+			// port owner, which turns an unrelated health-check failure into a
+			// bogus "Port 443 already in use by <unrelated process>".
+			const result = execSync(`${LSOF_BIN} -nP -iTCP:443 -sTCP:LISTEN`, {
+				encoding: "utf8",
+				windowsHide: true,
+			})
 			const lines = result.trim().split("\n")
 			if (lines.length > 1) return lines[1].split(/\s+/)[0]
 		}
