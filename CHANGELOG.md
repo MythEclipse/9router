@@ -1,4 +1,28 @@
-# v34.0.1 (2026-12-12) · 1 commit
+# v34.0.1 (2026-12-12) · 4 commits
+
+## Features
+- **Mitm**: add a script to edit the hosts file by hand
+
+  The dashboard only prints the lines under "Edit hosts file manually", which
+  leaves no way to apply them when the DNS toggle cannot elevate (no sudo
+  password, a container, or a locked-down host).
+
+  `scripts/mitm-hosts.ts` (`bun run mitm:hosts`) adds, removes and reports those
+  entries. The host list comes from `TOOL_HOSTS` — the constant the dashboard
+  and the MITM server both read — so the script cannot drift from what the proxy
+  actually intercepts. It re-execs under sudo only when it has to write, writes
+  in place so the `root:root 0644` mode survives, keeps a `.9router.bak` copy,
+  and flushes the resolver cache.
+
+  Edits are line-aware rather than append-and-hope: a host already pointing at a
+  stale address is corrected instead of duplicated, a shared line keeps its
+  sibling names, comments are preserved, a commented-out entry is not counted as
+  active, re-running `add` is a byte-identical no-op, and a CRLF hosts file
+  keeps its endings. `remove` restores the original file exactly.
+
+  Verified against the real `/etc/hosts`: `add` → active 2/2 and a request to
+  `daily-cloudcode-pa.googleapis.com` resolves through `/etc/hosts` into the MITM
+  and reaches upstream; `remove` → file byte-identical to before.
 
 ## Fixes
 - **Mitm**: serve a real leaf cert so the proxy can start
@@ -37,6 +61,9 @@
   `rootCA.crt` for all seven intercepted hosts, and
   `POST /api/cli-tools/antigravity-mitm` returns
   `{"success":true,"running":true}`.
+
+## Internal
+- **General**: adjust package.json version (bump)
 
 # v33.7.4 (2026-12-11) · 1 commit
 
