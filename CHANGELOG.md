@@ -61,6 +61,39 @@
   `rootCA.crt` for all seven intercepted hosts, and
   `POST /api/cli-tools/antigravity-mitm` returns
   `{"success":true,"running":true}`.
+- **Auth**: stop stranding accounts and honour the exact CodeBuddy reset instant
+
+  A 25-account pool kept rotating the same seven accounts. Three separate
+  faults stacked behind that.
+
+  Selection filtered the pool down to the accounts carrying the lowest recorded
+  failure count. That made the choice self-reinforcing: an account with one old
+  strike was never selected, so it never succeeded and never had the strike
+  cleared, while the few accounts sitting at zero took all of the traffic. The
+  count is now a ranking input, not an exclusion — every eligible account stays
+  selectable and `preferHealthier` orders by strikes, then the operator's
+  priority tier, then remaining quota. All four strategies share that ordering,
+  so round-robin, fill-first and the two `lastUsed` orderings no longer disagree
+  about which account to pick.
+
+  The cooldown was truncated to `MAX_RATE_LIMIT_COOLDOWN_MS` for everything
+  except antigravity. CodeBuddy's 6004/frequency-limit body names the exact
+  second the window reopens, so truncating it released the account back into
+  rotation while the upstream limit was still live — and it answered 429 again,
+  spending another attempt from the pool. `EXACT_RESET_PROVIDERS` now covers
+  antigravity, `codebuddy-cn` and `codebuddy-intl`.
+
+  The reset instant was also being thrown away before it could reach the
+  cooldown. `parseCodebuddyError` only understood a JSON object, but the gateway
+  answers in four shapes: a JSON object, a bare sentence, the same sentence
+  already carrying the `[429]: ` client prefix, and an SSE `data:` frame
+  wrapping either. Three of the four fell through to a guessed backoff. All four
+  are unwrapped now, and the client-facing prefix is stripped so
+  `formatProviderError` cannot stack a second one.
+
+  Tests cover the whole-pool rotation (25 accounts, 18 carrying strikes), the
+  exact-reset cooldown for both CodeBuddy providers, and all four body shapes
+  through the real executor.
 
 ## Internal
 - **General**: adjust package.json version (bump)
