@@ -1,3 +1,43 @@
+# v34.0.1 (2026-12-12) · 1 commit
+
+## Fixes
+- **Mitm**: serve a real leaf cert so the proxy can start
+
+  The MITM card showed "Stopped" and every start attempt failed with
+  `MITM server failed to start. Check sudo password or port 443 access. Port 443
+  already in use by headroom.` — while `ss -ltnp` showed :443 free. Three
+  separate faults were stacked behind that one message.
+
+  The listener was handed the Root CA itself as its TLS certificate
+  (`sslOptions = { key: rootKey, cert: rootCert }`). That cert carries only
+  `keyCertSign`/`cRLSign`, so clients reject it as an end-entity cert with
+  `KEY_USAGE_BIT_INCORRECT`, and the `SNICallback` meant to replace it never
+  runs: Bun does not call it on `https.createServer` (measured on 1.4.5, the
+  callback count stays 0; `tls.createServer` does call it, so the defect is
+  specific to the https path, and `addContext` is `undefined` there too). The
+  manager is itself a Bun process, so its own `/_mitm_health` poll hit the same
+  rejection, waited out the 8s timeout, and killed a server that had already
+  bound :443 successfully.
+
+  `loadServerCert` now issues a leaf signed by the Root CA carrying one SAN per
+  intercepted host plus `127.0.0.1`, because with no SNI the default cert is the
+  only one a client ever validates. It is cached as `mitm/server.{crt,key}` and
+  reissued when the host set changes or the cert nears expiry; the key is
+  written `0600`, and a cache this user cannot read falls through to a fresh
+  in-memory cert instead of failing startup, since the listener is root on Linux
+  and the plain user on Windows/Docker.
+
+  The bogus port message came from `getProcessUsingPort443` running
+  `lsof -i :443` without `-sTCP:LISTEN`, which counts outbound TLS connections
+  too; a headroom connection to CloudFront was reported as the port owner. It
+  now filters to listeners.
+
+  Verified: the same Bun health request that failed with
+  `KEY_USAGE_BIT_INCORRECT` returns 200, `openssl s_client` verifies against
+  `rootCA.crt` for all seven intercepted hosts, and
+  `POST /api/cli-tools/antigravity-mitm` returns
+  `{"success":true,"running":true}`.
+
 # v33.7.4 (2026-12-11) · 1 commit
 
 ## Fixes
