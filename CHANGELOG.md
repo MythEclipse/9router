@@ -72,9 +72,9 @@
   cleared, while the few accounts sitting at zero took all of the traffic. The
   count is now a ranking input, not an exclusion — every eligible account stays
   selectable and `preferHealthier` orders by strikes, then the operator's
-  priority tier, then remaining quota. All four strategies share that ordering,
-  so round-robin, fill-first and the two `lastUsed` orderings no longer disagree
-  about which account to pick.
+  priority tier, then remaining quota. Both strategies use it, so the two
+  `lastUsed` comparators inside round-robin and the fill-first comparator no
+  longer disagree about which account to pick.
 
   The cooldown was truncated to `MAX_RATE_LIMIT_COOLDOWN_MS` for everything
   except antigravity. CodeBuddy's 6004/frequency-limit body names the exact
