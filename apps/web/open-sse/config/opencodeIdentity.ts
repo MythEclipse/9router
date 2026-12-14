@@ -16,7 +16,7 @@
 export const OPENCODE_CHANNEL = "latest"
 
 /** Version we advertise. Move this when a newer CLI ships. */
-export const OPENCODE_VERSION = "2.4.5"
+export const OPENCODE_VERSION = "2.5.1"
 
 /** Client name segment of the UA; pairs with the `x-opencode-client` header. */
 export const OPENCODE_CLIENT = "cli"

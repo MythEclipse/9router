@@ -1,3 +1,34 @@
+# v34.0.2 (2026-12-14)
+
+## What's Added?
+- **OpenCode**: add `prompt_cache_key` to request body for prompt caching on stable sessions
+
+  The OpenCode executor now sends `prompt_cache_key` in the request body when a
+  session is active, matching the upstream v2.5.1 CLI behavior. This enables the
+  upstream to reuse cached prompts across multi-turn conversations on the same
+  session ID.
+
+  The session ID itself (via `x-session-affinity` header) was already stable and
+  reused per downstream identity. The missing piece was the body-level cache key
+  that the upstream uses to identify which cached content to restore.
+
+## Changes
+- **OpenCode**: update to v2.5.1
+
+  The OpenCode provider version is updated from v2.4.5 to v2.5.1 to match the
+  installed CLI (`opencode/latest/2.5.1/cli`).
+
+## Improvements
+- **OpenCode**: update test assertions to v2.5.1
+
+  Tests now verify v2.5.1 in User-Agent strings and session header format.
+
+## What Was Fixed
+- **OpenCode**: align executor with v2.5.1 cache behavior
+
+  The executor now matches the upstream's session/affinity handling so prompt
+  cache hits work across follow-up turns.
+
 # v34.0.1 (2026-12-12) · 4 commits
 
 ## Features

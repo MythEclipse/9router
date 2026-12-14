@@ -342,6 +342,11 @@ export interface OpencodeCredentialContext {
 	clientTool?: unknown
 }
 
+/** Extract the affinity key from a session ID for prompt_cache_key. */
+function affinityFromSession(sessionId: string): string {
+	return sessionId.slice(4) // strip "ses_" prefix
+}
+
 function resolveOpencodeSession(body, credentials, providerSessionId, clientTool) {
 	const headers = credentials?.rawHeaders || {}
 	const native = nativeSession(headers)
@@ -496,6 +501,11 @@ export class OpenCodeExecutor extends BaseExecutor {
 		} else if (body && typeof body === "object") {
 			applyFingerprintTools(body, false, { claude: isMessagesModel(model || body?.model) })
 			applyAgentHarness(body, harness)
+			// Add prompt_cache_key for cache affinity. The CLI sends this in the body.
+			// Resolve session here: credentials passed to transformRequest are the result of
+			// prepareRequestCredentials which already contains _opencodeSession.
+			const session = _credentials?._opencodeSession
+			if (session) body.prompt_cache_key = affinityFromSession(session)
 		}
 		return injectReasoningContent({ provider: this.provider, model, body })
 	}

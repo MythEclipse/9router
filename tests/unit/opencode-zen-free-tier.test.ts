@@ -76,7 +76,7 @@ describe("OpenCodeZenExecutor free-tier auth", () => {
 		// The CLI sets UA and this header from one field; a UA ending in "/cli"
 		// while the header says "desktop" is a contradiction the gate can flag.
 		expect(headers["x-opencode-client"]).toBe("cli")
-		expect(headers["User-Agent"]).toBe("opencode/latest/2.4.5/cli")
+		expect(headers["User-Agent"]).toBe("opencode/latest/2.5.1/cli")
 	})
 
 	it("does the same for responses-endpoint free models", () => {
