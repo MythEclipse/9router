@@ -8,7 +8,7 @@
  * module is what stops the four call sites (two executors, two registry entries)
  * from drifting apart, which is how a stale UA turned into a relay 429 before.
  *
- * Version source: opencode releases. v2.4.5 (2026-12-04) is the current binary;
+ * Version source: opencode releases. v2.5.1 (2026-12-03) is the current binary;
  * `strings` on it shows the UA it builds is `opencode/<channel>/<version>/<cli>`.
  */
 
