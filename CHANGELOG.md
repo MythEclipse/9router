@@ -3,6 +3,14 @@
 ## Fixes
 - **Codebuddy**: scope frequency-limit lock to free models
 
+  CodeBuddy's `[429]: usage exceeds frequency limit … alternatively, you can switch to the other models to continue using it.` is the free-model cap, but `markAccountUnavailable` treated every 429 the same: it wrote `modelLock_<model>` plus `testStatus: "unavailable"`, bumped `rateLimitCount` and recorded `lastRateLimitAt`, so one free model hitting its frequency limit demoted the whole account for every other model on it.
+
+  The vendor catalogue is now the authority on what "free" means. `isCodebuddyFreeCredits()` applies the same `x0… credits` test `/v1/models` already used for `is_free` (now shared, so the listing and the request path cannot disagree), and `isCodebuddyFreeModel()` looks a model up in CodeBuddy's own `product.json`, stripping any `provider/` prefix and matching case-insensitively. A missing or unreadable catalogue, an unknown model, or a model with no `credits` string answers `false`: an unknown model is not proven free.
+
+  In `markAccountUnavailable`, a CodeBuddy `codebuddy-cn`/`codebuddy-intl` 429 whose text matches the shared `CODEBUDDY_FREQUENCY_LIMIT_PATTERN` (`超出频率限制|frequency limit|限额`, moved into `errorConfig.ts` and reused by `parseCodebuddyError`) is handled by model: a free model keeps the exact-reset `modelLock_<model>` for the body's `resetsAtMs` but no longer sets `testStatus: "unavailable"` or touches `rateLimitCount`/`lastRateLimitAt`; a paid or unknown model persists nothing and returns `{ shouldFallback: true, cooldownMs: 0 }` — request-scoped rotation to another account while the failing account stays usable.
+
+  Tests pin both arms for `cbai` and `cbcn`: the free model locks to the exact reset instant without marking the account unavailable, and `glm-5.2` (paid) and a model absent from the catalogue write nothing to the connection row.
+
 ## Internal
 - **General**: adjust package.json version (bump)
 
