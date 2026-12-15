@@ -20,7 +20,7 @@
  * declares `[300000, 1000000]` with a default of 300000, so the client actually runs at 300K
  * even though its ceiling is 1M. Reporting the ceiling is why the picker read "1M".
  */
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync, realpathSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
@@ -34,6 +34,9 @@ interface VendorModel {
 	readonly supportsToolCall?: boolean
 	readonly supportsImages?: boolean
 	readonly supportsReasoning?: boolean
+	readonly onlyReasoning?: boolean
+	readonly temperature?: number
+	readonly top_p?: number
 	readonly contextWindow?: {
 		readonly supportedLengths?: readonly number[]
 		readonly defaultLength?: number
@@ -58,33 +61,85 @@ export interface CodebuddyVendorModel {
 	readonly supportsToolCall: boolean
 	readonly supportsImages: boolean
 	readonly supportsReasoning: boolean
+	readonly onlyReasoning?: boolean
+	readonly temperature?: number | null
+	readonly topP?: number | null
+}
+
+function resolveBinaryPackagePaths(): string[] {
+	const pathEnv = process.env.PATH || ""
+	const out: string[] = []
+	for (const dir of pathEnv.split(path.delimiter)) {
+		if (!dir) continue
+		try {
+			const realBin = realpathSync(/*turbopackIgnore: true*/ path.join(dir, "codebuddy"))
+			// `<pkg>/bin/codebuddy` -> `<pkg>`
+			const pkgRoot = path.dirname(path.dirname(realBin))
+			out.push(path.join(pkgRoot, "product.json"), path.join(pkgRoot, "dist", "product.json"))
+		} catch {
+			// Ignore missing or unresolvable entries
+		}
+	}
+	return out
+}
+
+function resolveMiseNodePackagePaths(home: string): string[] {
+	const miseNodeDir = path.join(home, ".local", "share", "mise", "installs", "node")
+	const out: string[] = []
+	try {
+		const versions = readdirSync(/*turbopackIgnore: true*/ miseNodeDir).sort((a, b) =>
+			b.localeCompare(a, undefined, { numeric: true }),
+		)
+		for (const ver of versions) {
+			const pkg = path.join(miseNodeDir, ver, "lib", "node_modules", "@tencent-ai", "codebuddy-code")
+			out.push(path.join(pkg, "product.json"), path.join(pkg, "dist", "product.json"))
+		}
+	} catch {
+		// Ignore when mise is not installed
+	}
+	return out
 }
 
 /**
  * Where CodeBuddy keeps its product config.
  *
- * `ACC_PRODUCT_CONFIG_PATH` wins when set, because that is the file a running client reads.
- * Otherwise it is the `product.json` inside the installed package — the same resolution the
- * CLI's own `ClientProductProvider` performs (it looks in `__dirname`, then one and two
- * levels up).
+ * `ACC_PRODUCT_CONFIG_PATH` (or `CODEBUDDY_PRODUCT_CONFIG_PATH`) wins when set, because that is
+ * the file a running client reads. Otherwise it searches `PATH`-resolved installs, mise/bun/npm
+ * global installs, and `~/.codebuddy/product.json`.
  */
 export function codebuddyVendorProductPaths(): string[] {
-	const fromEnv = process.env.ACC_PRODUCT_CONFIG_PATH
+	const fromEnv = process.env.ACC_PRODUCT_CONFIG_PATH || process.env.CODEBUDDY_PRODUCT_CONFIG_PATH
 	if (fromEnv) return [fromEnv]
-	const pkg = path.join(
-		os.homedir(),
-		".local",
-		"lib",
+
+	const home = os.homedir()
+	const localPkg = path.join(home, ".local", "lib", "node_modules", "@tencent-ai", "codebuddy-code")
+	const bunPkg = path.join(
+		home,
+		".bun",
+		"install",
+		"global",
 		"node_modules",
 		"@tencent-ai",
 		"codebuddy-code",
 	)
-	return [
-		path.join(pkg, "dist", "product.json"),
-		path.join(pkg, "product.json"),
-		path.join(pkg, "..", "product.json"),
-		path.join(os.homedir(), ".codebuddy", "product.json"),
+	const usrLocalPkg = path.join("/usr/local/lib/node_modules", "@tencent-ai", "codebuddy-code")
+	const usrPkg = path.join("/usr/lib/node_modules", "@tencent-ai", "codebuddy-code")
+
+	const candidates = [
+		...resolveBinaryPackagePaths(),
+		path.join(localPkg, "dist", "product.json"),
+		path.join(localPkg, "product.json"),
+		path.join(localPkg, "..", "product.json"),
+		...resolveMiseNodePackagePaths(home),
+		path.join(bunPkg, "product.json"),
+		path.join(bunPkg, "dist", "product.json"),
+		path.join(usrLocalPkg, "product.json"),
+		path.join(usrLocalPkg, "dist", "product.json"),
+		path.join(usrPkg, "product.json"),
+		path.join(usrPkg, "dist", "product.json"),
+		path.join(home, ".codebuddy", "product.json"),
 	]
+	return Array.from(new Set(candidates))
 }
 
 /**
@@ -168,9 +223,27 @@ export function readCodebuddyVendorModels(): CodebuddyVendorModel[] | null {
 				supportsToolCall: model.supportsToolCall !== false,
 				supportsImages: model.supportsImages === true,
 				supportsReasoning: model.supportsReasoning === true,
+				onlyReasoning: model.onlyReasoning === true,
+				temperature: typeof model.temperature === "number" ? model.temperature : null,
+				topP: typeof model.top_p === "number" ? model.top_p : null,
 			})
 		}
 		if (out.length > 0) return out
 	}
 	return null
+}
+
+/** Look up one model's vendor contract by bare or prefixed id. */
+export function readCodebuddyVendorModel(
+	modelId: string | null | undefined,
+): CodebuddyVendorModel | null {
+	if (typeof modelId !== "string" || !modelId.trim()) return null
+	const bare = modelId.includes("/") ? modelId.slice(modelId.lastIndexOf("/") + 1) : modelId
+	const models = readCodebuddyVendorModels()
+	if (!models) return null
+	return (
+		models.find((m) => m.id === bare) ??
+		models.find((m) => m.id.toLowerCase() === bare.toLowerCase()) ??
+		null
+	)
 }

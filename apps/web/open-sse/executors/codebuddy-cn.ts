@@ -6,6 +6,7 @@ import {
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
 import {
 	applyCodebuddyBodyDefaults,
+	encodeCodebuddyRequestBody,
 	normalizeCodebuddyMessages,
 	parseCodebuddyError,
 } from "../shared/codebuddyChat.ts"
@@ -29,11 +30,6 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 
 	transformRequest(model, body, stream, credentials) {
 		const transformed = super.transformRequest(model, body, stream, credentials)
-		applyCodebuddyBodyDefaults(transformed, {
-			cliVersion: CODEBUDDY_CN_CLI_VERSION,
-			provider: this.provider,
-			model,
-		})
 
 		// Tencent's filter rejects third-party CLI agent identities, so the system
 		// prompt is rebuilt from CodeBuddy's own captured prompt. Whatever the client
@@ -55,6 +51,12 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 				...normalizeCodebuddyMessages(transformed.messages, { userAsBlocks: false }),
 			]
 		}
+
+		applyCodebuddyBodyDefaults(transformed, {
+			cliVersion: CODEBUDDY_CN_CLI_VERSION,
+			provider: this.provider,
+			model,
+		})
 
 		// CodeBuddy only surfaces model reasoning when the request carries the CLI's
 		// OpenAI-style params: reasoning_effort + reasoning_summary. 9router's thinking
@@ -84,6 +86,10 @@ export class CodeBuddyExecutor extends DefaultExecutor {
 		// + reasoning_summary on plain requests makes CodeBuddy trip its content
 		// filter and return an error (#2071).
 		return transformed
+	}
+
+	protected encodeRequestBody(bodyStr, headers, proxyOptions) {
+		return encodeCodebuddyRequestBody(bodyStr, headers, proxyOptions)
 	}
 
 	parseError(response, bodyText) {

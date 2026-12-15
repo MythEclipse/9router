@@ -7,6 +7,7 @@ import {
 import { systemPromptText } from "../shared/cliAgentPrompt.ts"
 import {
 	applyCodebuddyBodyDefaults,
+	encodeCodebuddyRequestBody,
 	normalizeCodebuddyMessages,
 	parseCodebuddyError,
 } from "../shared/codebuddyChat.ts"
@@ -188,11 +189,6 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 
 	transformRequest(model, body, stream, credentials) {
 		const transformed = super.transformRequest(model, body, stream, credentials)
-		applyCodebuddyBodyDefaults(transformed, {
-			cliVersion: CODEBUDDY_INTL_CLI_VERSION,
-			provider: this.provider,
-			model,
-		})
 
 		// CodeBuddy surfaces reasoning only when the request carries reasoning_effort plus
 		// reasoning_summary. The summary value and the honoured effort set come from the
@@ -238,7 +234,16 @@ export class CodeBuddyIntlExecutor extends DefaultExecutor {
 			...normalizeCodebuddyMessages(source, { userAsBlocks: true }),
 		]
 
+		applyCodebuddyBodyDefaults(transformed, {
+			cliVersion: CODEBUDDY_INTL_CLI_VERSION,
+			provider: this.provider,
+			model,
+		})
+
 		return transformed
+	}
+	protected encodeRequestBody(bodyStr, headers, proxyOptions) {
+		return encodeCodebuddyRequestBody(bodyStr, headers, proxyOptions)
 	}
 	parseError(response, bodyText) {
 		return parseCodebuddyError(response, bodyText) || super.parseError(response, bodyText)

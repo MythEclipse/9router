@@ -121,6 +121,15 @@ export class BaseExecutor {
 		return headers
 	}
 
+	// Override in subclass for provider-specific body encoding (e.g. gzip)
+	protected encodeRequestBody(
+		bodyStr: string,
+		_headers: Record<string, string>,
+		_proxyOptions?: ProxyOptions | null,
+	): string | Uint8Array {
+		return bodyStr
+	}
+
 	// Override in subclass for provider-specific transformations
 	transformRequest(
 		_model: string,
@@ -262,12 +271,13 @@ export class BaseExecutor {
 				const effectiveProxyOptions = forceFreshSocketByUrl[urlIndex]
 					? { ...(proxyOptions || {}), forceFreshSocket: true }
 					: proxyOptions
+				const wireBody = this.encodeRequestBody(bodyStr, headers, effectiveProxyOptions)
 				const response = await proxyAwareFetch(
 					url,
 					{
 						method: "POST",
 						headers,
-						body: bodyStr,
+						body: wireBody as BodyInit,
 						signal: mergedSignal,
 					},
 					effectiveProxyOptions,

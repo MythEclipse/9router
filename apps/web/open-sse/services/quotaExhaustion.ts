@@ -177,21 +177,34 @@ interface ApplicableRow {
 	row: UsageQuotaRow
 }
 
-/** Whether a row is spent: a definite 0% reading (an unlimited row never is). */
-function rowIsSpent(row: UsageQuotaRow): boolean {
-	if (row.unlimited === true) return false
-	const remaining = rowRemainingPercentage(row)
-	return remaining !== null && remaining <= 0
+/** Default minimum remaining percentage for CodeBuddy paid models (< 5% locks paid tier). */
+export const CODEBUDDY_PAID_QUOTA_MIN_PCT = 5
+
+export function getCodebuddyPaidQuotaMinPct(): number {
+	const raw =
+		typeof process !== "undefined" ? Number(process.env?.CODEBUDDY_PAID_QUOTA_MIN_PCT) : Number.NaN
+	if (Number.isFinite(raw) && raw >= 0 && raw < 100) return raw
+	return CODEBUDDY_PAID_QUOTA_MIN_PCT
 }
 
-/** The latest reset among the spent rows in a set — the moment the last one refills. */
+/** Whether a row is below the threshold: `< minPct` when `minPct > 0`, else `<= 0`. */
+function rowIsBelowThreshold(row: UsageQuotaRow, minPct = 0): boolean {
+	if (row.unlimited === true) return false
+	const remaining = rowRemainingPercentage(row)
+	if (remaining === null) return false
+	return minPct > 0 ? remaining < minPct : remaining <= 0
+}
+
+/** The latest reset among the spent/below-threshold rows in a set — the moment the last one refills. */
 function latestSpentBlock(
 	rows: readonly ApplicableRow[],
 	now: number,
+	minPct = 0,
+	ignoreThreshold = false,
 ): QuotaExhaustionBlock | null {
 	let worst: QuotaExhaustionBlock | null = null
 	for (const { key, row } of rows) {
-		if (!rowIsSpent(row)) continue
+		if (!ignoreThreshold && !rowIsBelowThreshold(row, minPct)) continue
 		const resetAt = typeof row.resetAt === "string" ? row.resetAt : null
 		if (!resetAt) continue
 		const resetMs = new Date(resetAt).getTime()
@@ -208,6 +221,39 @@ function latestSpentBlock(
 	return worst
 }
 
+function pooledRemainingPercentage(rows: readonly ApplicableRow[]): number | null {
+	let totalSum = 0
+	let remainingSum = 0
+	let allHaveTotals = true
+	let maxPct: number | null = null
+
+	for (const { row } of rows) {
+		if (row.unlimited === true) return null
+		const pct = rowRemainingPercentage(row)
+		if (pct === null) return null
+		if (maxPct === null || pct > maxPct) maxPct = pct
+
+		const total = typeof row.total === "number" && Number.isFinite(row.total) ? row.total : 0
+		if (total > 0) {
+			const rem =
+				typeof row.remaining === "number" && Number.isFinite(row.remaining)
+					? Math.max(0, row.remaining)
+					: typeof row.used === "number" && Number.isFinite(row.used)
+						? Math.max(0, total - row.used)
+						: Math.max(0, (pct / 100) * total)
+			totalSum += total
+			remainingSum += rem
+		} else {
+			allHaveTotals = false
+		}
+	}
+
+	if (allHaveTotals && totalSum > 0) {
+		return (remainingSum / totalSum) * 100
+	}
+	return maxPct
+}
+
 /**
  * The window that parks this connection for `model`, or null when it can serve the request.
  *
@@ -218,8 +264,10 @@ export function findExhaustedQuotaWindow(
 	quotas: UsageQuotaMap | null | undefined,
 	model: string | null | undefined,
 	now: number = Date.now(),
+	options?: { minRemainingPct?: number },
 ): QuotaExhaustionBlock | null {
 	if (!quotas || typeof quotas !== "object") return null
+	const minPct = options?.minRemainingPct ?? 0
 
 	const pooled: ApplicableRow[] = []
 	const hard: ApplicableRow[] = []
@@ -230,14 +278,20 @@ export function findExhaustedQuotaWindow(
 		else hard.push({ key, row })
 	}
 
-	// A pooled set parks only when every pool in it is spent: any pool with credit left
-	// (or one we cannot read — fail open) still serves the request. Other rows block on
-	// their own, exactly as before.
-	const pooledBlock =
-		pooled.length > 0 && pooled.every(({ row }) => rowIsSpent(row))
-			? latestSpentBlock(pooled, now)
-			: null
-	const hardBlock = latestSpentBlock(hard, now)
+	// A pooled set parks only when every pool in it is spent (or combined remaining < minPct):
+	// any pool with credit left (or one we cannot read — fail open) still serves the request.
+	let pooledBlock: QuotaExhaustionBlock | null = null
+	if (pooled.length > 0) {
+		if (minPct > 0) {
+			const combinedPct = pooledRemainingPercentage(pooled)
+			if (combinedPct !== null && combinedPct < minPct) {
+				pooledBlock = latestSpentBlock(pooled, now, minPct, true)
+			}
+		} else if (pooled.every(({ row }) => rowIsBelowThreshold(row, 0))) {
+			pooledBlock = latestSpentBlock(pooled, now, 0)
+		}
+	}
+	const hardBlock = latestSpentBlock(hard, now, minPct)
 	if (pooledBlock && hardBlock) {
 		return pooledBlock.resetMs >= hardBlock.resetMs ? pooledBlock : hardBlock
 	}
@@ -276,10 +330,11 @@ export function findConnectionQuotaBlock(
 	connectionId: string | null | undefined,
 	model: string | null | undefined,
 	now: number = Date.now(),
+	options?: { minRemainingPct?: number },
 ): QuotaExhaustionBlock | null {
 	const observation = getQuotaObservation(connectionId)
 	if (!observation) return null
-	return findExhaustedQuotaWindow(observation.quotas, model, now)
+	return findExhaustedQuotaWindow(observation.quotas, model, now, options)
 }
 
 /**

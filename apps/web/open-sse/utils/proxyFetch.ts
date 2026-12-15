@@ -638,7 +638,13 @@ export async function createBypassRequest(parsedUrl, realIP, options) {
 
 			req.on("error", fail)
 			if (options.body) {
-				req.write(typeof options.body === "string" ? options.body : JSON.stringify(options.body))
+				req.write(
+					typeof options.body === "string" ||
+						Buffer.isBuffer(options.body) ||
+						options.body instanceof Uint8Array
+						? options.body
+						: JSON.stringify(options.body),
+				)
 			}
 			req.end()
 		})

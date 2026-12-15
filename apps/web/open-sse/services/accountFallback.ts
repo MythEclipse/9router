@@ -188,6 +188,45 @@ export const MODEL_LOCK_PREFIX = "modelLock_"
 /** Special key used when no model is known (account-level lock) */
 export const MODEL_LOCK_ALL = `${MODEL_LOCK_PREFIX}__all`
 
+/** CodeBuddy 0x free-model tier lock (frequency limit 429 on 0x models). */
+export const MODEL_LOCK_CODEBUDDY_FREE = `${MODEL_LOCK_PREFIX}__codebuddy_free`
+
+/** CodeBuddy paid-model tier lock (credit quota < 5% or paid quota 429). */
+export const MODEL_LOCK_CODEBUDDY_PAID = `${MODEL_LOCK_PREFIX}__codebuddy_paid`
+
+export function isCodebuddyTierLockActive(
+	connection: Record<string, unknown> | null | undefined,
+	tier: "free" | "paid",
+	now: number = Date.now(),
+): boolean {
+	if (!connection) return false
+	const key = tier === "free" ? MODEL_LOCK_CODEBUDDY_FREE : MODEL_LOCK_CODEBUDDY_PAID
+	const expiry = connection[key]
+	if (!expiry) return false
+	return new Date(String(expiry)).getTime() > now
+}
+
+export function getCodebuddyTierLockUntil(
+	connection: Record<string, unknown> | null | undefined,
+	tier: "free" | "paid",
+	now: number = Date.now(),
+): string | null {
+	if (!connection) return null
+	const key = tier === "free" ? MODEL_LOCK_CODEBUDDY_FREE : MODEL_LOCK_CODEBUDDY_PAID
+	const expiry = connection[key]
+	if (!expiry) return null
+	const ms = new Date(String(expiry)).getTime()
+	return Number.isFinite(ms) && ms > now ? String(expiry) : null
+}
+
+export function buildCodebuddyTierLockUpdate(
+	tier: "free" | "paid",
+	cooldownMs: number,
+): Record<string, string> {
+	const key = tier === "free" ? MODEL_LOCK_CODEBUDDY_FREE : MODEL_LOCK_CODEBUDDY_PAID
+	return { [key]: new Date(Date.now() + cooldownMs).toISOString() }
+}
+
 /** Build the flat field key for a model lock */
 export function getModelLockKey(model) {
 	return model ? `${MODEL_LOCK_PREFIX}${model}` : MODEL_LOCK_ALL

@@ -223,6 +223,8 @@ export default function ConnectionRow({
 
 	// Use useState + useEffect for impure Date.now() to avoid calling during render
 	const [isCooldown, setIsCooldown] = useState(false)
+	const [activeFreeLockUntil, setActiveFreeLockUntil] = useState<string | null>(null)
+	const [activePaidLockUntil, setActivePaidLockUntil] = useState<string | null>(null)
 
 	// Get earliest model lock timestamp (useEffect handles the Date.now() comparison)
 	const modelLockUntil =
@@ -234,13 +236,22 @@ export default function ConnectionRow({
 
 	useEffect(() => {
 		const checkCooldown = () => {
+			const now = Date.now()
 			const until =
 				Object.entries(connection)
 					.filter(([k]) => k.startsWith("modelLock_"))
 					.map(([, v]) => v)
-					.filter((v): v is string => typeof v === "string" && v && new Date(v).getTime() > Date.now())
+					.filter((v): v is string => typeof v === "string" && v && new Date(v).getTime() > now)
 					.sort()[0] || null
 			setIsCooldown(!!until)
+			const freeVal = connection.modelLock___codebuddy_free
+			setActiveFreeLockUntil(
+				typeof freeVal === "string" && freeVal && new Date(freeVal).getTime() > now ? freeVal : null,
+			)
+			const paidVal = connection.modelLock___codebuddy_paid
+			setActivePaidLockUntil(
+				typeof paidVal === "string" && paidVal && new Date(paidVal).getTime() > now ? paidVal : null,
+			)
 		}
 
 		checkCooldown()
@@ -324,9 +335,21 @@ export default function ConnectionRow({
 								Proxy
 							</Badge>
 						)}
-						{isCooldown && connection.isActive !== false && modelLockUntil && (
-							<CooldownTimer until={modelLockUntil} />
+						{connection.isActive !== false && activeFreeLockUntil && (
+							<Badge variant="warning" size="sm">
+								0x Free Lock · <CooldownTimer until={activeFreeLockUntil} />
+							</Badge>
 						)}
+						{connection.isActive !== false && activePaidLockUntil && (
+							<Badge variant="error" size="sm">
+								Paid Lock (&lt;5% quota) · <CooldownTimer until={activePaidLockUntil} />
+							</Badge>
+						)}
+						{isCooldown &&
+							connection.isActive !== false &&
+							modelLockUntil &&
+							!activeFreeLockUntil &&
+							!activePaidLockUntil && <CooldownTimer until={modelLockUntil} />}
 						{connection.lastError && connection.isActive !== false && (
 							<span
 								className="max-w-full truncate text-xs text-red-500 sm:max-w-[300px]"

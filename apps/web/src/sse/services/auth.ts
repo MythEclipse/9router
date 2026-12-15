@@ -10,14 +10,19 @@ import {
 	buildModelLockUpdate,
 	checkFallbackError,
 	formatRetryAfter,
+	getCodebuddyTierLockUntil,
 	getEarliestModelLockUntil,
+	isCodebuddyTierLockActive,
 	isModelLockActive,
+	MODEL_LOCK_CODEBUDDY_FREE,
+	MODEL_LOCK_CODEBUDDY_PAID,
 	shouldRotateProxy,
 } from "open-sse/services/accountFallback"
 import { rankConnectionsByHealth } from "open-sse/services/connectionHealth"
 import { modelIdSpellings } from "open-sse/services/model"
 import {
 	findConnectionQuotaBlock,
+	getCodebuddyPaidQuotaMinPct,
 	getConnectionRemainingQuotaPct,
 } from "open-sse/services/quotaExhaustion"
 import { supportsUsage } from "open-sse/services/usage"
@@ -32,7 +37,11 @@ import { pickProxyPoolId, resolveConnectionProxyConfig } from "@/lib/network/con
 import { markProxyHealthy, markProxyUnhealthy } from "@/lib/network/proxyHealth"
 import { FREE_PROVIDERS, resolveProviderId } from "@/shared/constants/providers"
 import { getAntigravityModelQuota, getAntigravityQuotaCache } from "./antigravityQuota.ts"
-import { ensureQuotaObservations } from "./quotaPreflight.ts"
+import { ensureQuotaObservations, observeConnectionQuota } from "./quotaPreflight.ts"
+
+function isCodebuddyProvider(providerId: string | null | undefined): boolean {
+	return providerId === "codebuddy-cn" || providerId === "codebuddy-intl"
+}
 
 export { apiKeyGateFailure, shouldLogAuthFailure } from "./keyGate.ts"
 
@@ -287,11 +296,26 @@ export async function getProviderCredentials(
 		// (or primed by the pre-flight read above).
 		const isAntigravity = providerId === "antigravity"
 		const antigravityQuotaCache = isAntigravity && model ? getAntigravityQuotaCache() : null
+		const isCodebuddy = isCodebuddyProvider(providerId)
+		const isCodebuddyFree = isCodebuddy && isCodebuddyFreeModel(model)
+		const isCodebuddyPaid = isCodebuddy && Boolean(model) && !isCodebuddyFree
+		const codebuddyPaidMinPct = getCodebuddyPaidQuotaMinPct()
+
+		const isConnLockedForRequest = (c: ProviderConnectionRecord): boolean => {
+			if (isModelLockActive(c, model)) return true
+			if (isCodebuddyFree && isCodebuddyTierLockActive(c, "free")) return true
+			if (isCodebuddyPaid && isCodebuddyTierLockActive(c, "paid")) {
+				const livePct = getConnectionRemainingQuotaPct(c.id, model)
+				if (livePct !== null && livePct >= codebuddyPaidMinPct) return false
+				return true
+			}
+			return false
+		}
 
 		// Filter out model-locked, excluded, and Antigravity quota-exhausted connections.
 		const eligibleConnections = connections.filter((c) => {
 			if (excludeSet.has(c.id)) return false
-			if (isModelLockActive(c, model)) return false
+			if (isConnLockedForRequest(c)) return false
 			const enabled = c.providerSpecificData?.enabledModels
 			if (
 				providerId === "codex" &&
@@ -319,15 +343,31 @@ export async function getProviderCredentials(
 					return false
 				}
 			}
-			// Every provider that reports quota: a window sitting at 0% with a reset ahead parks
-			// this connection until then, instead of costing a request per rotation attempt.
-			const quotaBlock = findConnectionQuotaBlock(c.id, model)
-			if (quotaBlock) {
-				log.info(
-					"QUOTA_SKIP",
-					`${(c.id || "").slice(0, 8)} | ${providerId} | ${quotaBlock.label} at 0% - skip upstream until ${quotaBlock.resetAt}`,
+			// Every provider that reports quota: a window sitting at 0% (or <5% for CodeBuddy paid
+			// models) with a reset ahead parks this connection until then, instead of costing a
+			// request per rotation attempt. Free 0x CodeBuddy models do not spend paid credits, so
+			// paid quota exhaustion never blocks them.
+			if (!isCodebuddyFree) {
+				const quotaBlock = findConnectionQuotaBlock(
+					c.id,
+					model,
+					Date.now(),
+					isCodebuddyPaid ? { minRemainingPct: codebuddyPaidMinPct } : undefined,
 				)
-				return false
+				if (quotaBlock) {
+					if (isCodebuddyPaid && c[MODEL_LOCK_CODEBUDDY_PAID] !== quotaBlock.resetAt) {
+						void Promise.resolve(
+							updateProviderConnection(c.id, {
+								[MODEL_LOCK_CODEBUDDY_PAID]: quotaBlock.resetAt,
+							}),
+						).catch(() => {})
+					}
+					log.info(
+						"QUOTA_SKIP",
+						`${(c.id || "").slice(0, 8)} | ${providerId} | ${quotaBlock.label} ${isCodebuddyPaid ? `<${codebuddyPaidMinPct}%` : "at 0%"} - skip upstream until ${quotaBlock.resetAt}`,
+					)
+					return false
+				}
 			}
 			return true
 		})
@@ -352,8 +392,18 @@ export async function getProviderCredentials(
 
 		if (availableConnections.length === 0) {
 			// Find earliest persistent lock or lazy Antigravity quota-cache reset for retry timing.
-			const lockedConns = connections.filter((c) => isModelLockActive(c, model))
-			const expiries = lockedConns.map((c) => getEarliestModelLockUntil(c)).filter(Boolean)
+			const lockedConns = connections.filter((c) => isConnLockedForRequest(c))
+			const expiries = lockedConns
+				.map((c) => {
+					if (isCodebuddyFree) {
+						return getCodebuddyTierLockUntil(c, "free") || getEarliestModelLockUntil(c)
+					}
+					if (isCodebuddyPaid) {
+						return getCodebuddyTierLockUntil(c, "paid") || getEarliestModelLockUntil(c)
+					}
+					return getEarliestModelLockUntil(c)
+				})
+				.filter(Boolean)
 			if (isAntigravity && model && antigravityQuotaCache) {
 				connections.forEach((c) => {
 					const connQuotas = antigravityQuotaCache.get(c.id)
@@ -363,10 +413,17 @@ export async function getProviderCredentials(
 				})
 			}
 			// Same for the generic quota observations: the retry hint should name the refill.
-			connections.forEach((c) => {
-				const block = findConnectionQuotaBlock(c.id, model)
-				if (block) expiries.push(block.resetAt)
-			})
+			if (!isCodebuddyFree) {
+				connections.forEach((c) => {
+					const block = findConnectionQuotaBlock(
+						c.id,
+						model,
+						Date.now(),
+						isCodebuddyPaid ? { minRemainingPct: codebuddyPaidMinPct } : undefined,
+					)
+					if (block) expiries.push(block.resetAt)
+				})
+			}
 			const earliest = expiries.sort()[0] || null
 			if (earliest) {
 				const earliestConn = lockedConns[0]
@@ -653,30 +710,52 @@ export async function markAccountUnavailable(
 
 	const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error"
 	const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs)
+	const lockUntilIso = Object.values(lockUpdate)[0] as string
+	const isCodebuddyPaidQuota429 =
+		isCodebuddyProvider(providerId) &&
+		Number(status) === 429 &&
+		!isCodebuddyFrequencyLimit &&
+		Boolean(model) &&
+		!isCodebuddyFreeModel(model)
+
+	if (isCodebuddyPaidQuota429 && conn) {
+		void observeConnectionQuota(conn, { force: true }).catch(() => {})
+	}
 
 	await updateProviderConnection(
 		connectionId,
 		isCodebuddyFrequencyLimit
 			? {
-					// Only the free model is locked; the account still serves its paid
-					// models, so leave testStatus and the rate-limit strike count alone -
-					// they would demote the account for every other model.
+					// Only the free 0x tier is locked; the account still serves its paid
+					// models, so leave testStatus and the rate-limit strike count alone.
 					...lockUpdate,
+					[MODEL_LOCK_CODEBUDDY_FREE]: lockUntilIso,
 					lastError: reason,
 					errorCode: status,
 					lastErrorAt: new Date().toISOString(),
 					backoffLevel: newBackoffLevel ?? backoffLevel,
 				}
-			: {
-					...lockUpdate,
-					testStatus: "unavailable",
-					lastError: reason,
-					errorCode: status,
-					lastErrorAt: new Date().toISOString(),
-					backoffLevel: newBackoffLevel ?? backoffLevel,
-					lastRateLimitAt,
-					rateLimitCount,
-				},
+			: isCodebuddyPaidQuota429
+				? {
+						// Paid quota exhausted: lock only the paid tier so free 0x models
+						// remain usable on this same account.
+						...lockUpdate,
+						[MODEL_LOCK_CODEBUDDY_PAID]: lockUntilIso,
+						lastError: reason,
+						errorCode: status,
+						lastErrorAt: new Date().toISOString(),
+						backoffLevel: newBackoffLevel ?? backoffLevel,
+					}
+				: {
+						...lockUpdate,
+						testStatus: "unavailable",
+						lastError: reason,
+						errorCode: status,
+						lastErrorAt: new Date().toISOString(),
+						backoffLevel: newBackoffLevel ?? backoffLevel,
+						lastRateLimitAt,
+						rateLimitCount,
+					},
 	)
 
 	const lockKey = Object.keys(lockUpdate)[0]
@@ -765,9 +844,17 @@ export async function clearAccountError(
 
 	if (!conn.testStatus && !conn.lastError && allLockKeys.length === 0) return
 
-	// Keys to clear: current model's lock + all expired locks
+	// Keys to clear: current model's lock + matching CodeBuddy tier lock + all expired locks
+	const cbProviderId = resolveProviderId(provider || String(conn.provider || ""))
+	const cbTierKey =
+		isCodebuddyProvider(cbProviderId) && model
+			? isCodebuddyFreeModel(model)
+				? MODEL_LOCK_CODEBUDDY_FREE
+				: MODEL_LOCK_CODEBUDDY_PAID
+			: null
 	const keysToClear = allLockKeys.filter((k) => {
 		if (model && k === `modelLock_${model}`) return true // succeeded model
+		if (cbTierKey && k === cbTierKey) return true // succeeded CodeBuddy tier
 		if (model && k === "modelLock___all") return true // account-level lock
 		const expiry = conn[k] as string | null | undefined
 		return expiry && new Date(expiry).getTime() <= now // expired
