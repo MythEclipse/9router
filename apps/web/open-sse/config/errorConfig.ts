@@ -73,6 +73,13 @@ const COOLDOWN = {
  *   - backoff: true = use exponential backoff (rate limit)
  * - lock: false = never cool down or lock the account (caller-side bad request)
  */
+/**
+ * Wording CodeBuddy's gateways use for the per-model frequency limit (code 6004).
+ *
+ * Shared by the error parser and the account-health path so both agree on what the limit is.
+ */
+export const CODEBUDDY_FREQUENCY_LIMIT_PATTERN = /超出频率限制|frequency limit|限额/i
+
 export const ERROR_RULES = [
 	// --- Text-based rules (checked first, order = priority) ---
 	{

@@ -88,6 +88,35 @@ export function codebuddyVendorProductPaths(): string[] {
 }
 
 /**
+ * Whether a vendor `credits` string says the model bills nothing, e.g. `x0.00 credits`.
+ *
+ * This is the same test `/v1/models` applies when it publishes `is_free`, kept here so the
+ * request path and the catalogue cannot disagree about what "free" means.
+ */
+const FREE_CREDITS_PATTERN = /\bx?0(?:\.0+)?\s*credits?\b/i
+
+export function isCodebuddyFreeCredits(credits: unknown): boolean {
+	return typeof credits === "string" && FREE_CREDITS_PATTERN.test(credits)
+}
+
+/**
+ * Whether CodeBuddy's own product config lists this model as free (`x0... credits`).
+ *
+ * The catalogue is the authority, so a missing/unreadable config answers `false`: an unknown
+ * model is not proven free and must not be treated as one. Callers use this to decide whether
+ * a frequency-limit 429 is the free-model limit; paid and unknown models keep the account.
+ */
+export function isCodebuddyFreeModel(modelId: string | null | undefined): boolean {
+	if (typeof modelId !== "string" || !modelId.trim()) return false
+	const bare = modelId.includes("/") ? modelId.slice(modelId.lastIndexOf("/") + 1) : modelId
+	const models = readCodebuddyVendorModels()
+	if (!models) return false
+	const entry =
+		models.find((m) => m.id === bare) ?? models.find((m) => m.id.toLowerCase() === bare.toLowerCase())
+	return isCodebuddyFreeCredits(entry?.credits)
+}
+
+/**
  * Reads the vendor catalogue, or null when no product config is on disk.
  *
  * Null rather than throwing: a machine with CodeBuddy uninstalled is the normal case for

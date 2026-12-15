@@ -1,5 +1,8 @@
 import { getPricingForModel, type ModelPricing, ZERO_PRICING } from "@9router/pricing"
-import { readCodebuddyVendorModels } from "9router-api/domain/codebuddy-vendor-catalogue"
+import {
+	isCodebuddyFreeCredits,
+	readCodebuddyVendorModels,
+} from "9router-api/domain/codebuddy-vendor-catalogue"
 import { getModelKind, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from "@/shared/constants/models"
 import { resolveModelDisplayName } from "@/shared/utils/modelDisplayName"
 
@@ -947,7 +950,7 @@ export async function buildModelsList(kindFilter: string[], options: BuildModels
 		// `deepseek-v4.1-flash` at $0.14/M where its own product config says it is free.
 		const vendorCredits = vendorCreditsFor(provider, model.id)
 		if (vendorCredits !== undefined) {
-			const isFree = /\bx?0(?:\.0+)?\s*credits?\b/i.test(vendorCredits)
+			const isFree = isCodebuddyFreeCredits(vendorCredits)
 			return {
 				...model,
 				pricing: isFree ? { ...ZERO_PRICING } : null,

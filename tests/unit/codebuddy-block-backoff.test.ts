@@ -1,7 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fileURLToPath } from "node:url"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BACKOFF_CONFIG } from "../../apps/web/open-sse/config/errorConfig.js"
 import { checkFallbackError } from "../../apps/web/open-sse/services/accountFallback.js"
 import { handleComboChat } from "../../apps/web/open-sse/services/combo.js"
+
+const productConfigPath = fileURLToPath(
+	new URL("../fixtures/codebuddy-product.json", import.meta.url),
+)
+vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", productConfigPath)
+afterAll(() => vi.unstubAllEnvs())
 
 const db = vi.hoisted(() => ({
 	getProviderConnections: vi.fn(),
@@ -95,7 +102,7 @@ describe("CodeBuddy Intl block backoff (#5024)", () => {
 	})
 
 	it.each(["cbai", "cbcn"])(
-		"locks %s until the exact reset instant from the frequency-limit body",
+		"locks %s until the exact reset instant for a free model",
 		async (provider) => {
 			vi.setSystemTime(new Date("2026-12-12T20:00:00+08:00"))
 			const resetsAtMs = new Date("2026-12-12T21:49:50+08:00").getTime()
@@ -107,21 +114,56 @@ describe("CodeBuddy Intl block backoff (#5024)", () => {
 				429,
 				"usage exceeds frequency limit, your usage will reset at 2026-12-12 21:49:50 UTC+8",
 				provider,
-				"test-model",
+				"deepseek-v4.1-flash",
 				resetsAtMs,
 			)
 
 			expect(result.shouldFallback).toBe(true)
 			expect(result.cooldownMs).toBe(resetsAtMs - Date.now())
-			expect(db.updateProviderConnection).toHaveBeenCalledWith(
-				"cb-account",
+			const patch = db.updateProviderConnection.mock.calls[0][1]
+			expect(patch).toEqual(
 				expect.objectContaining({
-					"modelLock_test-model": new Date(resetsAtMs).toISOString(),
+					"modelLock_deepseek-v4.1-flash": new Date(resetsAtMs).toISOString(),
 					backoffLevel: 0,
 				}),
 			)
+			// A free-model lock must not mark the whole account unavailable: its
+			// paid models still work.
+			expect(patch).not.toHaveProperty("testStatus")
+			expect(patch).not.toHaveProperty("rateLimitCount")
 		},
 	)
+
+	it.each(["cbai", "cbcn"])(
+		"leaves the account usable for %s when a paid model hits the frequency limit",
+		async (provider) => {
+			vi.setSystemTime(new Date("2026-12-12T20:00:00+08:00"))
+			const resetsAtMs = new Date("2026-12-12T21:49:50+08:00").getTime()
+			const result = await markAccountUnavailable(
+				"cb-account",
+				429,
+				"usage exceeds frequency limit, your usage will reset at 2026-12-12 21:49:50 UTC+8",
+				provider,
+				"glm-5.2",
+				resetsAtMs,
+			)
+
+			expect(result).toEqual({ shouldFallback: true, cooldownMs: 0 })
+			expect(db.updateProviderConnection).not.toHaveBeenCalled()
+		},
+	)
+
+	it("treats an unknown CodeBuddy model as paid and persists nothing", async () => {
+		const result = await markAccountUnavailable(
+			"cb-account",
+			429,
+			"usage exceeds frequency limit, your usage will reset at 2026-12-12 21:49:50 UTC+8",
+			"codebuddy-intl",
+			"not-in-catalogue",
+		)
+		expect(result).toEqual({ shouldFallback: true, cooldownMs: 0 })
+		expect(db.updateProviderConnection).not.toHaveBeenCalled()
+	})
 
 	it.each(["codebuddy-intl", "cbai"])("advances a combo after a %s block", async (provider) => {
 		const backup = Response.json({ choices: [{ message: { content: "backup response" } }] })

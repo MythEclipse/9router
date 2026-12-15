@@ -1,6 +1,10 @@
 import type { ApiKeyVerdict } from "@9router/db/repos/apiKeysRepo"
 import type { ProviderConnectionRecord } from "@9router/db/repos/connectionsRepo"
-import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig"
+import { isCodebuddyFreeModel } from "9router-api/domain/codebuddy-vendor-catalogue"
+import {
+	CODEBUDDY_FREQUENCY_LIMIT_PATTERN,
+	MAX_RATE_LIMIT_COOLDOWN_MS,
+} from "open-sse/config/errorConfig"
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig"
 import {
 	buildModelLockUpdate,
@@ -591,6 +595,26 @@ export async function markAccountUnavailable(
 	// GitHub premium-request exhaustion is account-wide until the next UTC month.
 	const githubResetAtMs = githubMonthlyResetMs(status, errorText, provider)
 
+	// CodeBuddy's frequency-limit 429 is the free-model cap: the body says so
+	// ("you can switch to the other models to continue using it"), and the vendor
+	// catalogue is what decides which models are free (x0 credits). Locking the
+	// account for a paid model takes working credentials out of rotation over a
+	// limit that does not apply to them; the paid model keeps the account usable.
+	const providerId = resolveProviderId(provider)
+	const isCodebuddyFrequencyLimit =
+		(providerId === "codebuddy-cn" || providerId === "codebuddy-intl") &&
+		Number(status) === 429 &&
+		CODEBUDDY_FREQUENCY_LIMIT_PATTERN.test(String(errorText || ""))
+	if (isCodebuddyFrequencyLimit && !isCodebuddyFreeModel(model)) {
+		const connName = conn?.displayName || conn?.name || conn?.email || connectionId.slice(0, 8)
+		log.warn(
+			"AUTH",
+			`${connName} frequency limit on paid/unknown model ${model || "(none)"} - account stays usable`,
+		)
+		// Request-scoped: let this request try another account, persist nothing.
+		return { shouldFallback: true, cooldownMs: 0 }
+	}
+
 	// Provider-specific precise cooldown (e.g. codex usage_limit_reached resets_at) overrides backoff
 	let shouldFallback: boolean
 	let cooldownMs: number
@@ -630,16 +654,30 @@ export async function markAccountUnavailable(
 	const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error"
 	const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs)
 
-	await updateProviderConnection(connectionId, {
-		...lockUpdate,
-		testStatus: "unavailable",
-		lastError: reason,
-		errorCode: status,
-		lastErrorAt: new Date().toISOString(),
-		backoffLevel: newBackoffLevel ?? backoffLevel,
-		lastRateLimitAt,
-		rateLimitCount,
-	})
+	await updateProviderConnection(
+		connectionId,
+		isCodebuddyFrequencyLimit
+			? {
+					// Only the free model is locked; the account still serves its paid
+					// models, so leave testStatus and the rate-limit strike count alone -
+					// they would demote the account for every other model.
+					...lockUpdate,
+					lastError: reason,
+					errorCode: status,
+					lastErrorAt: new Date().toISOString(),
+					backoffLevel: newBackoffLevel ?? backoffLevel,
+				}
+			: {
+					...lockUpdate,
+					testStatus: "unavailable",
+					lastError: reason,
+					errorCode: status,
+					lastErrorAt: new Date().toISOString(),
+					backoffLevel: newBackoffLevel ?? backoffLevel,
+					lastRateLimitAt,
+					rateLimitCount,
+				},
+	)
 
 	const lockKey = Object.keys(lockUpdate)[0]
 	const connName = conn?.displayName || conn?.name || conn?.email || connectionId.slice(0, 8)

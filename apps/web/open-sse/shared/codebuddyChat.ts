@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { CODEBUDDY_FREQUENCY_LIMIT_PATTERN } from "../config/errorConfig.ts"
 import { getCapabilitiesForModel } from "../providers/capabilities.ts"
 import { buildCodebuddyExtraVars, CODEBUDDY_DEFAULT_CACHE_RETENTION } from "./codebuddyIdentity.ts"
 
@@ -75,7 +76,7 @@ export function parseCodebuddyError(response, bodyText) {
 	// re-fed through the router; do not let formatProviderError stack a second.
 	msg = msg.replace(/^\[\d+\]:\s*/, "")
 
-	if (code !== 6004 && !/超出频率限制|frequency limit|限额/i.test(msg)) return null
+	if (code !== 6004 && !CODEBUDDY_FREQUENCY_LIMIT_PATTERN.test(msg)) return null
 
 	let resetsAtMs = null
 	const match = msg.match(/(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\s*UTC\+?([0-9:]+))?/i)

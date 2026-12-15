@@ -4,7 +4,11 @@ import {
 	catalogueFromModelIds,
 	formatCredits,
 } from "../../apps/api/src/domain/codebuddy-product-config.js"
-import { readCodebuddyVendorModels } from "../../apps/api/src/domain/codebuddy-vendor-catalogue.js"
+import {
+	isCodebuddyFreeCredits,
+	isCodebuddyFreeModel,
+	readCodebuddyVendorModels,
+} from "../../apps/api/src/domain/codebuddy-vendor-catalogue.js"
 
 // A minimal vendor-format fixture keeps these assertions independent of installed clients,
 // user configuration and future vendor catalogue updates.
@@ -92,6 +96,37 @@ describe("catalogueFromModelIds with a vendor catalogue", () => {
 		const [entry] = catalogueFromModelIds(["cbai/not-in-vendor-file"], deps)
 		expect(entry.maxInputTokens).toBe(999)
 		expect(entry.credits).toBe("$0.14/M in · $0.28/M out")
+	})
+})
+
+describe("free-model detection from the vendor catalogue", () => {
+	it("treats x0.00 credits as free and a positive rate as paid", () => {
+		expect(isCodebuddyFreeCredits("x0.00 credits")).toBe(true)
+		expect(isCodebuddyFreeCredits("x0.79 credits")).toBe(false)
+		expect(isCodebuddyFreeCredits("")).toBe(false)
+		expect(isCodebuddyFreeCredits(null)).toBe(false)
+	})
+
+	it("finds a free model by bare id, prefixed id and case-insensitive spelling", () => {
+		expect(isCodebuddyFreeModel("deepseek-v4.1-flash")).toBe(true)
+		expect(isCodebuddyFreeModel("cbai/deepseek-v4.1-flash")).toBe(true)
+		expect(isCodebuddyFreeModel("DEEPSEEK-V4.1-FLASH")).toBe(true)
+	})
+
+	it("does not call a paid, missing or empty model free", () => {
+		expect(isCodebuddyFreeModel("glm-5.2")).toBe(false)
+		expect(isCodebuddyFreeModel("not-in-catalogue")).toBe(false)
+		expect(isCodebuddyFreeModel("")).toBe(false)
+		expect(isCodebuddyFreeModel(null)).toBe(false)
+	})
+
+	it("answers false when no catalogue is readable", () => {
+		vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", `${productConfigPath}.missing`)
+		try {
+			expect(isCodebuddyFreeModel("deepseek-v4.1-flash")).toBe(false)
+		} finally {
+			vi.stubEnv("ACC_PRODUCT_CONFIG_PATH", productConfigPath)
+		}
 	})
 })
 
