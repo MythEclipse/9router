@@ -1,3 +1,11 @@
+# v35.3.1 (2026-12-15) · 2 commits
+
+## Fixes
+- **Codebuddy**: scope frequency-limit lock to free models
+
+## Internal
+- **General**: adjust package.json version (bump)
+
 # v34.0.2 (2026-12-14)
 
 ## What's Added?
