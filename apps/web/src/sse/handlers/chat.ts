@@ -57,7 +57,9 @@ interface ClientRawRequest {
 export async function handleChat(
 	request: Request,
 	clientRawRequest: ClientRawRequest | null = null,
+	options: { signal?: AbortSignal } = {},
 ) {
+	const effectiveSignal = options?.signal ?? request.signal
 	const pathname = new URL(request.url).pathname
 	let clientFormat: ReturnType<typeof detectFormatByEndpoint> = detectFormatByEndpoint(
 		pathname,
@@ -168,7 +170,7 @@ export async function handleChat(
 				config: memoryConfig,
 				query: lastUserQuery(body),
 				apiKey,
-				signal: request.signal,
+				signal: effectiveSignal,
 			})
 			if (recalled.block) {
 				injectMemoryBlock(body, clientFormat, recalled.block)
@@ -185,7 +187,7 @@ export async function handleChat(
 			// Not awaited: the answer must not wait on an extraction job. The
 			// bookmark only advances on success, so a dropped retain is retried by
 			// the next request instead of losing the turn.
-			retainDelta({ config: memoryConfig, body, sessionId, apiKey, signal: request.signal })
+			retainDelta({ config: memoryConfig, body, sessionId, apiKey, signal: effectiveSignal })
 				.then((result) => {
 					if (result.retained > 0) {
 						// `line`, not `debug`: at the default INFO level a debug line is
@@ -240,12 +242,14 @@ export async function handleChat(
 				handleSingleModelChat(b, m, clientRawRequest, request, apiKey, aliasModel, onServe, {
 					settings,
 					clientFormat,
+					signal: effectiveSignal,
 				}),
 			comboName: comboEntryName,
 			comboStrategy,
 			settings,
 			comboCfg,
 			request,
+			signal: effectiveSignal,
 			sessionId,
 			lastServed,
 		})
@@ -280,12 +284,14 @@ export async function handleChat(
 				handleSingleModelChat(b, m, clientRawRequest, request, apiKey, modelStr, onServe, {
 					settings,
 					clientFormat,
+					signal: effectiveSignal,
 				}),
 			comboName: modelStr,
 			comboStrategy: getActiveAdapterStrategy(requiredCapabilities, settings),
 			settings,
 			comboCfg: {},
 			request,
+			signal: effectiveSignal,
 			sessionId: null,
 			lastServed,
 		})
@@ -299,7 +305,7 @@ export async function handleChat(
 		apiKey,
 		contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null,
 		null,
-		{ settings, clientFormat },
+		{ settings, clientFormat, signal: effectiveSignal },
 	)
 }
 
@@ -317,8 +323,10 @@ async function handleSingleModelChat(
 	resolved?: {
 		settings?: Record<string, any>
 		clientFormat?: ReturnType<typeof detectFormatByEndpoint> | null
+		signal?: AbortSignal
 	},
 ): Promise<Response> {
+	const effectiveSignal = resolved?.signal ?? request?.signal
 	const clientFormat =
 		resolved?.clientFormat !== undefined
 			? resolved.clientFormat
@@ -327,7 +335,7 @@ async function handleSingleModelChat(
 				: null
 	const responses = createErrorResponses(clientFormat)
 
-	if (request?.signal?.aborted) return abortedResponse()
+	if (effectiveSignal?.aborted) return abortedResponse()
 
 	const target = await resolveModelTarget(modelStr)
 
@@ -339,6 +347,7 @@ async function handleSingleModelChat(
 			request,
 			apiKey,
 			responses,
+			signal: effectiveSignal,
 		})
 	}
 	if (target.kind === "unresolvable") {
@@ -387,6 +396,7 @@ async function handleSingleModelChat(
 		chatSettings,
 		clientRawRequest,
 		request,
+		signal: effectiveSignal,
 		apiKey,
 		userAgent,
 		onServe,
@@ -405,7 +415,8 @@ async function runAccountFallbackLoop(
 	state: FallbackState,
 	attempt: Omit<AccountAttemptContext, "loop">,
 ): Promise<Response> {
-	const { provider, model, request } = attempt
+	const { provider, model, request, signal } = attempt
+	const effectiveSignal = signal ?? request?.signal
 	const loop: AccountFallbackLoop = {
 		state,
 		rotatePastFailure: (failure) => {
@@ -415,7 +426,7 @@ async function runAccountFallbackLoop(
 	}
 
 	while (true) {
-		if (request?.signal?.aborted) {
+		if (effectiveSignal?.aborted) {
 			log.warn("CHAT", `Client disconnected before account fallback for ${provider}/${model}`)
 			return state.responses.abortResponse()
 		}
@@ -463,11 +474,13 @@ async function runNestedCombo(
 		request,
 		apiKey,
 		responses,
+		signal,
 	}: {
 		clientRawRequest: any
 		request: Request | null
 		apiKey: string | null
 		responses: ReturnType<typeof createErrorResponses>
+		signal?: AbortSignal
 	},
 ): Promise<Response> {
 	await applyEntryStudioPrompt(body, modelStr, comboEntryName)
@@ -491,14 +504,16 @@ async function runNestedCombo(
 	// Fusion members keep the pre-adapter panel; the caller drops tools/tool_choice
 	// from the raw request for panel legs so a judge's tools never leak into them.
 	const handlePanelMember = (b, m) =>
-		handleSingleModelChat(b, m, clientRawRequest, request, apiKey, modelStr)
+		handleSingleModelChat(b, m, clientRawRequest, request, apiKey, modelStr, null, { signal })
 	const handleFusionMember = (b, m, isPanel) => {
 		let cleanRawReq = clientRawRequest
 		if (isPanel && clientRawRequest) {
 			const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {}
 			cleanRawReq = { ...clientRawRequest, body: cleanBody }
 		}
-		return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, comboEntryName)
+		return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, comboEntryName, null, {
+			signal,
+		})
 	}
 
 	return dispatchCombo({
@@ -513,6 +528,7 @@ async function runNestedCombo(
 		settings: chatSettings,
 		comboCfg,
 		request,
+		signal,
 		sessionId: nestedSessionId,
 		withEmptyReporter: false,
 	})

@@ -10,6 +10,7 @@ import {
 	parseLogLine,
 	SYSTEM_GROUP_ID,
 } from "@/shared/utils/consoleLogGroups"
+import { createResilientEventSource } from "@/shared/utils/resilientEventSource"
 import Icon from "../../../../shared/components/Icon"
 
 type BadgeVariant = "default" | "error" | "primary" | "success" | "warning" | "info"
@@ -124,36 +125,36 @@ export default function LogsClient({ initialTab = "errors" }) {
 
 	/* Connect to SSE Console Stream */
 	useEffect(() => {
-		const es = new EventSource("/api/translator/console-logs/stream")
-		es.onopen = () => setConsoleConnected(true)
-		es.onmessage = (e) => {
-			try {
-				const msg = JSON.parse(e.data)
-				if (msg.type === "init") {
-					setConsoleLogs(msg.logs.slice(-CONSOLE_LOG_CONFIG.maxLines))
-				} else if (msg.type === "line") {
-					setConsoleLogs((prev) => {
-						const next = [...prev, msg.line]
-						return next.length > CONSOLE_LOG_CONFIG.maxLines
-							? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
-							: next
-					})
-				} else if (msg.type === "lines") {
-					setConsoleLogs((prev) => {
-						const next = [...prev, ...msg.lines]
-						return next.length > CONSOLE_LOG_CONFIG.maxLines
-							? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
-							: next
-					})
-				} else if (msg.type === "clear") {
-					setConsoleLogs([])
+		const handle = createResilientEventSource("/api/translator/console-logs/stream", {
+			onStateChange: (isConnected) => setConsoleConnected(isConnected),
+			onMessage: (e) => {
+				try {
+					const msg = JSON.parse(e.data)
+					if (msg.type === "init") {
+						setConsoleLogs(msg.logs.slice(-CONSOLE_LOG_CONFIG.maxLines))
+					} else if (msg.type === "line") {
+						setConsoleLogs((prev) => {
+							const next = [...prev, msg.line]
+							return next.length > CONSOLE_LOG_CONFIG.maxLines
+								? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
+								: next
+						})
+					} else if (msg.type === "lines") {
+						setConsoleLogs((prev) => {
+							const next = [...prev, ...msg.lines]
+							return next.length > CONSOLE_LOG_CONFIG.maxLines
+								? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
+								: next
+						})
+					} else if (msg.type === "clear") {
+						setConsoleLogs([])
+					}
+				} catch {
+					/* fail open */
 				}
-			} catch {
-				/* fail open */
-			}
-		}
-		es.onerror = () => setConsoleConnected(false)
-		return () => es.close()
+			},
+		})
+		return () => handle.close()
 	}, [])
 
 	/* Auto-scroll console */

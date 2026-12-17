@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AI_PROVIDERS, FREE_PROVIDERS } from "@/shared/constants/providers"
 import type { UsageCounters } from "@/shared/types/domain"
+import { createResilientEventSource } from "@/shared/utils/resilientEventSource"
 
 /** One group produced by `groupDataByKey`: a key plus its rows. */
 interface UsageGroup {
@@ -680,37 +681,36 @@ export default function UsageStats({
 	useEffect(() => {
 		if (esRef.current) esRef.current.close()
 
-		const es = new EventSource(`/api/usage/stream?period=${period}`)
-		esRef.current = es
-
-		es.onmessage = (e) => {
-			try {
-				const data = JSON.parse(e.data)
-				setStats((prev) => {
-					if (!prev) return data
+		const handle = createResilientEventSource(`/api/usage/stream?period=${period}`, {
+			onMessage: (e) => {
+				try {
+					const data = JSON.parse(e.data)
+					setStats((prev) => {
+						if (!prev) return data
+						if (data._type === "full") {
+							return { ...data }
+						}
+						return {
+							...prev,
+							activeRequests: data.activeRequests,
+							recentRequests: data.recentRequests,
+							errorProvider: data.errorProvider,
+							pending: data.pending,
+						}
+					})
 					if (data._type === "full") {
-						return { ...data }
+						setChartUpdateKey((k) => k + 1)
 					}
-					return {
-						...prev,
-						activeRequests: data.activeRequests,
-						recentRequests: data.recentRequests,
-						errorProvider: data.errorProvider,
-						pending: data.pending,
-					}
-				})
-				if (data._type === "full") {
-					setChartUpdateKey((k) => k + 1)
+					if (hasLoadedStats.current) setLoading(false)
+				} catch (err) {
+					console.error("[SSE CLIENT] parse error:", err)
 				}
-				if (hasLoadedStats.current) setLoading(false)
-			} catch (err) {
-				console.error("[SSE CLIENT] parse error:", err)
-			}
-		}
+			},
+			onError: () => setLoading(false),
+		})
+		esRef.current = handle
 
-		es.onerror = () => setLoading(false)
-
-		return () => es.close()
+		return () => handle.close()
 	}, [period])
 
 	const toggleSort = useCallback(

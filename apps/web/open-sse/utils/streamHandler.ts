@@ -1,8 +1,17 @@
 // Stream handler with disconnect detection - shared for all providers
-import { MAX_STREAM_BYTES_PER_REQUEST, STREAM_STALL_TIMEOUT_MS } from "../config/runtimeConfig.ts"
+import {
+	MAX_STREAM_BYTES_PER_REQUEST,
+	STREAM_CLIENT_WRITE_TIMEOUT_MS,
+	STREAM_HEARTBEAT_INTERVAL_MS,
+	STREAM_STALL_TIMEOUT_MS,
+} from "../config/runtimeConfig.ts"
 import { dbg, isDebugEnabled } from "./debugLog.ts"
+import { SSE_KEEPALIVE_COMMENT } from "./sseConstants.ts"
 import { createStallWatchdog } from "./streamStall.ts"
 import { formatClockTime } from "./timeFormat.ts"
+
+const sharedEncoder = new TextEncoder()
+const DEFAULT_HEARTBEAT_BYTES = sharedEncoder.encode(SSE_KEEPALIVE_COMMENT)
 
 export const MAX_TOTAL_STREAM_BYTES = MAX_STREAM_BYTES_PER_REQUEST || 100 * 1024 * 1024 // 100MB default
 const _STALL_CHECK_INTERVAL_MS = 1000 // Check stall every second
@@ -314,10 +323,20 @@ function buildClosedTerminalStream(
  * @param {function} [onAbortTerminal] - Receives a human-readable abort
  * message and returns terminal SSE bytes to emit downstream.
  */
+export interface DisconnectAwareStreamOptions {
+	/** Interval between idle SSE keepalive comments (0 disables). */
+	heartbeatIntervalMs?: number
+	/** Custom keepalive bytes (defaults to `: keepalive\n\n`). */
+	heartbeatBytes?: Uint8Array
+	/** Max duration a backpressured client socket may stall before disconnect (0 disables). */
+	clientWriteTimeoutMs?: number
+}
+
 export function createDisconnectAwareStream(
 	transformStream,
 	streamController,
 	onAbortTerminal = null,
+	options: DisconnectAwareStreamOptions = {},
 ) {
 	const readable = transformStream?.readable || transformStream
 	const writer = transformStream?.writable?.getWriter?.() || null
@@ -326,9 +345,76 @@ export function createDisconnectAwareStream(
 	const modelName = streamController?.model || "unknown"
 	const terminalEmitted = { done: false }
 
+	const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 0
+	const heartbeatBytes = options.heartbeatBytes ?? DEFAULT_HEARTBEAT_BYTES
+	const clientWriteTimeoutMs = options.clientWriteTimeoutMs ?? STREAM_CLIENT_WRITE_TIMEOUT_MS
+
+	let lastEmitAt = Date.now()
+	let backpressureSince: number | null = null
+	let streamClosed = false
+	let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+
+	const stopHeartbeat = () => {
+		streamClosed = true
+		if (heartbeatTimer) {
+			clearInterval(heartbeatTimer)
+			heartbeatTimer = null
+		}
+	}
+
 	return new ReadableStream({
+		start(controller) {
+			if (heartbeatIntervalMs > 0) {
+				const tickMs =
+					heartbeatIntervalMs < 5000
+						? heartbeatIntervalMs
+						: Math.max(10, Math.min(heartbeatIntervalMs, 5000))
+				heartbeatTimer = setInterval(() => {
+					if (streamClosed || !streamController.isConnected()) {
+						stopHeartbeat()
+						return
+					}
+					const desired = controller.desiredSize
+					if (desired !== null && desired <= 0) {
+						if (backpressureSince === null) backpressureSince = Date.now()
+						if (clientWriteTimeoutMs > 0 && Date.now() - backpressureSince >= clientWriteTimeoutMs) {
+							dbg(
+								"STREAM",
+								`client write stall timeout (${clientWriteTimeoutMs}ms) | provider=${providerName} | model=${modelName}`,
+							)
+							stopHeartbeat()
+							streamController.handleDisconnect("client_write_timeout")
+							streamController.abort?.()
+							releaseStreamEnds(reader, writer)
+							try {
+								controller.close()
+							} catch {
+								/* already closed or cancelled */
+							}
+						}
+						return
+					}
+					backpressureSince = null
+					if (Date.now() - lastEmitAt >= heartbeatIntervalMs) {
+						try {
+							controller.enqueue(heartbeatBytes)
+							lastEmitAt = Date.now()
+						} catch {
+							stopHeartbeat()
+							streamController.handleDisconnect("client_write_failed")
+							releaseStreamEnds(reader, writer)
+						}
+					}
+				}, tickMs)
+				if (typeof heartbeatTimer === "object" && typeof heartbeatTimer.unref === "function") {
+					heartbeatTimer.unref()
+				}
+			}
+		},
+
 		async pull(controller) {
 			if (!streamController.isConnected()) {
+				stopHeartbeat()
 				dbg(
 					"STREAM",
 					`pull skipped | disconnected=true | provider=${providerName} | model=${modelName}`,
@@ -348,6 +434,7 @@ export function createDisconnectAwareStream(
 				const { done, value } = await reader.read()
 
 				if (done) {
+					stopHeartbeat()
 					dbg("STREAM", `transform reader done | provider=${providerName} | model=${modelName}`)
 					try {
 						reader.releaseLock()
@@ -358,8 +445,11 @@ export function createDisconnectAwareStream(
 					controller.close()
 					return
 				}
+				lastEmitAt = Date.now()
+				backpressureSince = null
 				controller.enqueue(value)
 			} catch (error) {
+				stopHeartbeat()
 				const wasConnected = streamController.isConnected()
 				const msg0 = error?.message || ""
 				const { isNetworkClose, isControllerClosed, shouldError } = classifyStreamError(error, {
@@ -393,6 +483,7 @@ export function createDisconnectAwareStream(
 		},
 
 		cancel(reason) {
+			stopHeartbeat()
 			dbg(
 				"STREAM",
 				`cancelled | provider=${providerName} | model=${modelName} | reason=${String(reason || "cancelled")}`,
@@ -465,6 +556,7 @@ export function pipeWithDisconnect(
 	streamController,
 	onAbortTerminal: AbortTerminalBuilder | null = null,
 	stallTimeoutMs = STREAM_STALL_TIMEOUT_MS,
+	options: { heartbeatIntervalMs?: number; clientWriteTimeoutMs?: number } = {},
 ) {
 	const tag = "STREAM"
 
@@ -523,5 +615,9 @@ export function pipeWithDisconnect(
 		transformedBody,
 		terminate,
 		onAbortTerminal ? () => onAbortTerminal(abortReason()) : null,
+		{
+			heartbeatIntervalMs: options.heartbeatIntervalMs ?? STREAM_HEARTBEAT_INTERVAL_MS,
+			clientWriteTimeoutMs: options.clientWriteTimeoutMs ?? STREAM_CLIENT_WRITE_TIMEOUT_MS,
+		},
 	)
 }

@@ -1,6 +1,10 @@
 import { saveRequestDetail } from "@/lib/usageDb"
 import { PROVIDERS } from "../../config/providers.ts"
-import { HTTP_STATUS, STREAM_STALL_TIMEOUT_MS } from "../../config/runtimeConfig.ts"
+import {
+	HTTP_STATUS,
+	STREAM_HEARTBEAT_INTERVAL_MS,
+	STREAM_STALL_TIMEOUT_MS,
+} from "../../config/runtimeConfig.ts"
 import { tapStreamForCache } from "../../rtk/cacheTap.ts"
 import { bridgeTextToolCalls } from "../../translator/concerns/streamToolBridge.ts"
 import { FORMATS } from "../../translator/formats.ts"
@@ -195,6 +199,7 @@ export async function handleStreamingResponse({
 			streamController,
 			onAbortTerminal,
 			stallTimeoutMs,
+			{ heartbeatIntervalMs: sourceFormat === FORMATS.OLLAMA ? 0 : STREAM_HEARTBEAT_INTERVAL_MS },
 		)
 	} catch (error) {
 		const safeMsg = sanitizeErrorMessage(error?.message || "Stream processing failed")

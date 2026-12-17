@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Button, Card, PageShell } from "@/shared/components"
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config"
+import { createResilientEventSource } from "@/shared/utils/resilientEventSource"
 import Icon from "../../../../shared/components/Icon"
 
 function colorLine(line, index) {
@@ -37,36 +38,33 @@ export default function ConsoleLogClient() {
 	}
 
 	useEffect(() => {
-		const es = new EventSource("/api/translator/console-logs/stream")
+		const handle = createResilientEventSource("/api/translator/console-logs/stream", {
+			onStateChange: (isConnected) => setConnected(isConnected),
+			onMessage: (e) => {
+				const msg = JSON.parse(e.data)
+				if (msg.type === "init") {
+					setLogs(msg.logs.slice(-CONSOLE_LOG_CONFIG.maxLines))
+				} else if (msg.type === "line") {
+					setLogs((prev) => {
+						const next = [...prev, msg.line]
+						return next.length > CONSOLE_LOG_CONFIG.maxLines
+							? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
+							: next
+					})
+				} else if (msg.type === "lines") {
+					setLogs((prev) => {
+						const next = [...prev, ...msg.lines]
+						return next.length > CONSOLE_LOG_CONFIG.maxLines
+							? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
+							: next
+					})
+				} else if (msg.type === "clear") {
+					setLogs([])
+				}
+			},
+		})
 
-		es.onopen = () => setConnected(true)
-
-		es.onmessage = (e) => {
-			const msg = JSON.parse(e.data)
-			if (msg.type === "init") {
-				setLogs(msg.logs.slice(-CONSOLE_LOG_CONFIG.maxLines))
-			} else if (msg.type === "line") {
-				setLogs((prev) => {
-					const next = [...prev, msg.line]
-					return next.length > CONSOLE_LOG_CONFIG.maxLines
-						? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
-						: next
-				})
-			} else if (msg.type === "lines") {
-				setLogs((prev) => {
-					const next = [...prev, ...msg.lines]
-					return next.length > CONSOLE_LOG_CONFIG.maxLines
-						? next.slice(-CONSOLE_LOG_CONFIG.maxLines)
-						: next
-				})
-			} else if (msg.type === "clear") {
-				setLogs([])
-			}
-		}
-
-		es.onerror = () => setConnected(false)
-
-		return () => es.close()
+		return () => handle.close()
 	}, [])
 
 	// Auto-scroll to bottom on new logs

@@ -40,6 +40,10 @@ export interface StreamChatCompletionOptions {
 	maxTokens?: number
 	stream?: boolean
 	endpoint?: string
+	resumable?: boolean
+	readTimeoutMs?: number
+	maxReconnectAttempts?: number
+	reconnectBaseDelayMs?: number
 }
 
 /** Aggregated result of one streamed chat request. */
@@ -76,10 +80,15 @@ export async function streamChatCompletion({
 	maxTokens,
 	stream = true,
 	endpoint = "/v1/chat/completions",
+	resumable = true,
+	readTimeoutMs = 35_000,
+	maxReconnectAttempts = 5,
+	reconnectBaseDelayMs = 1_000,
 }: StreamChatCompletionOptions): Promise<StreamChatCompletionResult> {
 	const started = Date.now()
 	const headers: Record<string, string> = { "Content-Type": "application/json" }
 	if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+	if (stream && resumable) headers["X-9Router-Stream-Resume"] = "1"
 
 	const body: Record<string, unknown> & { stream?: boolean } = {
 		model,
@@ -116,7 +125,67 @@ export async function streamChatCompletion({
 		}
 	}
 
-	const reader = res.body.getReader()
+	const streamId = res.headers?.get?.("x-9router-stream-id") || null
+	let lastEventId = 0
+
+	const buildStreamResumeUrl = (id: string) => {
+		if (/^https?:\/\//i.test(endpoint)) {
+			return new URL(`/v1/streams/${id}`, endpoint).toString()
+		}
+		return `/v1/streams/${id}`
+	}
+
+	const cancelRemoteStream = (id: string) => {
+		const deleteHeaders: Record<string, string> = {}
+		if (apiKey) deleteHeaders.Authorization = `Bearer ${apiKey}`
+		fetch(buildStreamResumeUrl(id), { method: "DELETE", headers: deleteHeaders }).catch(() => {})
+	}
+
+	const waitReconnectDelay = (ms: number) =>
+		new Promise<void>((resolve, reject) => {
+			if (signal?.aborted) {
+				const err = new Error("Aborted")
+				err.name = "AbortError"
+				reject(err)
+				return
+			}
+			let timer: ReturnType<typeof setTimeout> | null = null
+			const done = () => {
+				if (timer) clearTimeout(timer)
+				signal?.removeEventListener("abort", onAbort)
+				if (typeof window !== "undefined") window.removeEventListener("online", done)
+				resolve()
+			}
+			const onAbort = () => {
+				if (timer) clearTimeout(timer)
+				if (typeof window !== "undefined") window.removeEventListener("online", done)
+				const err = new Error("Aborted")
+				err.name = "AbortError"
+				reject(err)
+			}
+			timer = setTimeout(done, ms)
+			signal?.addEventListener("abort", onAbort, { once: true })
+			if (typeof window !== "undefined") window.addEventListener("online", done, { once: true })
+		})
+
+	const readWithTimeout = async (activeReader: ReadableStreamDefaultReader<Uint8Array>) => {
+		if (!readTimeoutMs || readTimeoutMs <= 0) return activeReader.read()
+		let timer: ReturnType<typeof setTimeout> | null = null
+		try {
+			return await Promise.race([
+				activeReader.read(),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => {
+						reject(new Error(`Stream read inactivity timeout after ${readTimeoutMs}ms`))
+					}, readTimeoutMs)
+				}),
+			])
+		} finally {
+			if (timer) clearTimeout(timer)
+		}
+	}
+
+	let reader = res.body.getReader()
 	const decoder = new TextDecoder()
 	let buffer = ""
 	let text = ""
@@ -133,6 +202,11 @@ export async function streamChatCompletion({
 
 	const processLine = (rawLine: string): boolean => {
 		const line = rawLine.trim()
+		if (line.startsWith("id:")) {
+			const seq = Number.parseInt(line.slice(3).trim(), 10)
+			if (Number.isSafeInteger(seq) && seq > lastEventId) lastEventId = seq
+			return false
+		}
 		if (!line.startsWith("data:")) return false
 		const payload = line.slice(5).trim()
 		if (payload === "[DONE]") return true
@@ -167,21 +241,60 @@ export async function streamChatCompletion({
 		return false
 	}
 
+	let reconnectAttempts = 0
+	const onSignalAbort = () => {
+		if (streamId) cancelRemoteStream(streamId)
+	}
+	signal?.addEventListener("abort", onSignalAbort, { once: true })
+
 	try {
 		let streamDone = false
 		while (!streamDone) {
-			const { done, value } = await reader.read()
-			if (done) break
-			buffer += decoder.decode(value, { stream: true })
-			let nl = buffer.indexOf("\n")
-			while (nl !== -1) {
-				const line = buffer.slice(0, nl)
-				buffer = buffer.slice(nl + 1)
-				if (processLine(line)) {
-					streamDone = true
-					break
+			try {
+				const { done, value } = await readWithTimeout(reader)
+				if (done) break
+				reconnectAttempts = 0
+				buffer += decoder.decode(value, { stream: true })
+				let nl = buffer.indexOf("\n")
+				while (nl !== -1) {
+					const line = buffer.slice(0, nl)
+					buffer = buffer.slice(nl + 1)
+					if (processLine(line)) {
+						streamDone = true
+						break
+					}
+					nl = buffer.indexOf("\n")
 				}
-				nl = buffer.indexOf("\n")
+			} catch (readErr) {
+				if (signal?.aborted || (readErr as Error)?.name === "AbortError") throw readErr
+				if (!streamId || reconnectAttempts >= maxReconnectAttempts) throw readErr
+
+				await reader.cancel().catch(() => {})
+				const delay = Math.min(10_000, reconnectBaseDelayMs * 2 ** reconnectAttempts)
+				reconnectAttempts++
+				await waitReconnectDelay(delay)
+
+				const resumeHeaders: Record<string, string> = {
+					Accept: "text/event-stream",
+					"Last-Event-ID": String(lastEventId),
+				}
+				if (apiKey) resumeHeaders.Authorization = `Bearer ${apiKey}`
+				const resumeRes = await fetch(buildStreamResumeUrl(streamId), {
+					method: "GET",
+					headers: resumeHeaders,
+					signal,
+				})
+				if (!resumeRes.ok || !resumeRes.body) {
+					const bad = await resumeRes.json().catch(() => ({}))
+					throw buildError(
+						formatGatewayError(
+							bad?.error || bad?.message || `Stream resume failed (${resumeRes.status})`,
+						),
+						resumeRes.status,
+					)
+				}
+				buffer = ""
+				reader = resumeRes.body.getReader()
 			}
 		}
 		if (!streamDone) {
@@ -191,6 +304,7 @@ export async function streamChatCompletion({
 			}
 		}
 	} finally {
+		signal?.removeEventListener("abort", onSignalAbort)
 		await reader.cancel().catch(() => {})
 	}
 

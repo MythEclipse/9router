@@ -25,6 +25,12 @@ export async function GET(request) {
 
 	const stream = new ReadableStream({
 		start(controller) {
+			try {
+				controller.enqueue(encoder.encode("retry: 3000\n\n"))
+			} catch {
+				cleanup()
+				return
+			}
 			// Send all buffered logs immediately on connect
 			const buffered = getConsoleLogs()
 			if (buffered.length > 0) {
@@ -66,18 +72,18 @@ export async function GET(request) {
 			emitter.on("lines", state.sendLines)
 			emitter.on("clear", state.sendClear)
 
-			// Keepalive ping every 25s
+			// Keepalive heartbeat every 15s so browser watchdog detects silent drops
 			state.keepalive = setInterval(() => {
 				if (state.closed) {
 					clearInterval(state.keepalive)
 					return
 				}
 				try {
-					controller.enqueue(encoder.encode(": ping\n\n"))
+					controller.enqueue(encoder.encode("event: heartbeat\ndata: {}\n\n"))
 				} catch {
 					cleanup()
 				}
-			}, 25000)
+			}, 15000)
 		},
 
 		cancel() {

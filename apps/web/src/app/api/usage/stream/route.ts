@@ -31,8 +31,28 @@ export async function GET(request) {
 
 	const state = { closed: false, keepalive: null, send: null, sendPending: null, cachedStats: null }
 
+	const cleanup = () => {
+		if (state.closed) return
+		state.closed = true
+		if (state.send) statsEmitter.off("update", state.send)
+		if (state.sendPending) statsEmitter.off("pending", state.sendPending)
+		if (state.keepalive) {
+			clearInterval(state.keepalive)
+			state.keepalive = null
+		}
+	}
+
+	request.signal?.addEventListener?.("abort", cleanup, { once: true })
+
 	const stream = new ReadableStream({
 		async start(controller) {
+			try {
+				controller.enqueue(encoder.encode("retry: 3000\n\n"))
+			} catch {
+				cleanup()
+				return
+			}
+
 			state.send = async () => {
 				if (state.closed) return
 				try {
@@ -57,10 +77,7 @@ export async function GET(request) {
 					state.cachedStats = stats
 					controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...stats, _type: "full" })}\n\n`))
 				} catch {
-					state.closed = true
-					statsEmitter.off("update", state.send)
-					statsEmitter.off("pending", state.sendPending)
-					clearInterval(state.keepalive)
+					cleanup()
 				}
 			}
 
@@ -80,10 +97,7 @@ export async function GET(request) {
 					}
 					controller.enqueue(encoder.encode(`data: ${JSON.stringify(stats)}\n\n`))
 				} catch {
-					state.closed = true
-					statsEmitter.off("update", state.send)
-					statsEmitter.off("pending", state.sendPending)
-					clearInterval(state.keepalive)
+					cleanup()
 				}
 			}
 
@@ -99,27 +113,24 @@ export async function GET(request) {
 					return
 				}
 				try {
-					controller.enqueue(encoder.encode(": ping\n\n"))
+					controller.enqueue(encoder.encode("event: heartbeat\ndata: {}\n\n"))
 				} catch {
-					state.closed = true
-					clearInterval(state.keepalive)
+					cleanup()
 				}
-			}, 25000)
+			}, 15000)
 		},
 
 		cancel() {
-			state.closed = true
-			statsEmitter.off("update", state.send)
-			statsEmitter.off("pending", state.sendPending)
-			clearInterval(state.keepalive)
+			cleanup()
 		},
 	})
 
 	return new Response(stream, {
 		headers: {
 			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-cache",
+			"Cache-Control": "no-cache, no-transform",
 			Connection: "keep-alive",
+			"X-Accel-Buffering": "no",
 		},
 	})
 }

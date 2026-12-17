@@ -59,6 +59,24 @@ const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "
 // before any route handler, so it has to speak the caller's protocol too.
 const CLAUDE_API_PREFIXES = ["/v1/messages", "/v1beta/messages", "/api/v1/messages"]
 
+function isStreamResumePath(pathname: string): boolean {
+	return /^\/(?:api\/)?v1\/streams\/[^/]+$/.test(pathname)
+}
+
+function isEndpointAllowedForLlm(
+	allowedEndpoints: readonly string[] | null | undefined,
+	pathname: string,
+	endpointKind: ReturnType<typeof classifyApiKeyEndpoint>,
+): boolean {
+	if (isStreamResumePath(pathname)) {
+		return (
+			isApiKeyEndpointAllowed(allowedEndpoints, "chat") ||
+			isApiKeyEndpointAllowed(allowedEndpoints, "responses")
+		)
+	}
+	return isApiKeyEndpointAllowed(allowedEndpoints, endpointKind)
+}
+
 function llmApiAuthErrorBody(pathname, message, status = 401) {
 	const clientFormat = CLAUDE_API_PREFIXES.some((p) => pathname.startsWith(p))
 		? FORMATS.CLAUDE
@@ -324,10 +342,11 @@ export async function proxy(request) {
 		const endpointKind = classifyApiKeyEndpoint(pathname)
 		if (
 			apiKeySession &&
-			!isApiKeyEndpointAllowed(
+			!isEndpointAllowedForLlm(
 				Array.isArray(apiKeySession.session.allowedEndpoints)
 					? apiKeySession.session.allowedEndpoints
 					: [],
+				pathname,
 				endpointKind,
 			)
 		) {
@@ -340,7 +359,7 @@ export async function proxy(request) {
 		const clientKey = extractApiKey(request)
 		if (clientKey) {
 			const keyRecord = await getApiKeyByKey(clientKey)
-			if (keyRecord && !isApiKeyEndpointAllowed(keyRecord.allowedEndpoints, endpointKind)) {
+			if (keyRecord && !isEndpointAllowedForLlm(keyRecord.allowedEndpoints, pathname, endpointKind)) {
 				return NextResponse.json(
 					llmApiAuthErrorBody(pathname, "API key is not allowed to use this endpoint", 403),
 					{ status: 403 },

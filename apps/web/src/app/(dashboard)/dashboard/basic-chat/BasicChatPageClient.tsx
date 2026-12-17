@@ -713,6 +713,7 @@ export default function BasicChatPageClient() {
 				headers: {
 					"Content-Type": "application/json",
 					Accept: "text/event-stream",
+					"X-9Router-Stream-Resume": "1",
 				},
 				body: JSON.stringify({
 					model: model.requestModel || model.id,
@@ -729,7 +730,7 @@ export default function BasicChatPageClient() {
 				)
 			}
 
-			const reader = response.body?.getReader()
+			let reader = response.body?.getReader()
 			if (!reader) {
 				const data = await response.json().catch(() => ({}))
 				const fallbackText = textValue(
@@ -754,9 +755,16 @@ export default function BasicChatPageClient() {
 			const decoder = new TextDecoder()
 			let buffer = ""
 			let assistantText = ""
+			const streamId = response.headers?.get?.("x-9router-stream-id") || null
+			let lastEventId = 0
 
 			const processLine = (line: string) => {
 				const trimmed = line.trim()
+				if (trimmed.startsWith("id:")) {
+					const seq = Number.parseInt(trimmed.slice(3).trim(), 10)
+					if (Number.isSafeInteger(seq) && seq > lastEventId) lastEventId = seq
+					return
+				}
 				if (!trimmed.startsWith("data:")) return
 				const payload = trimmed.slice(5).trim()
 				if (!payload || payload === "[DONE]") return
@@ -780,17 +788,62 @@ export default function BasicChatPageClient() {
 				}
 			}
 
+			const readWithTimeout = async (activeReader: ReadableStreamDefaultReader<Uint8Array>) => {
+				let timer: ReturnType<typeof setTimeout> | null = null
+				try {
+					return await Promise.race([
+						activeReader.read(),
+						new Promise<never>((_, reject) => {
+							timer = setTimeout(() => reject(new Error("Stream read inactivity timeout")), 35_000)
+						}),
+					])
+				} finally {
+					if (timer) clearTimeout(timer)
+				}
+			}
+
+			const onAbort = () => {
+				if (streamId) {
+					fetch(`/v1/streams/${streamId}`, { method: "DELETE" }).catch(() => {})
+				}
+			}
+			abortRef.current.signal.addEventListener("abort", onAbort, { once: true })
+
+			let reconnectAttempts = 0
 			try {
 				while (true) {
-					const { value, done } = await reader.read()
-					if (done) break
+					try {
+						const { value, done } = await readWithTimeout(reader)
+						if (done) break
+						reconnectAttempts = 0
 
-					buffer += decoder.decode(value, { stream: true })
-					const lines = buffer.split(/\r?\n/)
-					buffer = lines.pop() || ""
+						buffer += decoder.decode(value, { stream: true })
+						const lines = buffer.split(/\r?\n/)
+						buffer = lines.pop() || ""
 
-					for (const line of lines) {
-						processLine(line)
+						for (const line of lines) {
+							processLine(line)
+						}
+					} catch (readErr) {
+						if (abortRef.current?.signal?.aborted || (readErr as Error)?.name === "AbortError") {
+							throw readErr
+						}
+						if (!streamId || reconnectAttempts >= 5) throw readErr
+						await reader.cancel().catch(() => {})
+						const delay = Math.min(10_000, 1000 * 2 ** reconnectAttempts)
+						reconnectAttempts++
+						await new Promise((resolve) => setTimeout(resolve, delay))
+						const resumeRes = await fetch(`/v1/streams/${streamId}`, {
+							method: "GET",
+							headers: {
+								Accept: "text/event-stream",
+								"Last-Event-ID": String(lastEventId),
+							},
+							signal: abortRef.current.signal,
+						})
+						if (!resumeRes.ok || !resumeRes.body) throw readErr
+						buffer = ""
+						reader = resumeRes.body.getReader()
 					}
 				}
 				buffer += decoder.decode()
@@ -798,6 +851,7 @@ export default function BasicChatPageClient() {
 					processLine(buffer)
 				}
 			} finally {
+				abortRef.current?.signal?.removeEventListener("abort", onAbort)
 				await reader.cancel().catch(() => {})
 			}
 

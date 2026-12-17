@@ -42,6 +42,13 @@ function envMs(name, def) {
 	return Number.isFinite(n) && n > 0 ? n : def
 }
 
+function envNonNegativeMs(name, def) {
+	const raw = process.env[name]
+	if (raw == null || raw === "") return def
+	const n = parseInt(raw, 10)
+	return Number.isFinite(n) && n >= 0 ? n : def
+}
+
 function envUrl(name, def) {
 	const raw = process.env[name]?.trim()
 	return raw || def
@@ -57,6 +64,35 @@ export const STREAM_STALL_TIMEOUT_MS = envMs("STREAM_STALL_TIMEOUT_MS", 360 * 10
 
 // Time-to-first-token timeout (prompt prefill). Env: STREAM_FIRST_CHUNK_TIMEOUT_MS.
 export const STREAM_FIRST_CHUNK_TIMEOUT_MS = envMs("STREAM_FIRST_CHUNK_TIMEOUT_MS", 200 * 1000)
+
+// Periodic SSE keepalive comment interval for client-facing streams (0 disables).
+export const STREAM_HEARTBEAT_INTERVAL_MS = envNonNegativeMs(
+	"STREAM_HEARTBEAT_INTERVAL_MS",
+	15 * 1000,
+)
+
+// Backpressure stall timeout when a client socket stops draining (0 disables).
+export const STREAM_CLIENT_WRITE_TIMEOUT_MS = envNonNegativeMs(
+	"STREAM_CLIENT_WRITE_TIMEOUT_MS",
+	60 * 1000,
+)
+
+// Grace period to keep upstream generation alive after a resumable client disconnects (0 disables).
+export const STREAM_DISCONNECT_GRACE_MS = envNonNegativeMs("STREAM_DISCONNECT_GRACE_MS", 30 * 1000)
+
+// How long a completed resumable stream buffer stays available for Last-Event-ID replay.
+export const STREAM_RESUME_TTL_MS = envMs("STREAM_RESUME_TTL_MS", 60 * 1000)
+
+// Maximum concurrent resumable stream sessions retained in memory.
+export const STREAM_RESUME_MAX_SESSIONS = envMs("STREAM_RESUME_MAX_SESSIONS", 100)
+
+// Opt-in flag to make all /v1 streaming responses resumable even without X-9Router-Stream-Resume.
+export function isAlwaysResumableStreamEnabled() {
+	const raw = String(process.env.STREAM_RESUME_ALWAYS ?? "")
+		.trim()
+		.toLowerCase()
+	return raw === "1" || raw === "true" || raw === "yes" || raw === "on"
+}
 
 // Combo empty-content failover: how long a 2xx stream may be held while waiting for its first
 // content-bearing frame before committing to that model (fail-open on expiry).
@@ -188,6 +224,12 @@ export const MAX_STREAM_BYTES_PER_REQUEST = envBytes(
 	"MAX_STREAM_BYTES_PER_REQUEST",
 	100 * 1024 * 1024,
 ) // 100MB default
+
+// Maximum buffered bytes per resumable stream session (2MB default).
+export const STREAM_RESUME_MAX_BYTES_PER_SESSION = envBytes(
+	"STREAM_RESUME_MAX_BYTES_PER_SESSION",
+	2 * 1024 * 1024,
+)
 
 // Maximum JSON body size for non-streaming responses
 export const MAX_JSON_BODY_SIZE = envBytes("MAX_JSON_BODY_SIZE", 5 * 1024 * 1024) // 5MB default

@@ -487,6 +487,10 @@ http.createServer = (...args) => {
 			})
 	}
 	const server = origCreate(...rest, wrapped)
+	server.on("connection", (socket) => {
+		if (typeof socket.setNoDelay === "function") socket.setNoDelay(true)
+		if (typeof socket.setKeepAlive === "function") socket.setKeepAlive(true, 15000)
+	})
 	server.once("listening", () => {
 		startBackgroundTokenRefreshFromCustomServer()
 		startAutoBackupFromCustomServer()

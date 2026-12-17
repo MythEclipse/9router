@@ -73,6 +73,7 @@ export function dispatchCombo({
 	settings,
 	comboCfg,
 	request,
+	signal,
 	sessionId,
 	lastServed = null,
 	withEmptyReporter = true,
@@ -91,16 +92,18 @@ export function dispatchCombo({
 	settings: any
 	comboCfg: any
 	request?: Request | null
+	signal?: AbortSignal | null
 	sessionId?: string | null
 	lastServed?: { model?: string; connectionId?: string; provider?: string } | null
 	withEmptyReporter?: boolean
 }): Promise<Response> {
+	const effectiveSignal = signal ?? request?.signal
 	if (comboStrategy === "fusion") {
 		log.info("CHAT", `Combo "${comboName}" with ${comboModels.length} models (strategy: fusion)`)
 		return handleFusionChat({
 			body,
 			models: comboModels,
-			signal: request?.signal,
+			signal: effectiveSignal,
 			handleSingleModel,
 			log,
 			comboName,
@@ -117,7 +120,7 @@ export function dispatchCombo({
 	return handleComboChat({
 		body,
 		models,
-		signal: request?.signal,
+		signal: effectiveSignal,
 		handleSingleModel: withCapacityAdapterStripping(handleSingleModel, adapterAdded),
 		log,
 		comboName,

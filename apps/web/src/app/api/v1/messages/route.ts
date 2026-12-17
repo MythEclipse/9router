@@ -2,6 +2,7 @@ import { initTranslators } from "open-sse/translator/index"
 import { handleChat } from "@/sse/handlers/chat"
 import { withAdmission } from "@/sse/middleware/admission"
 import { withIdempotency } from "@/sse/middleware/idempotency"
+import { withResumableStream } from "@/sse/services/resumableStream"
 
 export const dynamic = "force-dynamic"
 
@@ -36,7 +37,9 @@ export async function OPTIONS() {
 export async function POST(request) {
 	await ensureInitialized()
 	// Idempotency first: a replayed answer must not take an admission slot at all.
-	return await withIdempotency(request, () =>
-		withAdmission(() => handleChat(request), request.signal),
+	return await withResumableStream(request, (signal) =>
+		withIdempotency(request, () =>
+			withAdmission(() => handleChat(request, null, { signal }), signal),
+		),
 	)
 }

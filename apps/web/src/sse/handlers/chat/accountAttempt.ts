@@ -54,6 +54,7 @@ export interface AccountAttemptContext {
 	chatSettings: any
 	clientRawRequest: any
 	request: Request | null
+	signal?: AbortSignal | null
 	apiKey: string | null
 	userAgent: string
 	/** Announced before serving, so a combo can charge an empty answer correctly. */
@@ -106,7 +107,7 @@ async function runChatCore(
 		// Grouped options: each group owns one concern. `normalizeChatCoreOptions`
 		// still folds a flat caller, but this call site is the one that must show
 		// the shape new code should use.
-		stream: { clientSignal: ctx.request?.signal },
+		stream: { clientSignal: ctx.signal ?? ctx.request?.signal },
 		client: {
 			requestedModel,
 			modelMultipliers: ctx.modelMultipliers,
