@@ -130,6 +130,18 @@ const PATTERN_THINKING = [
 		levels: ["low", "high", "max"],
 	},
 	{ provider: "ocz", pattern: "*deepseek-v4.1-flash-free*", levels: ["low", "high", "max"] },
+	// TokenRouter's deepseek-v4.1-flash-1214-free serves exactly none|low|high|max
+	// (400 "reasoning_effort must be one of: none, low, high, max" on medium/xhigh/minimal).
+	{
+		provider: "tokenrouter",
+		pattern: "*deepseek-v4.1-flash*",
+		levels: ["none", "low", "high", "max"],
+	},
+	{
+		provider: "tr",
+		pattern: "*deepseek-v4.1-flash*",
+		levels: ["none", "low", "high", "max"],
+	},
 	{ pattern: "*deepseek-v4.*", levels: ["none", "low", "medium", "high", "xhigh", "max"] },
 	// MiniMax Code (mcode) — adaptive effort via output_config.effort. M3.1
 	// always thinks (no none); M3 is switchable with none/high only, per the

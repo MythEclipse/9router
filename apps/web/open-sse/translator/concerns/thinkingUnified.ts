@@ -254,6 +254,30 @@ function toKimiReasoningEffort(cfg) {
 	return null
 }
 
+function normalizeTokenrouterLevel(level, supportedLevels) {
+	if (!level || level === "auto") return null
+	const normalized = level === "minimal" ? "low" : level === "ultra" ? "max" : level
+	if (supportedLevels?.length) {
+		if (supportedLevels.includes(normalized)) return normalized
+		if (normalized === "medium") {
+			if (supportedLevels.includes("high")) return "high"
+			if (supportedLevels.includes("low")) return "low"
+		}
+		if (normalized === "xhigh") {
+			if (supportedLevels.includes("max")) return "max"
+			if (supportedLevels.includes("high")) return "high"
+		}
+		if (normalized === "max") {
+			if (supportedLevels.includes("xhigh")) return "xhigh"
+			if (supportedLevels.includes("high")) return "high"
+		}
+		if (normalized === "low" && supportedLevels.includes("high")) return "high"
+		const fallback = supportedLevels.find((l) => l !== "none" && l !== "minimal")
+		return fallback || null
+	}
+	return normalized
+}
+
 const GEMINI_LEVEL_OUTPUT_FLOOR = {
 	minimal: 4096,
 	low: 8192,
@@ -541,11 +565,17 @@ function applyFormat(
 			break
 		}
 		case "tokenrouter": {
-			// TokenRouter's reasoning_effort enum is low/medium/high/xhigh/max - it rejects
-			// "none"/"auto" with a 400 and supports "max" natively (no clamp like openai).
-			// "none" → omit the field so the upstream default applies; pass levels through.
-			if (none || eff.mode === "auto") break
-			const level = toLevel(eff)
+			// TokenRouter's default reasoning_effort enum is low/medium/high/xhigh/max and rejects
+			// "none"/"auto" on most models, while deepseek-v4.1-flash-* accepts none|low|high|max
+			// and rejects medium/xhigh/minimal. Clamp non-none levels to supportedLevels.
+			if (none) {
+				if (/deepseek-v4\.1-flash/i.test(String(model || ""))) {
+					body.reasoning_effort = "none"
+				}
+				break
+			}
+			if (eff.mode === "auto") break
+			const level = normalizeTokenrouterLevel(toLevel(eff), supportedLevels)
 			if (level) body.reasoning_effort = level
 			break
 		}
