@@ -31,7 +31,7 @@ export const MEMORY_CONFIG = {
 	sessionTtlMs: 2 * 60 * 60 * 1000,
 	sessionCleanupIntervalMs: 30 * 60 * 1000,
 	dnsCacheTtlMs: 5 * 60 * 1000,
-	proxyDispatchersMaxSize: 20,
+	proxyDispatchersMaxSize: envMs("PROXY_DISPATCHERS_MAX_SIZE", 100),
 }
 
 // Parse a positive integer env override, falling back to a default.
@@ -84,7 +84,13 @@ export const STREAM_DISCONNECT_GRACE_MS = envNonNegativeMs("STREAM_DISCONNECT_GR
 export const STREAM_RESUME_TTL_MS = envMs("STREAM_RESUME_TTL_MS", 60 * 1000)
 
 // Maximum concurrent resumable stream sessions retained in memory.
-export const STREAM_RESUME_MAX_SESSIONS = envMs("STREAM_RESUME_MAX_SESSIONS", 100)
+export const STREAM_RESUME_MAX_SESSIONS = envMs("STREAM_RESUME_MAX_SESSIONS", 500)
+
+// Max concurrent outbound TCP connections per origin in undici (0 = unlimited).
+export const FETCH_MAX_CONNECTIONS_PER_ORIGIN = envNonNegativeMs(
+	"FETCH_MAX_CONNECTIONS_PER_ORIGIN",
+	0,
+)
 
 // Opt-in flag to make all /v1 streaming responses resumable even without X-9Router-Stream-Resume.
 export function isAlwaysResumableStreamEnabled() {

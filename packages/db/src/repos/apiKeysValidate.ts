@@ -22,6 +22,8 @@ const rateLimits: ApiKeyRateLimits = global._apiKeyRateLimits
 if (!global._apiKeyListCache) global._apiKeyListCache = null
 export function invalidateApiKeyCache() {
 	global._apiKeyListCache = null
+	const g = globalThis as { _apiKeyByKeyCache?: Map<string, unknown> }
+	g._apiKeyByKeyCache?.clear()
 }
 
 /** Why a key was refused, or `true` when it may proceed. */

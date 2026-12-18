@@ -137,11 +137,16 @@ export async function handleChat(
 
 	const requiredCapabilities = detectRequiredCapabilities(body)
 
-	// Check if model is a combo (has multiple models with fallback)
-	// A studio name may itself point at a combo; resolve it first so the combo
-	// strategy applies, with a hop limit so a studio/combo cycle cannot recurse.
-	const comboEntryName = await resolveComboEntryName(modelStr)
-	const comboModels = await getComboModels(comboEntryName)
+	const keyId = apiKey ? await keyIdOfSecret(apiKey) : null
+	const [comboResolved, keyOptedIn] = await Promise.all([
+		(async () => {
+			const entry = await resolveComboEntryName(modelStr)
+			const models = await getComboModels(entry)
+			return { entry, models }
+		})(),
+		isKeyOptedIn(keyId),
+	])
+	const { entry: comboEntryName, models: comboModels } = comboResolved
 
 	// Memory stage. Runs HERE, not in chatCore: everything below this line
 	// re-enters handleChatCore per account attempt, per combo member and per fusion
@@ -156,11 +161,10 @@ export async function handleChat(
 	//
 	// Fail-open throughout: a timeout injects nothing and a failed retain is
 	// dropped. Memory must never be the reason a chat request fails.
-	const keyId = apiKey ? await keyIdOfSecret(apiKey) : null
 	const memoryConfig = resolveMemoryConfig({
 		settings: settings as Record<string, unknown>,
 		comboName: comboEntryName,
-		keyOptedIn: await isKeyOptedIn(keyId),
+		keyOptedIn,
 	})
 	if (memoryConfig.enabled) {
 		const memoryTag = log.tagForSession?.(apiKey || "local") || ""

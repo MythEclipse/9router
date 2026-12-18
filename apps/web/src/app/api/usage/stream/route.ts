@@ -5,6 +5,59 @@ import { getActiveRequests, getUsageStats, statsEmitter } from "@/lib/usageDb"
 
 export const dynamic = "force-dynamic"
 
+const USAGE_STATS_COALESCE_TTL_MS = 500
+const USAGE_STREAM_MIN_FULL_INTERVAL_MS = 1000
+
+interface CoalesceState {
+	fn: unknown
+	inflight: Map<string, Promise<Record<string, unknown>>>
+	cache: Map<string, { value: Record<string, unknown>; expiresAt: number }>
+}
+
+function getUsageCoalesceState(): CoalesceState {
+	const g = globalThis as { _usageStreamCoalesce?: CoalesceState }
+	if (!g._usageStreamCoalesce || g._usageStreamCoalesce.fn !== getUsageStats) {
+		g._usageStreamCoalesce = {
+			fn: getUsageStats,
+			inflight: new Map(),
+			cache: new Map(),
+		}
+	}
+	return g._usageStreamCoalesce
+}
+
+async function getUsageStatsCoalesced(
+	period: string,
+	apiKeyFilter: string | null,
+	allowedModels: string,
+): Promise<Record<string, unknown>> {
+	const cs = getUsageCoalesceState()
+	const key = `${period}\u0000${apiKeyFilter ?? ""}\u0000${allowedModels}`
+	const now = Date.now()
+	const cached = cs.cache.get(key)
+	if (cached && cached.expiresAt > now) {
+		return cached.value
+	}
+	const existing = cs.inflight.get(key)
+	if (existing) {
+		return existing
+	}
+	const promise = (
+		getUsageStats(period, apiKeyFilter, allowedModels) as Promise<Record<string, unknown>>
+	)
+		.then((stats) => {
+			cs.cache.set(key, { value: stats, expiresAt: Date.now() + USAGE_STATS_COALESCE_TTL_MS })
+			return stats
+		})
+		.finally(() => {
+			if (cs.inflight.get(key) === promise) {
+				cs.inflight.delete(key)
+			}
+		})
+	cs.inflight.set(key, promise)
+	return promise
+}
+
 /**
  * GET /api/usage/stream?period= - server-sent usage, the second source the Usage page merges in.
  *
@@ -29,7 +82,27 @@ export async function GET(request) {
 	const apiKeyFilter = typeof ctx.apiKeyFilter === "string" ? ctx.apiKeyFilter : null
 	const allowedModels = typeof ctx.allowedModels === "string" ? ctx.allowedModels : "*"
 
-	const state = { closed: false, keepalive: null, send: null, sendPending: null, cachedStats: null }
+	const state: {
+		closed: boolean
+		keepalive: ReturnType<typeof setInterval> | null
+		send: (() => Promise<void>) | null
+		sendPending: (() => Promise<void>) | null
+		cachedStats: Record<string, unknown> | null
+		sendingFull: boolean
+		dirtyFull: boolean
+		lastFullAt: number
+		deferredTimer: ReturnType<typeof setTimeout> | null
+	} = {
+		closed: false,
+		keepalive: null,
+		send: null,
+		sendPending: null,
+		cachedStats: null,
+		sendingFull: false,
+		dirtyFull: false,
+		lastFullAt: 0,
+		deferredTimer: null,
+	}
 
 	const cleanup = () => {
 		if (state.closed) return
@@ -39,6 +112,10 @@ export async function GET(request) {
 		if (state.keepalive) {
 			clearInterval(state.keepalive)
 			state.keepalive = null
+		}
+		if (state.deferredTimer) {
+			clearTimeout(state.deferredTimer)
+			state.deferredTimer = null
 		}
 	}
 
@@ -55,6 +132,23 @@ export async function GET(request) {
 
 			state.send = async () => {
 				if (state.closed) return
+				if (state.sendingFull) {
+					state.dirtyFull = true
+					return
+				}
+				const elapsed = Date.now() - state.lastFullAt
+				if (state.lastFullAt > 0 && elapsed < USAGE_STREAM_MIN_FULL_INTERVAL_MS) {
+					if (!state.deferredTimer) {
+						state.deferredTimer = setTimeout(() => {
+							state.deferredTimer = null
+							void state.send?.()
+						}, USAGE_STREAM_MIN_FULL_INTERVAL_MS - elapsed)
+						if (typeof state.deferredTimer.unref === "function") state.deferredTimer.unref()
+					}
+					return
+				}
+
+				state.sendingFull = true
 				try {
 					if (state.cachedStats) {
 						const { activeRequests, recentRequests, errorProvider } = await getActiveRequests(
@@ -73,11 +167,19 @@ export async function GET(request) {
 					// allowedModels is not optional here: this stream is the second source the
 					// Usage page merges in, and omitting it silently widens the scope to every
 					// model, which is what let unrelated providers show up under an API-key login.
-					const stats = await getUsageStats(period, apiKeyFilter, allowedModels)
+					const stats = await getUsageStatsCoalesced(period, apiKeyFilter, allowedModels)
+					if (state.closed) return
 					state.cachedStats = stats
+					state.lastFullAt = Date.now()
 					controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...stats, _type: "full" })}\n\n`))
 				} catch {
 					cleanup()
+				} finally {
+					state.sendingFull = false
+					if (state.dirtyFull && !state.closed) {
+						state.dirtyFull = false
+						void state.send?.()
+					}
 				}
 			}
 

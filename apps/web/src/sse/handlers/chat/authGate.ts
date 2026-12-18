@@ -34,8 +34,7 @@ export async function authorizeChatRequest({
 	errorResponse: ChatErrorResponses["errorResponse"]
 }): Promise<Response | AuthorizedChat> {
 	// Enforce API key if provided or if required by settings
-	const settings = await getSettings()
-	const keyAccess = await getKeyAccessContext(request)
+	const [settings, keyAccess] = await Promise.all([getSettings(), getKeyAccessContext(request)])
 	if (settings.requireApiKey && !apiKey) {
 		if (shouldLogAuthFailure("chat", getClientIp(request), null)) {
 			log.warn("AUTH", "Missing API key (requireApiKey=true)")

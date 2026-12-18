@@ -7,19 +7,38 @@ const LOGGING_ENABLED =
 	typeof process !== "undefined" && process.env?.ENABLE_REQUEST_LOGS === "true"
 
 let fs = null
+let fsp = null
 let path = null
 let LOGS_DIR = null
+const appendQueues = new Map<string, Promise<void>>()
 
 // Lazy load Node.js modules (avoid top-level await)
 async function ensureNodeModules() {
 	if (!isNode || !LOGGING_ENABLED || fs) return
 	try {
 		fs = await import("node:fs")
+		fsp = await import("node:fs/promises")
 		path = await import("node:path")
 		LOGS_DIR = path.join(typeof process !== "undefined" && process.cwd ? process.cwd() : ".", "logs")
 	} catch {
 		// Running in non-Node environment (Worker, Browser, etc.)
 	}
+}
+
+function enqueueAppend(filePath: string, chunk: string) {
+	if (!fsp || !filePath) return
+	const prev = appendQueues.get(filePath) ?? Promise.resolve()
+	const next = prev
+		.then(() => fsp.appendFile(filePath, chunk))
+		.catch(() => {
+			// Ignore append errors
+		})
+		.finally(() => {
+			if (appendQueues.get(filePath) === next) {
+				appendQueues.delete(filePath)
+			}
+		})
+	appendQueues.set(filePath, next)
 }
 
 // Format timestamp for folder name: 20251228_143045_123
@@ -38,19 +57,15 @@ function formatTimestamp(date = new Date()) {
 // Create log session folder: {sourceFormat}_{targetFormat}_{model}_{timestamp}
 async function createLogSession(sourceFormat, targetFormat, model) {
 	await ensureNodeModules()
-	if (!fs || !LOGS_DIR) return null
+	if (!fsp || !LOGS_DIR) return null
 
 	try {
-		if (!fs.existsSync(/*turbopackIgnore: true*/ LOGS_DIR)) {
-			fs.mkdirSync(LOGS_DIR, { recursive: true })
-		}
-
 		const timestamp = formatTimestamp()
 		const safeModel = (model || "unknown").replace(/[/:]/g, "-")
 		const folderName = `${sourceFormat}_${targetFormat}_${safeModel}_${timestamp}`
 		const sessionPath = path.join(LOGS_DIR, folderName)
 
-		fs.mkdirSync(sessionPath, { recursive: true })
+		await fsp.mkdir(sessionPath, { recursive: true })
 
 		return sessionPath
 	} catch (err) {
@@ -203,24 +218,14 @@ export async function createRequestLogger(sourceFormat, targetFormat, model) {
 
 		// 5. Append streaming chunk to provider response
 		appendProviderChunk(chunk) {
-			if (!fs || !sessionPath) return
-			try {
-				const filePath = path.join(sessionPath, "5_res_provider.txt")
-				fs.appendFileSync(filePath, chunk)
-			} catch (_err) {
-				// Ignore append errors
-			}
+			if (!fsp || !sessionPath) return
+			enqueueAppend(path.join(sessionPath, "5_res_provider.txt"), chunk)
 		},
 
 		// 6. Append OpenAI intermediate chunks (target → openai)
 		appendOpenAIChunk(chunk) {
-			if (!fs || !sessionPath) return
-			try {
-				const filePath = path.join(sessionPath, "6_res_openai.txt")
-				fs.appendFileSync(filePath, chunk)
-			} catch (_err) {
-				// Ignore append errors
-			}
+			if (!fsp || !sessionPath) return
+			enqueueAppend(path.join(sessionPath, "6_res_openai.txt"), chunk)
 		},
 
 		// 7. Log converted response to client (for non-streaming)
@@ -233,13 +238,8 @@ export async function createRequestLogger(sourceFormat, targetFormat, model) {
 
 		// 7. Append streaming chunk to converted response
 		appendConvertedChunk(chunk) {
-			if (!fs || !sessionPath) return
-			try {
-				const filePath = path.join(sessionPath, "7_res_client.txt")
-				fs.appendFileSync(filePath, chunk)
-			} catch (_err) {
-				// Ignore append errors
-			}
+			if (!fsp || !sessionPath) return
+			enqueueAppend(path.join(sessionPath, "7_res_client.txt"), chunk)
 		},
 
 		// 6. Log error
@@ -258,29 +258,25 @@ export async function createRequestLogger(sourceFormat, targetFormat, model) {
 export function logRequest() {}
 export function logResponse() {}
 export function logError(provider, { error, url, model, requestBody }) {
-	if (!fs || !LOGS_DIR) return
+	if (!fsp || !LOGS_DIR) return
 
-	try {
-		if (!fs.existsSync(/*turbopackIgnore: true*/ LOGS_DIR)) {
-			fs.mkdirSync(LOGS_DIR, { recursive: true })
-		}
-
-		const date = new Date().toISOString().split("T")[0]
-		const logPath = path.join(LOGS_DIR, `${provider}-${date}.log`)
-
-		const logEntry = {
-			timestamp: new Date().toISOString(),
-			type: "error",
-			provider,
-			model,
-			url,
-			error: error?.message || String(error),
-			stack: error?.stack,
-			requestBody,
-		}
-
-		fs.appendFileSync(logPath, JSON.stringify(logEntry) + "\n")
-	} catch (err) {
-		console.log("[LOG] Failed to write error log:", err.message)
+	const date = new Date().toISOString().split("T")[0]
+	const logPath = path.join(LOGS_DIR, `${provider}-${date}.log`)
+	const logEntry = {
+		timestamp: new Date().toISOString(),
+		type: "error",
+		provider,
+		model,
+		url,
+		error: error?.message || String(error),
+		stack: error?.stack,
+		requestBody,
 	}
+
+	void fsp
+		.mkdir(LOGS_DIR, { recursive: true })
+		.then(() => enqueueAppend(logPath, `${JSON.stringify(logEntry)}\n`))
+		.catch((err) => {
+			console.log("[LOG] Failed to write error log:", err?.message || err)
+		})
 }

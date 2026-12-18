@@ -425,7 +425,7 @@ async function writeErrorDumpToDisk(
 ): Promise<string | null> {
 	if (!isNode) return null
 	try {
-		const fs = await import("node:fs")
+		const fsp = await import("node:fs/promises")
 		const path = await import("node:path")
 		const os = await import("node:os")
 		const crypto = await import("node:crypto")
@@ -435,12 +435,12 @@ async function writeErrorDumpToDisk(
 			path.join(process.env.DATA_DIR || path.join(os.homedir(), ".9router"), "logs", "errors")
 		let targetDir = primaryDir
 		try {
-			fs.mkdirSync(targetDir, { recursive: true })
+			await fsp.mkdir(targetDir, { recursive: true })
 		} catch (err) {
 			const code = (err as NodeJS.ErrnoException | undefined)?.code
 			if (code === "EACCES" || code === "EPERM") {
 				targetDir = path.join(process.cwd(), "logs", "errors")
-				fs.mkdirSync(targetDir, { recursive: true })
+				await fsp.mkdir(targetDir, { recursive: true })
 			} else {
 				return null
 			}
@@ -450,19 +450,14 @@ async function writeErrorDumpToDisk(
 		const filename = `${formatDumpTimestamp()}_${meta.statusCode ?? 500}_${sanitizeFilenameSegment(meta.provider)}_${sanitizeFilenameSegment(meta.model)}_${rand4}.json`
 		const filePath = path.join(targetDir, filename)
 		const content = serializeBounded(payload, DEFAULT_DISK_MAX_BYTES)
-		fs.writeFileSync(filePath, content, "utf8")
+		await fsp.writeFile(filePath, content, "utf8")
 
 		const maxFiles = Math.max(10, Number(process.env.ERROR_PAYLOAD_MAX_FILES) || DEFAULT_MAX_FILES)
 		try {
-			const files = fs
-				.readdirSync(targetDir)
-				.filter((f) => f.endsWith(".json"))
-				.sort()
+			const files = (await fsp.readdir(targetDir)).filter((f) => f.endsWith(".json")).sort()
 			if (files.length > maxFiles) {
 				const toDelete = files.slice(0, files.length - maxFiles)
-				for (const oldFile of toDelete) {
-					fs.unlinkSync(path.join(targetDir, oldFile))
-				}
+				await Promise.allSettled(toDelete.map((oldFile) => fsp.unlink(path.join(targetDir, oldFile))))
 			}
 		} catch {
 			// Best-effort pruning

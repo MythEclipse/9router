@@ -144,8 +144,8 @@ export function createUseCases(
 	// depends on how many streams the box is expected to serve. Env: ADMISSION_CONCURRENCY,
 	// ADMISSION_QUEUE_CAP.
 	const admissionLimits = {
-		concurrency: positiveInt(Number(process.env.ADMISSION_CONCURRENCY), 8),
-		queueCap: positiveInt(Number(process.env.ADMISSION_QUEUE_CAP), 32),
+		concurrency: positiveInt(Number(process.env.ADMISSION_CONCURRENCY), 256),
+		queueCap: positiveInt(Number(process.env.ADMISSION_QUEUE_CAP), 1024),
 	}
 	const admissionGate = makeAdmissionGate(admissionLimits)
 	const ctx: TailCtx = {

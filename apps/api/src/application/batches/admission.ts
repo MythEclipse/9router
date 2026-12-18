@@ -54,22 +54,23 @@ export function makeAdmissionGate(limits: GateLimits): AdmissionGate {
 	const queueCap = positiveInt(limits.queueCap, 0)
 
 	let inFlight = 0
-	const waiting: Array<() => void> = []
+	const waiting = new Set<() => void>()
 	const samples: number[] = []
 
 	const meanServiceMs = (): number | null =>
 		samples.length === 0 ? null : samples.reduce((sum, value) => sum + value, 0) / samples.length
 
 	const snapshot = () =>
-		snapshotOf({ limits, inFlight, waiting: waiting.length, meanServiceMs: meanServiceMs() })
+		snapshotOf({ limits, inFlight, waiting: waiting.size, meanServiceMs: meanServiceMs() })
 
 	/** Hand the slot to the next waiter, or give it back. */
 	function release(startedAt: number): void {
 		samples.push(Date.now() - startedAt)
 		if (samples.length > SAMPLE_WINDOW) samples.shift()
 
-		const next = waiting.shift()
+		const next = waiting.values().next().value
 		if (next) {
+			waiting.delete(next)
 			// The slot moves to the waiter without ever being counted as free, so a burst cannot
 			// slip past the bound between a release and the next acquire.
 			next()
@@ -84,7 +85,7 @@ export function makeAdmissionGate(limits: GateLimits): AdmissionGate {
 			throw makeAbortError()
 		}
 
-		const verdict = admissionOf({ concurrency, queueCap }, { inFlight, waiting: waiting.length })
+		const verdict = admissionOf({ concurrency, queueCap }, { inFlight, waiting: waiting.size })
 
 		if (verdict === "refuse") {
 			const current = snapshot()
@@ -100,11 +101,10 @@ export function makeAdmissionGate(limits: GateLimits): AdmissionGate {
 					resolve()
 				}
 				const onAbort = () => {
-					const idx = waiting.indexOf(onGrant)
-					if (idx !== -1) waiting.splice(idx, 1)
+					waiting.delete(onGrant)
 					reject(makeAbortError())
 				}
-				waiting.push(onGrant)
+				waiting.add(onGrant)
 				signal?.addEventListener("abort", onAbort, { once: true })
 			})
 		} else {

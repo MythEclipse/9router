@@ -30,10 +30,37 @@ export async function getApiKeyById(id: string): Promise<ApiKeyRecord | null> {
 	return rowToKey(row)
 }
 
+interface ApiKeyByKeyCacheEntry {
+	adapter: unknown
+	value: ApiKeyRecord | null
+	expiresAt: number
+}
+
+const API_KEY_BY_KEY_TTL_MS = 2000
+const API_KEY_BY_KEY_MAX_ENTRIES = 1000
+
+function getApiKeyByKeyCache(): Map<string, ApiKeyByKeyCacheEntry> {
+	const g = globalThis as { _apiKeyByKeyCache?: Map<string, ApiKeyByKeyCacheEntry> }
+	if (!g._apiKeyByKeyCache) g._apiKeyByKeyCache = new Map()
+	return g._apiKeyByKeyCache
+}
+
 export async function getApiKeyByKey(key: string): Promise<ApiKeyRecord | null> {
 	const db = await getAdapter()
+	const cache = getApiKeyByKeyCache()
+	const now = Date.now()
+	const hit = cache.get(key)
+	if (hit && hit.adapter === db && hit.expiresAt > now) {
+		return hit.value ? { ...hit.value } : null
+	}
 	const row = db.get<ApiKeyRow>(`SELECT * FROM apiKeys WHERE key = ?`, [key])
-	return rowToKey(row)
+	const value = rowToKey(row)
+	if (cache.size >= API_KEY_BY_KEY_MAX_ENTRIES) {
+		const oldest = cache.keys().next().value
+		if (oldest !== undefined) cache.delete(oldest)
+	}
+	cache.set(key, { adapter: db, value, expiresAt: now + API_KEY_BY_KEY_TTL_MS })
+	return value ? { ...value } : null
 }
 
 export async function createApiKey(

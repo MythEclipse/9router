@@ -1,6 +1,7 @@
 import { Readable } from "node:stream"
 import { normalizeConfigString as normalizeString } from "../../src/lib/network/normalizeConfigString.ts"
 import {
+	FETCH_MAX_CONNECTIONS_PER_ORIGIN,
 	FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
 	isFreshSocketReplayEnabled,
 	MEMORY_CONFIG,
@@ -422,10 +423,14 @@ async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAlive
 	if (cached) return cached
 	const { Agent } = await import("undici")
 	evictOldest(directDispatchers)
+	const maxConnections =
+		FETCH_MAX_CONNECTIONS_PER_ORIGIN > 0 ? FETCH_MAX_CONNECTIONS_PER_ORIGIN : null
 	const agent = new Agent({
 		connect: buildConnectOptions(insecure),
 		keepAliveTimeout,
 		keepAliveMaxTimeout,
+		bodyTimeout: 0,
+		connections: maxConnections,
 	})
 	directDispatchers.set(key, agent)
 	return agent
@@ -471,9 +476,13 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
 	if (!proxyDispatchers.has(key)) {
 		evictOldest(proxyDispatchers)
 		const { ProxyAgent } = await import("undici")
+		const maxConnections =
+			FETCH_MAX_CONNECTIONS_PER_ORIGIN > 0 ? FETCH_MAX_CONNECTIONS_PER_ORIGIN : null
 		const dispatcher = new ProxyAgent({
 			uri: normalized,
 			connect: EYEBALLS_CONNECT,
+			bodyTimeout: 0,
+			connections: maxConnections,
 			requestTls: {
 				ecdhCurve: TLS_ECDH_CURVE,
 				...(insecure ? { rejectUnauthorized: false } : {}),

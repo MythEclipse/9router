@@ -487,6 +487,10 @@ http.createServer = (...args) => {
 			})
 	}
 	const server = origCreate(...rest, wrapped)
+	server.requestTimeout = 0
+	server.keepAliveTimeout = 65_000
+	server.headersTimeout = 70_000
+	server.maxRequestsPerSocket = 0
 	server.on("connection", (socket) => {
 		if (typeof socket.setNoDelay === "function") socket.setNoDelay(true)
 		if (typeof socket.setKeepAlive === "function") socket.setKeepAlive(true, 15000)

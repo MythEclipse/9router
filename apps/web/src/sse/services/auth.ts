@@ -203,25 +203,33 @@ export async function getProviderCredentials(
 		await ensureQuotaObservations(preflightConnections, { skipConnectionIds: excludeSet })
 	}
 
-	// Serialize round-robin selection against concurrent requests for this provider.
-	const mutex = acquireSelectionMutex(resolveProviderId(provider))
+	const settings = await getSettings()
+	const providerOverride = (settings.providerStrategies || {})[providerId] || {}
+	const strategy = providerOverride.fallbackStrategy || settings.fallbackStrategy || "fill-first"
 
+	// Only serialize round-robin selection (which mutates lastUsedAt/consecutiveUseCount);
+	// fill-first, pinned connections, and no-auth free providers run lock-free in parallel.
+	const needsMutex =
+		!FREE_PROVIDERS[providerId]?.noAuth && !preferredConnectionId && strategy === "round-robin"
+	const mutex = needsMutex ? acquireSelectionMutex(resolveProviderId(provider)) : null
+
+	let selectedConnection: any = null
 	try {
-		await mutex.wait
+		if (mutex) await mutex.wait
 
 		// Inject a virtual connection for no-auth free providers (with optional proxy pool from settings)
 		if (FREE_PROVIDERS[providerId]?.noAuth) {
-			const settings = await getSettings()
-			const override = (settings.providerStrategies || {})[providerId] || {}
-			const strategy = override.rotateStrategy || "none"
+			const override = providerOverride
+			const freeStrategy = override.rotateStrategy || "none"
 			const excludePoolIds =
 				options?.excludePoolIds instanceof Set ? options.excludePoolIds : new Set<string>()
 			const isExcluded = (id) =>
 				excludePoolIds.has(id) || excludeSet.has(`proxy:${id}`) || excludeSet.has(id)
 			let pickedId = override.proxyPoolId || null
-			const allPools = strategy !== "none" || pickedId ? await getProxyPools({ isActive: true }) : []
+			const allPools =
+				freeStrategy !== "none" || pickedId ? await getProxyPools({ isActive: true }) : []
 
-			if (strategy !== "none") {
+			if (freeStrategy !== "none") {
 				const poolIds = allPools
 					.filter((p) => p.proxyUrl)
 					.map((p) => p.id)
@@ -230,7 +238,7 @@ export async function getProviderCredentials(
 					log.warn("AUTH", `${provider} | all proxy pools exhausted (${excludeSet.size} excluded)`)
 					return null
 				}
-				pickedId = pickProxyPoolId(poolIds, strategy, providerId, { excludePoolIds })
+				pickedId = pickProxyPoolId(poolIds, freeStrategy, providerId, { excludePoolIds })
 				// null means every candidate was already spent by this request. Falling
 				// through would resolve a no-proxy ("noauth") route and egress from the
 				// host's own IP, which is the leak this pool exists to prevent.
@@ -473,11 +481,6 @@ export async function getProviderCredentials(
 			return fa - fb || pa - pb
 		}
 
-		const settings = await getSettings()
-		// Per-provider strategy overrides global setting
-		const providerOverride = (settings.providerStrategies || {})[providerId] || {}
-		const strategy = providerOverride.fallbackStrategy || settings.fallbackStrategy || "fill-first"
-
 		let connection
 		// Pin to preferred connection if specified and available
 		if (preferredConnectionId) {
@@ -549,40 +552,43 @@ export async function getProviderCredentials(
 			connection = quotaRanked[0]
 		}
 
-		const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {})
-
-		return {
-			authType: connection.authType,
-			apiKey: connection.apiKey,
-			accessToken: connection.accessToken,
-			refreshToken: connection.refreshToken,
-			idToken: connection.idToken,
-			expiresAt: connection.expiresAt,
-			expiresIn: connection.expiresIn,
-			lastRefreshAt: connection.lastRefreshAt,
-			projectId: connection.projectId,
-			connectionName: connection.displayName || connection.name || connection.email || connection.id,
-			copilotToken: connection.providerSpecificData?.copilotToken,
-			providerSpecificData: {
-				...(connection.providerSpecificData || {}),
-				connectionProxyEnabled: resolvedProxy.connectionProxyEnabled,
-				connectionProxyUrl: resolvedProxy.connectionProxyUrl,
-				connectionNoProxy: resolvedProxy.connectionNoProxy,
-				connectionProxyPoolId: resolvedProxy.proxyPoolId || null,
-				proxyType: resolvedProxy.proxyPool?.type || resolvedProxy.source,
-				relayUrl: resolvedProxy.relayUrl || "",
-				vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
-				strictProxy: resolvedProxy.strictProxy === true,
-			},
-			connectionId: connection.id,
-			// Include current status for optimization check
-			testStatus: connection.testStatus,
-			lastError: connection.lastError,
-			// Pass full connection for clearAccountError to read modelLock_* keys
-			_connection: connection,
-		}
+		selectedConnection = connection
 	} finally {
-		mutex.release()
+		mutex?.release()
+	}
+
+	const connection = selectedConnection
+	const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {})
+
+	return {
+		authType: connection.authType,
+		apiKey: connection.apiKey,
+		accessToken: connection.accessToken,
+		refreshToken: connection.refreshToken,
+		idToken: connection.idToken,
+		expiresAt: connection.expiresAt,
+		expiresIn: connection.expiresIn,
+		lastRefreshAt: connection.lastRefreshAt,
+		projectId: connection.projectId,
+		connectionName: connection.displayName || connection.name || connection.email || connection.id,
+		copilotToken: connection.providerSpecificData?.copilotToken,
+		providerSpecificData: {
+			...(connection.providerSpecificData || {}),
+			connectionProxyEnabled: resolvedProxy.connectionProxyEnabled,
+			connectionProxyUrl: resolvedProxy.connectionProxyUrl,
+			connectionNoProxy: resolvedProxy.connectionNoProxy,
+			connectionProxyPoolId: resolvedProxy.proxyPoolId || null,
+			proxyType: resolvedProxy.proxyPool?.type || resolvedProxy.source,
+			relayUrl: resolvedProxy.relayUrl || "",
+			vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
+			strictProxy: resolvedProxy.strictProxy === true,
+		},
+		connectionId: connection.id,
+		// Include current status for optimization check
+		testStatus: connection.testStatus,
+		lastError: connection.lastError,
+		// Pass full connection for clearAccountError to read modelLock_* keys
+		_connection: connection,
 	}
 }
 

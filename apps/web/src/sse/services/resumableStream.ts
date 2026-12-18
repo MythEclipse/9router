@@ -526,7 +526,7 @@ export class StreamResumeStore {
 		let buffer = ""
 
 		const drainFrames = (flushAll = false) => {
-			buffer = buffer.replace(/\r\n/g, "\n")
+			if (buffer.includes("\r")) buffer = buffer.replace(/\r\n/g, "\n")
 			let idx = buffer.indexOf("\n\n")
 			while (idx !== -1) {
 				const frameText = buffer.slice(0, idx)

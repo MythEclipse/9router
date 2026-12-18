@@ -63,7 +63,7 @@ if (!global._pendingRequests) global._pendingRequests = { byModel: {}, byAccount
 if (!global._lastErrorProvider) global._lastErrorProvider = { provider: "", ts: 0 }
 if (!global._statsEmitter) {
 	global._statsEmitter = new EventEmitter()
-	global._statsEmitter.setMaxListeners(50)
+	global._statsEmitter.setMaxListeners(200)
 }
 if (!global._pendingTimers) global._pendingTimers = {}
 if (!global._recentRing) global._recentRing = { items: [], initialized: false }
