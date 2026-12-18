@@ -1,6 +1,6 @@
 {
   "name": "9router-tests",
-  "version": "37.0.1",
+  "version": "37.1.0",
   "private": true,
   "type": "module",
   "description": "Unit tests for 9router embeddings endpoint",
