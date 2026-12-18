@@ -23,6 +23,8 @@
 
 ---
 
+> **Self-hosted fork:** this fork of [decolua/9router](https://github.com/decolua/9router) is deployed at <https://9router.imrnes.team> (alias <https://omniroute.imrnes.team>).
+
 ## 🤔 Why 9Router?
 
 **Stop wasting money, tokens and hitting limits:**
