@@ -12,10 +12,10 @@ import {
 	matchesAnyModelName,
 	parseAllowedModels,
 } from "./allowedModels.ts"
-import { getApiKeys, updateApiKey } from "./apiKeysCrud.ts"
+import { getApiKeys, peekApiKeyByKeyCache, updateApiKey } from "./apiKeysCrud.ts"
 import { type ApiKeyRow, utcDayKey } from "./apiKeysTypes.ts"
 
-const rateLimits: ApiKeyRateLimits = global._apiKeyRateLimits
+const rateLimits: ApiKeyRateLimits = (global._apiKeyRateLimits ??= {})
 
 // Process-wide memo cache for the api-key list, invalidated on writes so the
 // next request re-reads from SQLite instead of serving stale rows.
@@ -39,8 +39,13 @@ function checkRateLimits(key: string, rpmLimit: number, tpmLimit: number): RateL
 	}
 
 	// Filter out events older than 60 seconds (1 minute window)
-	rateLimits[key] = rateLimits[key].filter((req: ApiKeyRateEvent) => now - req.ts < RATE_WINDOW_MS)
-	const recent = rateLimits[key]
+	const filtered = rateLimits[key].filter((req: ApiKeyRateEvent) => now - req.ts < RATE_WINDOW_MS)
+	if (filtered.length === 0) {
+		delete rateLimits[key]
+		return true
+	}
+	rateLimits[key] = filtered
+	const recent = filtered
 
 	if (rpmLimit > 0 && recent.length >= rpmLimit) {
 		return "RPM_EXCEEDED"
@@ -101,126 +106,151 @@ export async function validateApiKey(
 	modelNames: readonly string[] | null = null,
 ): Promise<ApiKeyVerdict> {
 	const db = await getAdapter()
-	let result: ApiKeyVerdict = false
+	const cached = peekApiKeyByKeyCache(db, key)
 
-	db.transaction(() => {
-		const row = db.get<ApiKeyRow>(`SELECT * FROM apiKeys WHERE key = ?`, [key])
-		if (!row) {
-			result = false
-			return
+	// Fast path: if cached and key has no active quota caps, evaluate in RAM without SQLite.
+	if (cached.hit && cached.value) {
+		const rec = cached.value
+		const hasQuotaCap =
+			(Number(rec.tokenLimit) || 0) > 0 ||
+			(Number(rec.requestLimit) || 0) > 0 ||
+			(Number(rec.dailyCostLimit) || 0) > 0
+		if (!hasQuotaCap) {
+			if (!rec.isActive) return "KEY_DISABLED"
+			if (rec.expiresAt) {
+				const expMs = new Date(rec.expiresAt).getTime()
+				if (!Number.isNaN(expMs) && Date.now() > expMs) return "KEY_EXPIRED"
+			}
+			const allowedPatterns = parseAllowedModels(rec.allowedModels || "*")
+			if (requestedModel && allowedPatterns) {
+				const names = modelNames?.length ? modelNames : [requestedModel]
+				if (!matchesAnyModelName(allowedPatterns, names)) return "MODEL_NOT_ALLOWED"
+			}
+			const rateCheck = checkRateLimits(key, Number(rec.rpmLimit) || 0, Number(rec.tpmLimit) || 0)
+			return rateCheck === true ? true : rateCheck
 		}
-		if (row.isActive !== 1 && row.isActive !== true) {
-			// Its own reason code: a switched-off key must not be confused with an unknown one.
-			result = "KEY_DISABLED"
-			return
+	}
+
+	const row = db.get<ApiKeyRow>(`SELECT * FROM apiKeys WHERE key = ?`, [key])
+	if (!row) return false
+	if (row.isActive !== 1 && row.isActive !== true) {
+		// Its own reason code: a switched-off key must not be confused with an unknown one.
+		return "KEY_DISABLED"
+	}
+
+	// Check expiry (#3)
+	if (row.expiresAt) {
+		const expMs = new Date(row.expiresAt).getTime()
+		if (!Number.isNaN(expMs) && Date.now() > expMs) {
+			return "KEY_EXPIRED"
+		}
+	}
+
+	const limitKind =
+		row.limitKind === "cost" || row.limitKind === "requests" ? row.limitKind : "tokens"
+	const tokenLimit = Number(row.tokenLimit) || 0
+	const requestLimit = Number(row.requestLimit) || 0
+	const dailyCostLimit = Number(row.dailyCostLimit) || 0
+	// Exactly one cap is enforced: the one the owner selected. The other numbers may
+	// still be stored (switching back must not lose them) but they never block.
+	const activeCap =
+		limitKind === "cost" ? dailyCostLimit : limitKind === "requests" ? requestLimit : tokenLimit
+	let usedTokens = Number(row.usedTokens) || 0
+	let usedRequests = Number(row.usedRequests) || 0
+	const resetInterval: string = row.resetInterval || "never"
+	const allowedModels: string = row.allowedModels || "*"
+	const nowMs = Date.now()
+	let lastResetMs = row.lastResetAt
+		? new Date(row.lastResetAt).getTime()
+		: new Date(row.createdAt).getTime()
+
+	if (Number.isNaN(lastResetMs)) lastResetMs = nowMs
+
+	let shouldReset = false
+	// Cost carries its own day stamp, so only the token and request windows need the
+	// interval arithmetic here; a cost key has nothing to reset in this path.
+	if (limitKind !== "cost" && activeCap > 0 && resetInterval && resetInterval !== "never") {
+		let intervalMs = 0
+		const num = parseInt(resetInterval, 10)
+		if (resetInterval.endsWith("m")) {
+			intervalMs = num * 60 * 1000
+		} else if (resetInterval.endsWith("h")) {
+			intervalMs = num * 60 * 60 * 1000
+		} else if (resetInterval.endsWith("d")) {
+			intervalMs = num * 24 * 60 * 60 * 1000
 		}
 
-		// Check expiry (#3)
-		if (row.expiresAt) {
-			const expMs = new Date(row.expiresAt).getTime()
-			if (!Number.isNaN(expMs) && Date.now() > expMs) {
-				result = "KEY_EXPIRED"
+		if (intervalMs > 0 && nowMs - lastResetMs >= intervalMs) {
+			shouldReset = true
+			const periodsPassed = Math.floor((nowMs - lastResetMs) / intervalMs)
+			lastResetMs = lastResetMs + periodsPassed * intervalMs
+		}
+	}
+
+	if (shouldReset) {
+		db.transaction(() => {
+			const freshRow = db.get<ApiKeyRow>(
+				`SELECT id, usedTokens, usedRequests, lastResetAt, createdAt FROM apiKeys WHERE key = ?`,
+				[key],
+			)
+			if (!freshRow) return
+			const freshResetMs = freshRow.lastResetAt
+				? new Date(freshRow.lastResetAt).getTime()
+				: new Date(freshRow.createdAt).getTime()
+			if (!Number.isNaN(freshResetMs) && freshResetMs >= lastResetMs) {
+				usedTokens = Number(freshRow.usedTokens) || 0
+				usedRequests = Number(freshRow.usedRequests) || 0
 				return
 			}
-		}
-
-		const limitKind =
-			row.limitKind === "cost" || row.limitKind === "requests" ? row.limitKind : "tokens"
-		const tokenLimit = Number(row.tokenLimit) || 0
-		const requestLimit = Number(row.requestLimit) || 0
-		const dailyCostLimit = Number(row.dailyCostLimit) || 0
-		// Exactly one cap is enforced: the one the owner selected. The other numbers may
-		// still be stored (switching back must not lose them) but they never block.
-		const activeCap =
-			limitKind === "cost" ? dailyCostLimit : limitKind === "requests" ? requestLimit : tokenLimit
-		let usedTokens = Number(row.usedTokens) || 0
-		let usedRequests = Number(row.usedRequests) || 0
-		const resetInterval: string = row.resetInterval || "never"
-		const allowedModels: string = row.allowedModels || "*"
-		const nowMs = Date.now()
-		let lastResetMs = row.lastResetAt
-			? new Date(row.lastResetAt).getTime()
-			: new Date(row.createdAt).getTime()
-
-		if (Number.isNaN(lastResetMs)) lastResetMs = nowMs
-
-		let shouldReset = false
-		// Cost carries its own day stamp, so only the token and request windows need the
-		// interval arithmetic here; a cost key has nothing to reset in this path.
-		if (limitKind !== "cost" && activeCap > 0 && resetInterval && resetInterval !== "never") {
-			let intervalMs = 0
-			const num = parseInt(resetInterval, 10)
-			if (resetInterval.endsWith("m")) {
-				intervalMs = num * 60 * 1000
-			} else if (resetInterval.endsWith("h")) {
-				intervalMs = num * 60 * 60 * 1000
-			} else if (resetInterval.endsWith("d")) {
-				intervalMs = num * 24 * 60 * 60 * 1000
-			}
-
-			if (intervalMs > 0 && nowMs - lastResetMs >= intervalMs) {
-				shouldReset = true
-				const periodsPassed = Math.floor((nowMs - lastResetMs) / intervalMs)
-				lastResetMs = lastResetMs + periodsPassed * intervalMs
-			}
-		}
-
-		if (shouldReset) {
 			usedTokens = 0
 			usedRequests = 0
 			const newResetIso = new Date(lastResetMs).toISOString()
 			db.run(`UPDATE apiKeys SET usedTokens = 0, usedRequests = 0, lastResetAt = ? WHERE id = ?`, [
 				newResetIso,
-				row.id,
+				freshRow.id,
 			])
+		})
+		invalidateApiKeyCache()
+	}
+
+	if (limitKind === "tokens" && tokenLimit > 0 && usedTokens >= tokenLimit) {
+		return "QUOTA_EXCEEDED"
+	}
+
+	if (limitKind === "requests" && requestLimit > 0 && usedRequests >= requestLimit) {
+		return "REQUEST_LIMIT_EXCEEDED"
+	}
+
+	// Daily money cap. The counter is stamped with the UTC day it belongs to, so a
+	// stamp from an earlier day means nothing has been spent today yet; without that
+	// check a key would stay blocked until something rewrote the row.
+	if (limitKind === "cost" && dailyCostLimit > 0) {
+		const spentToday = row.costDay === utcDayKey() ? Number(row.costSpent) || 0 : 0
+		if (spentToday >= dailyCostLimit) {
+			return "COST_LIMIT_EXCEEDED"
 		}
+	}
 
-		if (limitKind === "tokens" && tokenLimit > 0 && usedTokens >= tokenLimit) {
-			result = "QUOTA_EXCEEDED"
-			return
+	// Check allowed models
+	const allowedPatterns = parseAllowedModels(allowedModels)
+	if (requestedModel && allowedPatterns) {
+		const names = modelNames?.length ? modelNames : [requestedModel]
+		const isAllowed = matchesAnyModelName(allowedPatterns, names)
+
+		if (!isAllowed) {
+			return "MODEL_NOT_ALLOWED"
 		}
+	}
 
-		if (limitKind === "requests" && requestLimit > 0 && usedRequests >= requestLimit) {
-			result = "REQUEST_LIMIT_EXCEEDED"
-			return
-		}
+	// Check RPM & TPM rate limits
+	const rpmLimit = Number(row.rpmLimit) || 0
+	const tpmLimit = Number(row.tpmLimit) || 0
+	const rateCheck = checkRateLimits(key, rpmLimit, tpmLimit)
+	if (rateCheck !== true) {
+		return rateCheck
+	}
 
-		// Daily money cap. The counter is stamped with the UTC day it belongs to, so a
-		// stamp from an earlier day means nothing has been spent today yet; without that
-		// check a key would stay blocked until something rewrote the row.
-		if (limitKind === "cost" && dailyCostLimit > 0) {
-			const spentToday = row.costDay === utcDayKey() ? Number(row.costSpent) || 0 : 0
-			if (spentToday >= dailyCostLimit) {
-				result = "COST_LIMIT_EXCEEDED"
-				return
-			}
-		}
-
-		// Check allowed models
-		const allowedPatterns = parseAllowedModels(allowedModels)
-		if (requestedModel && allowedPatterns) {
-			const names = modelNames?.length ? modelNames : [requestedModel]
-			const isAllowed = matchesAnyModelName(allowedPatterns, names)
-
-			if (!isAllowed) {
-				result = "MODEL_NOT_ALLOWED"
-				return
-			}
-		}
-
-		// Check RPM & TPM rate limits
-		const rpmLimit = Number(row.rpmLimit) || 0
-		const tpmLimit = Number(row.tpmLimit) || 0
-		const rateCheck = checkRateLimits(key, rpmLimit, tpmLimit)
-		if (rateCheck !== true) {
-			result = rateCheck
-			return
-		}
-
-		result = true
-	})
-
-	return result
+	return true
 }
 
 /**

@@ -45,6 +45,18 @@ function getApiKeyByKeyCache(): Map<string, ApiKeyByKeyCacheEntry> {
 	return g._apiKeyByKeyCache
 }
 
+export function peekApiKeyByKeyCache(
+	db: unknown,
+	key: string,
+): { hit: boolean; value: ApiKeyRecord | null } {
+	const cache = getApiKeyByKeyCache()
+	const hit = cache.get(key)
+	if (hit && hit.adapter === db && hit.expiresAt > Date.now()) {
+		return { hit: true, value: hit.value ? { ...hit.value } : null }
+	}
+	return { hit: false, value: null }
+}
+
 export async function getApiKeyByKey(key: string): Promise<ApiKeyRecord | null> {
 	const db = await getAdapter()
 	const cache = getApiKeyByKeyCache()

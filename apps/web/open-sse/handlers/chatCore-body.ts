@@ -56,6 +56,7 @@ export async function prepareChatBody(ctx) {
 		toolCallFallbackEnabled,
 		providerOverrides,
 		clientSignal,
+		usageRequestId,
 	} = ctx
 	let translatedBody
 	let toolNameMap
@@ -233,6 +234,7 @@ export async function prepareChatBody(ctx) {
 		connectionId,
 		status: "PENDING",
 		requestedModel: model,
+		requestId: usageRequestId,
 	}).catch(() => {})
 
 	const msgCount =

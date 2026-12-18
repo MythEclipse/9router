@@ -76,6 +76,7 @@ import { buildClientFormatResponse } from "./sseJsonFinalize.ts"
 import { handleStandardSseToJson } from "./sseJsonStandard.ts"
 
 export interface ForcedSSEToJsonContext {
+	usageRequestId?: string | null
 	providerResponse: Response
 	sourceFormat: string
 	targetFormat: string
@@ -127,6 +128,7 @@ export async function handleForcedSSEToJson({
 	translatedBody,
 	finalBody,
 	requestStartTime,
+	usageRequestId = null,
 	connectionId,
 	apiKey,
 	requestedModel,
@@ -184,6 +186,7 @@ export async function handleForcedSSEToJson({
 				silent: true,
 				// The stream is consumed before this point, so the duration is complete.
 				latency: { total: Date.now() - requestStartTime },
+				requestId: usageRequestId,
 			})
 			if (log?.line)
 				log.line(

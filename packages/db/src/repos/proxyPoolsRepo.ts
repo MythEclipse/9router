@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
+import { invalidateScopeCache, readScopeCached } from "../helpers/scopeCache.ts"
 import type { DbRow, ResolvedDbAdapter } from "../types.ts"
 
 /** A proxy pool row as the app sees it (columns flattened, JSON payload spread). */
@@ -78,32 +79,51 @@ function upsert(db: ResolvedDbAdapter, p: ProxyPoolRecord) {
 	)
 }
 
+const PROXY_POOLS_SCOPE = "proxyPools"
+
+interface ProxyPoolsCache {
+	list: ProxyPoolRecord[]
+	byId: Map<string, ProxyPoolRecord>
+}
+
+function clonePool(p: ProxyPoolRecord): ProxyPoolRecord {
+	return { ...p }
+}
+
+function readProxyPoolsCached() {
+	return readScopeCached<ProxyPoolsCache>(PROXY_POOLS_SCOPE, async (db) => {
+		const list = db.all<ProxyPoolRow>(`SELECT * FROM proxyPools`).map(rowToPool)
+		// Both sides are timestamps; Number() keeps this an arithmetic comparison
+		// instead of a string-typed Date subtraction.
+		list.sort((a, b) => Number(new Date(b.updatedAt || 0)) - Number(new Date(a.updatedAt || 0)))
+		const byId = new Map<string, ProxyPoolRecord>()
+		for (const pool of list) {
+			byId.set(pool.id, pool)
+		}
+		return { list, byId }
+	})
+}
+
 export async function getProxyPools(
 	filter: { isActive?: boolean; testStatus?: string } = {},
 ): Promise<ProxyPoolRecord[]> {
-	const db = await getAdapter()
-	const where: string[] = []
-	const params: unknown[] = []
-	if (filter.isActive !== undefined) {
-		where.push("isActive = ?")
-		params.push(filter.isActive ? 1 : 0)
+	const { list } = await readProxyPoolsCached()
+	const hasIsActive = filter.isActive !== undefined
+	const wantActive = filter.isActive === true
+	const hasStatus = Boolean(filter.testStatus)
+	const out: ProxyPoolRecord[] = []
+	for (const pool of list) {
+		if (hasIsActive && Boolean(pool.isActive) !== wantActive) continue
+		if (hasStatus && pool.testStatus !== filter.testStatus) continue
+		out.push(clonePool(pool))
 	}
-	if (filter.testStatus) {
-		where.push("testStatus = ?")
-		params.push(filter.testStatus)
-	}
-	const sql = `SELECT * FROM proxyPools${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`
-	const list = db.all<ProxyPoolRow>(sql, params).map(rowToPool)
-	// Both sides are timestamps; Number() keeps this an arithmetic comparison
-	// instead of a string-typed Date subtraction.
-	list.sort((a, b) => Number(new Date(b.updatedAt || 0)) - Number(new Date(a.updatedAt || 0)))
-	return list
+	return out
 }
 
 export async function getProxyPoolById(id: string): Promise<ProxyPoolRecord | null> {
-	const db = await getAdapter()
-	const row = db.get<ProxyPoolRow>(`SELECT * FROM proxyPools WHERE id = ?`, [id])
-	return row ? rowToPool(row) : null
+	const { byId } = await readProxyPoolsCached()
+	const found = byId.get(id)
+	return found ? clonePool(found) : null
 }
 
 export async function createProxyPool(data: ProxyPoolInput): Promise<ProxyPoolRecord> {
@@ -123,6 +143,7 @@ export async function createProxyPool(data: ProxyPoolInput): Promise<ProxyPoolRe
 		updatedAt: now,
 	}
 	upsert(db, pool)
+	invalidateScopeCache(PROXY_POOLS_SCOPE)
 	return pool
 }
 
@@ -139,6 +160,7 @@ export async function updateProxyPool(
 		upsert(db, merged)
 		result = merged
 	})
+	if (result) invalidateScopeCache(PROXY_POOLS_SCOPE)
 	return result
 }
 
@@ -151,6 +173,7 @@ export async function deleteProxyPool(id: string): Promise<ProxyPoolRecord | nul
 		removed = rowToPool(row)
 		db.run(`DELETE FROM proxyPools WHERE id = ?`, [id])
 	})
+	if (removed) invalidateScopeCache(PROXY_POOLS_SCOPE)
 	return removed
 }
 
@@ -177,5 +200,6 @@ export async function deleteProxyPools(ids: string[] = []): Promise<ProxyPoolRec
 		db.run(`DELETE FROM proxyPools WHERE id IN (${placeholders})`, unique)
 		removed = rows.map(rowToPool)
 	})
+	if (removed.length > 0) invalidateScopeCache(PROXY_POOLS_SCOPE)
 	return removed
 }

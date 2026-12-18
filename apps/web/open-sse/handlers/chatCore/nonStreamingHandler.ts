@@ -63,6 +63,7 @@ export async function handleNonStreamingResponse({
 	translatedBody,
 	finalBody,
 	requestStartTime,
+	usageRequestId = null,
 	connectionId,
 	apiKey,
 	requestedModel,
@@ -239,6 +240,7 @@ export async function handleNonStreamingResponse({
 		silent: true,
 		// No first token to time here, only the whole call.
 		latency: { total: elapsedMs },
+		requestId: usageRequestId,
 	})
 	if (log?.line)
 		log.line(

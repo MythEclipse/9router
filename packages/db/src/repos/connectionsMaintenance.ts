@@ -6,9 +6,11 @@
 
 import { getAdapter } from "../driver.ts"
 import { stringifyJson } from "../helpers/jsonCol.ts"
+import { invalidateScopeCache } from "../helpers/scopeCache.ts"
 
 import { getCombos } from "./combosRepo.ts"
 import { getModelInfoCoreSync, reorderInTx, rowToConn, upsert } from "./connectionsHelpers.ts"
+import { CONNECTIONS_SCOPE } from "./connectionsRead.ts"
 import type { ProviderConnectionRow } from "./connectionsTypes.ts"
 
 export async function deleteProviderConnection(id: string): Promise<boolean> {
@@ -53,8 +55,10 @@ export async function deleteProviderConnection(id: string): Promise<boolean> {
 				}
 			}
 		}
+		invalidateScopeCache("combos")
 	}
 
+	if (ok) invalidateScopeCache(CONNECTIONS_SCOPE)
 	return ok
 }
 
@@ -65,12 +69,14 @@ export async function deleteProviderConnectionsByProvider(providerId: string): P
 		[providerId],
 	)
 	db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId])
+	invalidateScopeCache(CONNECTIONS_SCOPE)
 	return before?.n || 0
 }
 
 export async function reorderProviderConnections(providerId: string): Promise<void> {
 	const db = await getAdapter()
 	db.transaction(() => reorderInTx(db, providerId))
+	invalidateScopeCache(CONNECTIONS_SCOPE)
 }
 
 /**
@@ -124,5 +130,6 @@ export async function cleanupProviderConnections() {
 			if (dirty) upsert(db, conn)
 		}
 	})
+	if (cleaned > 0) invalidateScopeCache(CONNECTIONS_SCOPE)
 	return cleaned
 }

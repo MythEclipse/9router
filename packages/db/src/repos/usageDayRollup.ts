@@ -4,10 +4,12 @@
  * Extracted verbatim from usageRepo.ts. No behaviour change.
  */
 
+import { calculateCostFromTokens } from "@9router/pricing"
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
 import { resolvedModelOf } from "../helpers/modelLabel.ts"
 import type { DbRow, ResolvedDbAdapter } from "../types.ts"
+import { getPricingForModel } from "./pricingRepo.ts"
 import {
 	apiKeyBucketId,
 	CONN_CACHE_TTL_MS,
@@ -279,14 +281,12 @@ export async function calculateCost(
 ): Promise<number> {
 	if (!tokens || !provider || !model) return 0
 	try {
-		const { getPricingForModel } = await import("./pricingRepo.ts")
 		const pricing = await getPricingForModel(provider, model)
 		if (!pricing) return 0
 
 		// Delegate the actual math to the single source of truth (avoids the two
 		// copies drifting apart - see open-sse/providers/pricing.js for the
 		// cache-inclusive prompt_tokens convention this assumes).
-		const { calculateCostFromTokens } = await import("@9router/pricing")
 		return calculateCostFromTokens(tokens, pricing)
 	} catch (e) {
 		console.error("Error calculating cost:", e)

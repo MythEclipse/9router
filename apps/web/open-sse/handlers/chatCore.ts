@@ -108,6 +108,7 @@ export async function handleChatCore(options: ChatCoreOptions): Promise<ChatCore
 	const { provider, model } = modelInfo
 	const {
 		requestStartTime,
+		usageRequestId,
 		sessionSeed,
 		reqTag,
 		trackedModel,
@@ -151,6 +152,7 @@ export async function handleChatCore(options: ChatCoreOptions): Promise<ChatCore
 		toolCallFallbackEnabled,
 		providerOverrides,
 		clientSignal,
+		usageRequestId,
 	})
 	if ((prepared as { error?: unknown }).error) return (prepared as { error: ChatCoreResult }).error
 	const {
@@ -219,6 +221,7 @@ export async function handleChatCore(options: ChatCoreOptions): Promise<ChatCore
 		modelMultipliers,
 		isAntiProbe,
 		semanticCacheEnabled: Boolean(semanticCache?.enabled),
+		usageRequestId,
 	}
 	const appendLog = (extra) =>
 		appendRequestLog({

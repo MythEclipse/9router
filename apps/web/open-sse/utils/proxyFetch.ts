@@ -248,6 +248,19 @@ const HTTPS_PORT = 443
 const HTTP_SUCCESS_MIN = 200
 const HTTP_SUCCESS_MAX = 300
 
+const DNS_INFLIGHT = new Map<string, Promise<string | null>>()
+let sharedResolve4: ((hostname: string) => Promise<string[]>) | null = null
+
+async function getSharedResolve4() {
+	if (sharedResolve4) return sharedResolve4
+	const dns = await import("node:dns")
+	const { promisify } = await import("node:util")
+	const resolver = new dns.Resolver()
+	resolver.setServers(GOOGLE_DNS_SERVERS)
+	sharedResolve4 = promisify(resolver.resolve4.bind(resolver))
+	return sharedResolve4
+}
+
 /**
  * Resolve real IP using Google DNS (bypass system DNS)
  */
@@ -255,19 +268,26 @@ async function resolveRealIP(hostname) {
 	const cached = DNS_CACHE.get(hostname)
 	if (cached && Date.now() < cached.expiry) return cached.ip
 
-	try {
-		const dns = await import("node:dns")
-		const { promisify } = await import("node:util")
-		const resolver = new dns.Resolver()
-		resolver.setServers(GOOGLE_DNS_SERVERS)
-		const resolve4 = promisify(resolver.resolve4.bind(resolver))
-		const addresses = await resolve4(hostname)
-		DNS_CACHE.set(hostname, { ip: addresses[0], expiry: Date.now() + MEMORY_CONFIG.dnsCacheTtlMs })
-		return addresses[0]
-	} catch (error) {
-		console.warn(`[ProxyFetch] DNS resolve failed for ${hostname}:`, error.message)
-		return null
-	}
+	const existing = DNS_INFLIGHT.get(hostname)
+	if (existing) return existing
+
+	const promise = (async () => {
+		try {
+			const resolve4 = await getSharedResolve4()
+			const addresses = await resolve4(hostname)
+			DNS_CACHE.set(hostname, { ip: addresses[0], expiry: Date.now() + MEMORY_CONFIG.dnsCacheTtlMs })
+			return addresses[0]
+		} catch (error) {
+			console.warn(`[ProxyFetch] DNS resolve failed for ${hostname}:`, error.message)
+			return null
+		} finally {
+			if (DNS_INFLIGHT.get(hostname) === promise) {
+				DNS_INFLIGHT.delete(hostname)
+			}
+		}
+	})()
+	DNS_INFLIGHT.set(hostname, promise)
+	return promise
 }
 
 /**

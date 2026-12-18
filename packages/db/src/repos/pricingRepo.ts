@@ -1,4 +1,8 @@
-import type { ModelPricing as CatalogModelPricing } from "@9router/pricing"
+import {
+	type ModelPricing as CatalogModelPricing,
+	PROVIDER_PRICING,
+	getPricingForModel as resolveConstPricing,
+} from "@9router/pricing"
 import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
 import { makeKv } from "../helpers/kvStore.ts"
@@ -17,6 +21,7 @@ export type PricingUpdate = Record<string, Record<string, ModelPricing>>
 
 /** A memoised value with the instant it goes stale. */
 interface CacheEntry<T> {
+	adapter: unknown
 	value: T | null
 	expiresAt: number
 }
@@ -24,7 +29,7 @@ interface CacheEntry<T> {
 const pricingKv = makeKv("pricing")
 const CACHE_TTL_MS = 5000
 
-let cache: CacheEntry<PricingMap> = { value: null, expiresAt: 0 }
+let cache: CacheEntry<PricingMap> = { adapter: null, value: null, expiresAt: 0 }
 /**
  * User pricing overrides, memoised for the same window as the merged map.
  *
@@ -33,11 +38,11 @@ let cache: CacheEntry<PricingMap> = { value: null, expiresAt: 0 }
  * completed request, purely to price a row. Invalidated together with the merged
  * map, so an edit is visible on the next call.
  */
-let userCache: CacheEntry<PricingMap> = { value: null, expiresAt: 0 }
+let userCache: CacheEntry<PricingMap> = { adapter: null, value: null, expiresAt: 0 }
 
 function invalidate() {
-	cache = { value: null, expiresAt: 0 }
-	userCache = { value: null, expiresAt: 0 }
+	cache = { adapter: null, value: null, expiresAt: 0 }
+	userCache = { adapter: null, value: null, expiresAt: 0 }
 }
 
 /**
@@ -54,10 +59,13 @@ async function getUserPricing(): Promise<PricingMap> {
 }
 
 async function getUserPricingCached(): Promise<PricingMap> {
+	const db = await getAdapter()
 	const now = Date.now()
-	if (userCache.value && userCache.expiresAt > now) return userCache.value
+	if (userCache.adapter === db && userCache.value && userCache.expiresAt > now) {
+		return userCache.value
+	}
 	const value = await getUserPricing()
-	userCache = { value, expiresAt: now + CACHE_TTL_MS }
+	userCache = { adapter: db, value, expiresAt: now + CACHE_TTL_MS }
 	return value
 }
 
@@ -77,11 +85,11 @@ function mergeProvider(
 }
 
 export async function getPricing(): Promise<PricingMap> {
+	const db = await getAdapter()
 	const now = Date.now()
-	if (cache.value && cache.expiresAt > now) return cache.value
+	if (cache.adapter === db && cache.value && cache.expiresAt > now) return cache.value
 
 	const userPricing = await getUserPricing()
-	const { PROVIDER_PRICING } = await import("@9router/pricing")
 	const merged: PricingMap = {}
 
 	for (const [provider, models] of Object.entries(
@@ -99,7 +107,7 @@ export async function getPricing(): Promise<PricingMap> {
 		merged[provider] = { ...models }
 	}
 
-	cache = { value: merged, expiresAt: now + CACHE_TTL_MS }
+	cache = { adapter: db, value: merged, expiresAt: now + CACHE_TTL_MS }
 	return merged
 }
 
@@ -110,8 +118,7 @@ export async function getPricingForModel(
 	if (!model) return null
 	const userPricing = await getUserPricingCached()
 	if (provider && userPricing[provider]?.[model]) return userPricing[provider][model]
-	const { getPricingForModel: resolveConst } = await import("@9router/pricing")
-	return resolveConst(provider, model) as ModelPricing | null
+	return resolveConstPricing(provider, model) as ModelPricing | null
 }
 
 // Atomic merge inside transaction (per-provider read-modify-write)

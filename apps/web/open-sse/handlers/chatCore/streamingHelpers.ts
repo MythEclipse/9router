@@ -151,6 +151,7 @@ export function buildOnStreamComplete({
 	log,
 	modelMultipliers = null,
 	isAntiProbe = false,
+	usageRequestId = null,
 }) {
 	const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
 
@@ -202,6 +203,7 @@ export function buildOnStreamComplete({
 			// The one place that knows both ends of the stream, so the one place that can
 			// record how long it took.
 			latency,
+			requestId: usageRequestId,
 		})
 		if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage: finalUsage, latency }))
 	}

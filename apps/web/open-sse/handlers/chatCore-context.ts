@@ -52,6 +52,7 @@ export async function prepareChatCoreContext(options: ChatCoreOptions) {
 	const { clientSignal = null } = streamConfig
 	const { provider, model } = modelInfo
 	const requestStartTime = Date.now()
+	const usageRequestId = `${requestStartTime.toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 	// Stable per-session color so all lines of one CLI conversation share a tag
 	const sessionSeed = (() => {
 		try {
@@ -271,6 +272,7 @@ export async function prepareChatCoreContext(options: ChatCoreOptions) {
 		provider,
 		model,
 		requestStartTime,
+		usageRequestId,
 		sessionSeed,
 		reqTag,
 		trackedModel,

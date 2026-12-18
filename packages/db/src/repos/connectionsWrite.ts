@@ -6,6 +6,7 @@
 
 import { v4 as uuidv4 } from "uuid"
 import { getAdapter } from "../driver.ts"
+import { invalidateScopeCache } from "../helpers/scopeCache.ts"
 
 import {
 	deriveConnectionName,
@@ -15,6 +16,7 @@ import {
 	rowToConn,
 	upsert,
 } from "./connectionsHelpers.ts"
+import { CONNECTIONS_SCOPE } from "./connectionsRead.ts"
 import type {
 	CreateConnectionInput,
 	ProviderConnectionRecord,
@@ -163,6 +165,7 @@ export async function createProviderConnection(
 		result = conn
 	})
 
+	invalidateScopeCache(CONNECTIONS_SCOPE)
 	return result
 }
 
@@ -190,5 +193,6 @@ export async function updateProviderConnection(
 		if (data.priority !== undefined) reorderInTx(db, existing.provider)
 		result = merged
 	})
+	invalidateScopeCache(CONNECTIONS_SCOPE)
 	return result
 }

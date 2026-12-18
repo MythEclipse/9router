@@ -8,7 +8,7 @@ import { getAdapter } from "../driver.ts"
 import { parseJson, stringifyJson } from "../helpers/jsonCol.ts"
 import { resolvedModelOf } from "../helpers/modelLabel.ts"
 import type { DbRow, ResolvedDbAdapter } from "../types.ts"
-
+import { recordApiKeyUsageInWindow } from "./apiKeysValidate.ts"
 import { calculateCost, stageDayEntry } from "./usageDayRollup.ts"
 import { clearPendingRow } from "./usageLogs.ts"
 import {
@@ -189,40 +189,30 @@ export async function saveRequestUsage(
 				[String(next)],
 			)
 
-			// Update API Key usedTokens and sliding window
+			// Update API Key usedTokens, usedRequests, costSpent and sliding window in one statement
 			if (entry.apiKey) {
 				const totalTokens = promptTokens + completionTokens
-				if (totalTokens > 0) {
-					db.run(`UPDATE apiKeys SET usedTokens = COALESCE(usedTokens, 0) + ? WHERE key = ?`, [
-						totalTokens,
-						entry.apiKey,
-					])
-				}
-				// Request counter for keys limited by request count, bumped once per logged
-				// usage row so the gate and this writer read the same number.
-				db.run(`UPDATE apiKeys SET usedRequests = COALESCE(usedRequests, 0) + 1 WHERE key = ?`, [
-					entry.apiKey,
-				])
-				// Daily cost counter, written in the same transaction as the usage row so the
-				// two can never disagree. date('now') is UTC, the same bucket utcDayKey()
-				// returns: a new day replaces the counter instead of adding to yesterday's.
 				const cost = Number(entry.cost) || 0
 				if (cost > 0) {
 					db.run(
 						`UPDATE apiKeys
-                   SET costSpent = CASE WHEN costDay = date('now') THEN COALESCE(costSpent, 0) + ? ELSE ? END,
+                   SET usedTokens = COALESCE(usedTokens, 0) + ?,
+                       usedRequests = COALESCE(usedRequests, 0) + 1,
+                       costSpent = CASE WHEN costDay = date('now') THEN COALESCE(costSpent, 0) + ? ELSE ? END,
                        costDay = date('now')
                  WHERE key = ?`,
-						[cost, cost, entry.apiKey],
+						[totalTokens, cost, cost, entry.apiKey],
+					)
+				} else {
+					db.run(
+						`UPDATE apiKeys
+                   SET usedTokens = COALESCE(usedTokens, 0) + ?,
+                       usedRequests = COALESCE(usedRequests, 0) + 1
+                 WHERE key = ?`,
+						[totalTokens, entry.apiKey],
 					)
 				}
-				import("./apiKeysRepo.ts")
-					.then(({ recordApiKeyUsageInWindow }) => {
-						// The sink ignores an empty key; a request recorded without one has
-						// nothing to attribute the window to.
-						recordApiKeyUsageInWindow(entry.apiKey ?? "", totalTokens)
-					})
-					.catch(() => {})
+				recordApiKeyUsageInWindow(entry.apiKey, totalTokens)
 			}
 
 			inserted = true

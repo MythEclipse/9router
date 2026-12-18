@@ -186,4 +186,95 @@ describe("concurrency and non-blocking optimizations", () => {
 		await res1.body?.cancel()
 		await res2.body?.cancel()
 	})
+
+	it("caches providerConnections and proxyPools and invalidates immediately on writes", async () => {
+		vi.resetModules()
+		delete global._dbAdapter
+		const { invalidateAllScopeCaches } = await import("../../packages/db/src/helpers/scopeCache.ts")
+		invalidateAllScopeCaches()
+
+		const {
+			createProviderConnection,
+			getProviderConnections,
+			getProviderConnectionById,
+			updateProviderConnection,
+			deleteProviderConnection,
+		} = await import("@9router/db/repos/connectionsRepo")
+		const { createProxyPool, getProxyPools, getProxyPoolById, updateProxyPool, deleteProxyPool } =
+			await import("@9router/db/repos/proxyPoolsRepo")
+
+		const conn = await createProviderConnection({
+			provider: "openai",
+			authType: "apikey",
+			name: `conn-${Date.now()}`,
+			apiKey: "sk-test",
+		})
+		expect(conn).toBeTruthy()
+		const list1 = await getProviderConnections({ provider: "openai", isActive: true })
+		const list2 = await getProviderConnections({ provider: "openai", isActive: true })
+		expect(list1.some((c) => c.id === conn!.id)).toBe(true)
+		expect(list2.some((c) => c.id === conn!.id)).toBe(true)
+		expect((await getProviderConnectionById(conn!.id))?.name).toBe(conn!.name)
+
+		await updateProviderConnection(conn!.id, { name: "conn-updated" })
+		expect((await getProviderConnectionById(conn!.id))?.name).toBe("conn-updated")
+
+		await deleteProviderConnection(conn!.id)
+		expect(await getProviderConnectionById(conn!.id)).toBeNull()
+
+		const pool = await createProxyPool({
+			name: `pool-${Date.now()}`,
+			proxyUrl: "http://127.0.0.1:8080",
+		})
+		expect((await getProxyPools({ isActive: true })).some((p) => p.id === pool.id)).toBe(true)
+		expect((await getProxyPoolById(pool.id))?.name).toBe(pool.name)
+
+		await updateProxyPool(pool.id, { name: "pool-updated" })
+		expect((await getProxyPoolById(pool.id))?.name).toBe("pool-updated")
+
+		await deleteProxyPool(pool.id)
+		expect(await getProxyPoolById(pool.id)).toBeNull()
+	})
+
+	it("clears PENDING row by indexed requestId and updates apiKey counters in one statement", async () => {
+		vi.resetModules()
+		delete global._dbAdapter
+		const { getAdapter } = await import("../../packages/db/src/driver.ts")
+		const { createApiKey, getApiKeyByKey, invalidateApiKeyCache } = await import(
+			"@9router/db/repos/apiKeysRepo"
+		)
+		const { appendRequestLog, saveRequestUsage } = await import("@9router/db/repos/usageRepo")
+		invalidateApiKeyCache()
+
+		const key = await createApiKey(`usage-${Date.now()}`, "machine-1")
+		const reqId = `req-${Date.now()}`
+
+		await appendRequestLog({
+			model: "gpt-4o",
+			provider: "openai",
+			status: "PENDING",
+			requestId: reqId,
+		})
+
+		await saveRequestUsage({
+			provider: "openai",
+			model: "gpt-4o",
+			apiKey: key.key,
+			tokens: { prompt_tokens: 10, completion_tokens: 20 },
+			status: "ok",
+			requestId: reqId,
+		})
+
+		const db = await getAdapter()
+		const pendingLeft = db.all<{ id: number }>(
+			`SELECT id FROM usageHistory WHERE requestId = ? AND status = 'pending'`,
+			[reqId],
+		)
+		expect(pendingLeft).toHaveLength(0)
+
+		invalidateApiKeyCache()
+		const updatedKey = await getApiKeyByKey(key.key)
+		expect(updatedKey?.usedTokens).toBe(30)
+		expect(updatedKey?.usedRequests).toBe(1)
+	})
 })

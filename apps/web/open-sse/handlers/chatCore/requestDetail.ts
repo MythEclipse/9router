@@ -173,6 +173,7 @@ export interface SaveUsageStatsInput {
 	readonly status?: string | number | null
 	readonly latency?: { readonly ttft?: number | null; readonly total?: number | null } | null
 	readonly cached?: boolean
+	readonly requestId?: string | null
 }
 
 export function saveUsageStats({
@@ -188,6 +189,7 @@ export function saveUsageStats({
 	status = null,
 	latency = null,
 	cached = false,
+	requestId = null,
 }: SaveUsageStatsInput) {
 	// Health is filed before any early return: this is the one place that sees every finished
 	// request with both its account and its duration, and a request that reported no tokens is
@@ -244,6 +246,7 @@ export function saveUsageStats({
 		// no first token to time.
 		ttftMs: typeof latency?.ttft === "number" && latency.ttft > 0 ? latency.ttft : null,
 		cached: cached === true,
+		requestId: requestId || undefined,
 	}).catch(() => {})
 }
 

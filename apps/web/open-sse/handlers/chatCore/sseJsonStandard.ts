@@ -72,6 +72,7 @@ export async function handleStandardSseToJson(ctx: ForcedSSEToJsonContext) {
 		appendLog,
 		onRequestSuccess,
 		modelMultipliers,
+		usageRequestId = null,
 		log,
 		reqTag,
 		connectionId,
@@ -133,6 +134,7 @@ export async function handleStandardSseToJson(ctx: ForcedSSEToJsonContext) {
 			silent: true,
 			// The stream is consumed before this point, so the duration is complete.
 			latency: { total: Date.now() - requestStartTime },
+			requestId: usageRequestId,
 		})
 		if (log?.line)
 			log.line(
