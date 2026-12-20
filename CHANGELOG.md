@@ -1,4 +1,4 @@
-# v37.2.1 (2026-12-20) · 2 commits
+# v37.2.1 (2026-12-20) · 3 commits
 
 ## Fixes
 - **Opencode**: sync provider to OpenCode v2.6.6 (@opencode/cli)
@@ -8,6 +8,10 @@
 - **Opencode**: make the CLI client's request and stream identical to a direct call
 
   An OpenCode CLI pointed at 9router now reaches opencode.ai exactly as it does when pointed at opencode.ai directly. The client's own `# Your Model` block (`Provider ID: 9router`, prefixed model id) is restated as `opencode` + the bare id + the models.dev name while its date and `<env>` blocks stay untouched; the executor stops injecting `prompt_cache_key`, drops the invented `b3`/`traceparent` headers and sends the CLI's `Accept: */*`; the display name now resolves through `PROVIDER_MODELS` instead of the always-empty `config.models` read. For the CLI client, upstream SSE frames are passed through untouched (no id rewrites, estimated-usage injection or reasoning-alias lift), while other clients on the lane keep the normal normalization.
+
+- **Opencode**: retry broken-pipe transport failures on a fresh session
+
+  Large free-lane requests occasionally die in wreq-js with `stream closed because of a broken pipe` while sending the body (a dropped keep-alive socket or proxy tunnel). Because the opencode registry sets 502 retries to 0, the transport error surfaced immediately as HTTP 502. `BaseExecutor` now honors a dedicated `network` retry slot for transport exceptions even when HTTP 502 responses are not retried, the opencode registry sets `network: { attempts: 2, delayMs: 1000 }`, `proxyFetch` forwards `forceFreshSocket` to proxyCapable direct-fetch adapters, and `opencodeTlsClient` rebuilds the wreq session for the proxy on a fresh-session retry (retiring the old one after a grace period so in-flight streams are not aborted).
 
 # v35.3.1 (2026-12-15) · 2 commits
 
