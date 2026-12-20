@@ -4,6 +4,7 @@ import {
 	OPENCODE_CLIENT,
 	OPENCODE_UA,
 } from "../config/opencodeIdentity.ts"
+import { findModelName, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.ts"
 import { PROVIDERS } from "../config/providers.ts"
 import { MEMORY_CONFIG } from "../config/runtimeConfig.ts"
 import { isMuseSparkModel } from "../providers/models/helpers.ts"
@@ -11,7 +12,11 @@ import { ANTHROPIC_API_VERSION } from "../providers/shared.ts"
 import { getThinkingLevels } from "../providers/thinkingLevels.ts"
 import { OpencodeTlsUnavailableError, opencodeTlsFetch } from "../services/opencodeTlsClient.ts"
 import { normalizeResponsesInput } from "../translator/formats/responsesApi.ts"
-import { applyAgentHarness, loadAgentHarness } from "../utils/opencodeAgentHarness.ts"
+import {
+	applyAgentHarness,
+	loadAgentHarness,
+	restatePreambleModel,
+} from "../utils/opencodeAgentHarness.ts"
 import { applyFingerprintTools } from "../utils/opencodeFingerprint.ts"
 import { composePreamble, environmentIdentity } from "../utils/opencodePreamble.ts"
 import { injectReasoningContent } from "../utils/reasoningContentInjector.ts"
@@ -35,15 +40,6 @@ function projectHash(): string {
 	return projectHashCache
 }
 
-/** Fresh W3C + B3 trace context, regenerated for every request. */
-function randomTraceContext(): { b3: string; traceparent: string } {
-	const traceId = crypto.randomBytes(16).toString("hex")
-	const spanId = crypto.randomBytes(8).toString("hex")
-	return {
-		b3: `${traceId}-${spanId}-1-${crypto.randomBytes(8).toString("hex")}`,
-		traceparent: `00-${traceId}-${spanId}-01`,
-	}
-}
 const MAX_SESSION_LENGTH = 256
 const SESSION_HEADER = "x-opencode-session"
 const SESSION_FIELD = "_opencodeSession"
@@ -314,14 +310,13 @@ function baseModelId(model) {
 /**
  * The display name the CLI states for a model.
  *
- * `# Your Model` reports `Big Pickle` for `big-pickle`, so the registry's name is
- * what belongs in the preamble. An id the registry does not know is reported as
- * itself rather than guessed at.
+ * `# Your Model` reports `Big Pickle` for `big-pickle` (models.dev's name, which
+ * the registry mirrors), so the registry lookup is what belongs in the preamble.
+ * An id the registry does not know is reported as itself rather than guessed at.
  */
-function modelDisplayName(config, modelID) {
-	const models = (config as { models?: { id?: string; name?: string }[] })?.models
-	if (!Array.isArray(models)) return modelID
-	return models.find((entry) => entry?.id === modelID)?.name || modelID
+function modelDisplayName(provider, modelID) {
+	const alias = PROVIDER_ID_TO_ALIAS[provider] || provider
+	return findModelName(alias, modelID) || modelID
 }
 
 // Muse Spark ids are the only family served by /inference/v1/responses; every
@@ -340,11 +335,6 @@ export interface OpencodeCredentialContext {
 	credentials?: Record<string, unknown> | null
 	providerSessionId?: unknown
 	clientTool?: unknown
-}
-
-/** Extract the affinity key from a session ID for prompt_cache_key. */
-function affinityFromSession(sessionId: string): string {
-	return sessionId.slice(4) // strip "ses_" prefix
 }
 
 function resolveOpencodeSession(body, credentials, providerSessionId, clientTool) {
@@ -501,11 +491,12 @@ export class OpenCodeExecutor extends BaseExecutor {
 		} else if (body && typeof body === "object") {
 			applyFingerprintTools(body, false, { claude: isMessagesModel(model || body?.model) })
 			applyAgentHarness(body, harness)
-			// Add prompt_cache_key for cache affinity. The CLI sends this in the body.
-			// Resolve session here: credentials passed to transformRequest are the result of
-			// prepareRequestCredentials which already contains _opencodeSession.
-			const session = _credentials?._opencodeSession
-			if (session) body.prompt_cache_key = affinityFromSession(session)
+		}
+		if (body && typeof body === "object") {
+			// The CLI's own preamble names `Provider ID: 9router` and the prefixed
+			// model id; restate it as the direct opencode.ai request would.
+			const modelID = baseModelId(model || body.model) || "unknown"
+			restatePreambleModel(body, { modelName: modelDisplayName(this.provider, modelID), modelID })
 		}
 		return injectReasoningContent({ provider: this.provider, model, body })
 	}
@@ -524,7 +515,7 @@ export class OpenCodeExecutor extends BaseExecutor {
 		return {
 			preamble: composePreamble(this.harness.preamble, {
 				...environmentIdentity(),
-				modelName: modelDisplayName(this.config, modelID),
+				modelName: modelDisplayName(this.provider, modelID),
 				modelID,
 				today: new Date(),
 			}),
@@ -614,9 +605,9 @@ export class OpenCodeExecutor extends BaseExecutor {
 		const session =
 			credentials?.[SESSION_FIELD] || this.prepareRequestCredentials({ credentials })[SESSION_FIELD]
 		const project = lower["x-opencode-project"] || projectHash()
-		const trace = randomTraceContext()
 
-		// Match the fetch-backed OpenCode route's session-affinity headers.
+		// Match the CLI's headers exactly: the fetch-backed OpenCode route sends
+		// the session-affinity set, no invented trace headers, and `Accept: */*`.
 		const headers = {
 			"Content-Type": "application/json",
 			Authorization: authorizationOf(credentials),
@@ -627,9 +618,7 @@ export class OpenCodeExecutor extends BaseExecutor {
 			"x-session-affinity": session,
 			"x-session-id": session,
 			"x-opencode-project": project,
-			b3: trace.b3,
-			traceparent: trace.traceparent,
-			Accept: stream ? "text/event-stream" : "*/*",
+			Accept: "*/*",
 		}
 		if (url.endsWith("/messages")) headers["anthropic-version"] = ANTHROPIC_API_VERSION
 		return headers

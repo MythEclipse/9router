@@ -41,7 +41,7 @@ export interface PreambleIdentity extends PreambleEnvironment {
 	readonly today: Date
 }
 
-function modelBlock(identity: PreambleIdentity): string[] {
+function modelBlock(identity: Pick<PreambleIdentity, "modelName" | "modelID">): string[] {
 	return [
 		"# Your Model",
 		`- Name: ${identity.modelName}`,
@@ -107,6 +107,26 @@ function replaceSpan(lines: string[], span: LineSpan | null, block: string[]): s
 	if (!span) return lines
 	const [start, end] = span
 	return [...lines.slice(0, start), ...block, ...lines.slice(end)]
+}
+
+/**
+ * Restate only the `# Your Model` block of a preamble the caller already sent.
+ *
+ * A real OpenCode CLI pointed at 9router writes `- Provider ID: 9router` and a
+ * prefixed model id into its own preamble. Upstream expects the block the CLI
+ * writes when talking to opencode.ai directly, so rewrite that block and leave
+ * the caller's date and `<env>` blocks alone - those already describe the real
+ * client machine and match a direct request.
+ */
+export function restateModelBlock(
+	captured: string,
+	identity: Pick<PreambleIdentity, "modelName" | "modelID">,
+): string {
+	if (typeof captured !== "string" || !captured) return captured
+	const lines = captured.split("\n")
+	const span = modelSpan(lines)
+	if (!span) return captured
+	return replaceSpan(lines, span, modelBlock(identity)).join("\n")
 }
 
 /** `captured` with the model, date and environment blocks restated for this request. */

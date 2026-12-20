@@ -4,9 +4,14 @@ import {
 	OPENCODE_SESSION_RE,
 	OPENCODE_UA,
 } from "../config/opencodeIdentity.ts"
+import { findModelName, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.ts"
 import { isMuseSparkModel, isOpencodeFreeTierModel } from "../providers/models/helpers.ts"
 import { normalizeResponsesInput } from "../translator/formats/responsesApi.ts"
-import { applyAgentHarness, loadAgentHarness } from "../utils/opencodeAgentHarness.ts"
+import {
+	applyAgentHarness,
+	loadAgentHarness,
+	restatePreambleModel,
+} from "../utils/opencodeAgentHarness.ts"
 import {
 	appendMissingFingerprintTools,
 	concealFingerprintToolNames,
@@ -163,10 +168,9 @@ function isResponsesModel(model) {
 // skips translation): coerce items in place so malformed tool payloads 400 here
 // with a clear shape instead of upstream as InputValidationError.
 /** The display name the CLI states for a model; unknown ids report themselves. */
-function modelDisplayName(config, modelID) {
-	const models = (config as { models?: { id?: string; name?: string }[] })?.models
-	if (!Array.isArray(models)) return modelID
-	return models.find((entry) => entry?.id === modelID)?.name || modelID
+function modelDisplayName(provider, modelID) {
+	const alias = PROVIDER_ID_TO_ALIAS[provider] || provider
+	return findModelName(alias, modelID) || modelID
 }
 
 export class OpenCodeZenExecutor extends DefaultExecutor {
@@ -186,7 +190,7 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 		return {
 			preamble: composePreamble(this.harness.preamble, {
 				...environmentIdentity(),
-				modelName: modelDisplayName(this.config, modelID),
+				modelName: modelDisplayName(this.provider, modelID),
 				modelID,
 				today: new Date(),
 			}),
@@ -278,6 +282,11 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 		if (!isResponsesModel(model || body?.model)) {
 			ensureChatFingerprintTools(out)
 			applyAgentHarness(out, this.requestHarness(model || out?.model))
+			const modelID = baseModelId(model || out?.model) || "unknown"
+			restatePreambleModel(out, {
+				modelName: modelDisplayName(this.provider, modelID),
+				modelID,
+			})
 			return out
 		}
 		const normalized = normalizeResponsesInput(out.input)

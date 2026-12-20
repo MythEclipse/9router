@@ -396,4 +396,5 @@ export interface SSEStreamOptions {
 	apiKey?: string | null
 	credentials?: Credentials | null
 	aliasModel?: string | null
+	transparentPassthrough?: boolean
 }
