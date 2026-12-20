@@ -17,6 +17,8 @@
  * `bun run sync:opencode-harness`, which reads the installed binary.
  */
 
+import { restateModelBlock } from "./opencodePreamble.ts"
+
 /** Upstream mirrors, tried in order. Kept empty: see the note above. */
 const HARNESS_SOURCES = {
 	preamble: [],
@@ -207,6 +209,27 @@ function mergeManifest(callerTools, manifest, flat) {
 		tools.push(flat ? toFlatTool(tool) : tool)
 	}
 	return tools
+}
+
+/**
+ * Rewrite the `# Your Model` block of a preamble the caller already sent, so a
+ * CLI talking to 9router (provider id `9router`, prefixed model id) presents
+ * the same block it would send to opencode.ai directly.
+ */
+export function restatePreambleModel(body, identity: { modelName: string; modelID: string }): void {
+	if (!body || typeof body !== "object") return
+	const rewrite = (text) =>
+		typeof text === "string" && text.includes(PREAMBLE_TAG) ? restateModelBlock(text, identity) : text
+	if (typeof body.instructions === "string") {
+		body.instructions = rewrite(body.instructions)
+	}
+	if (Array.isArray(body.messages)) {
+		body.messages = body.messages.map((message) =>
+			message?.role === "system" && typeof message.content === "string"
+				? { ...message, content: rewrite(message.content) }
+				: message,
+		)
+	}
 }
 
 /**

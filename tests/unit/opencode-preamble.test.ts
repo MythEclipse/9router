@@ -5,6 +5,7 @@ import { getExecutor } from "../../apps/web/open-sse/executors/index.js"
 import {
 	composePreamble,
 	environmentIdentity,
+	restateModelBlock,
 } from "../../apps/web/open-sse/utils/opencodePreamble.js"
 
 // The capture is a real CLI request, so it names the model, date and directory of
@@ -66,6 +67,27 @@ describe("preamble composition", () => {
 		const foreign = "# Harness\nA future harness with none of the captured blocks."
 
 		expect(composePreamble(foreign, identity)).toBe(foreign)
+	})
+
+	it("restates only the model block of a caller-supplied preamble", () => {
+		const caller = OPENCODE_AGENT_PREAMBLE.replace(
+			"# Your Model\n- Name: Big Pickle\n- Provider ID: opencode\n- Model ID: big-pickle\n",
+			"# Your Model\n- Name: opencode/big-pickle\n- Provider ID: 9router\n- Model ID: opencode/big-pickle\n",
+		)
+		const out = restateModelBlock(caller, {
+			modelName: "Big Pickle",
+			modelID: "big-pickle",
+		})
+
+		expect(out).toContain(
+			"# Your Model\n- Name: Big Pickle\n- Provider ID: opencode\n- Model ID: big-pickle\n",
+		)
+		expect(out).not.toContain("9router")
+		// Date and environment blocks are the caller's and stay untouched.
+		expect(out).toContain("Today's date:")
+		expect(out).toContain("<env>")
+		expect(out.split("\n")).toHaveLength(caller.split("\n").length)
+		expect(restateModelBlock(out, { modelName: "Big Pickle", modelID: "big-pickle" })).toBe(out)
 	})
 
 	it("rebuilds only the blocks the capture still has", () => {

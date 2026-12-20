@@ -121,6 +121,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 		apiKey = null,
 		credentials = null,
 		aliasModel = null,
+		transparentPassthrough = false,
 	} = options
 
 	// The live request panel and the usage log name the model the caller spoke.
@@ -203,6 +204,12 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 	// clients, the thinking accumulation below and usage accounting see the text.
 	const liftAliases =
 		mode === STREAM_MODE.PASSTHROUGH && !!PROVIDERS[provider]?.quirks?.reasoningAliasFields
+
+	// The OpenCode CLI must see exactly the frames opencode.ai sent it: no
+	// rewritten ids, injected usage estimates or lifted aliases. Keep the
+	// accounting below, but pass every frame through untouched. Only the CLI
+	// client gets this; other clients on the lane keep the normal normalization.
+	const passFramesThrough = mode === STREAM_MODE.PASSTHROUGH && !!transparentPassthrough
 
 	// Usage/logging tail, callable from transform() as well as flush(): a client that
 	// closes right after the terminal event cancels the reader, and flush() never runs.
@@ -353,15 +360,17 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 			try {
 				let parsed = JSON.parse(payload)
 
-				const idFixed = fixInvalidId(parsed)
+				const idFixed = passFramesThrough ? false : fixInvalidId(parsed)
 				// A caller that spoke an alias must not be told the model that served it.
-				const aliased = applyModelAlias(parsed, aliasModel)
-				const toolNameFixed = fixStreamedToolNames(parsed)
+				const aliased = passFramesThrough ? false : applyModelAlias(parsed, aliasModel)
+				const toolNameFixed = passFramesThrough ? false : fixStreamedToolNames(parsed)
 
 				// A fragment that opens a new tool-call index without an id breaks
 				// strict OpenAI-compatible clients. Mint/reuse one before the
 				// chunk reaches the client.
-				const toolCallIdFixed = ensureStreamToolCallIds(parsed, seenToolCallIds)
+				const toolCallIdFixed = passFramesThrough
+					? false
+					: ensureStreamToolCallIds(parsed, seenToolCallIds)
 
 				// The fingerprint pass renames a colliding caller tool to an alias
 				// (read -> read_client). On this path nothing restored it, so the
@@ -378,7 +387,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 
 				// Ensure OpenAI-required fields are present on streaming chunks (Letta compat)
 				let fieldsInjected = false
-				if (parsed.choices !== undefined) {
+				if (!passFramesThrough && parsed.choices !== undefined) {
 					if (!parsed.object) {
 						parsed.object = "chat.completion.chunk"
 						fieldsInjected = true
@@ -390,11 +399,11 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 				}
 
 				// Strip Azure-specific non-standard fields from streaming chunks
-				if (parsed.prompt_filter_results !== undefined) {
+				if (!passFramesThrough && parsed.prompt_filter_results !== undefined) {
 					delete parsed.prompt_filter_results
 					fieldsInjected = true
 				}
-				if (parsed?.choices) {
+				if (!passFramesThrough && parsed?.choices) {
 					for (const choice of parsed.choices) {
 						if (choice.content_filter_results !== undefined) {
 							delete choice.content_filter_results
@@ -405,7 +414,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 
 				// Alias lanes: expose thinking as reasoning_content (additive) before
 				// the valuable-content check, so reasoning-only chunks survive.
-				if (liftAliases && parsed?.choices) {
+				if (liftAliases && !passFramesThrough && parsed?.choices) {
 					for (const choice of parsed.choices) {
 						if (choice?.delta) {
 							const lifted = liftReasoningAliases(choice.delta)
@@ -418,7 +427,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 				}
 
 				// Strip empty tool_calls arrays that break AI SDK reasoning tracking.
-				if (parsed?.choices) {
+				if (!passFramesThrough && parsed?.choices) {
 					for (const choice of parsed.choices) {
 						if (
 							choice.delta?.tool_calls &&
@@ -431,7 +440,11 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 					}
 				}
 
-				if (!hasValuableContent(parsed, FORMATS.OPENAI) && !hasValidUsage(parsed.usage)) {
+				if (
+					!passFramesThrough &&
+					!hasValuableContent(parsed, FORMATS.OPENAI) &&
+					!hasValidUsage(parsed.usage)
+				) {
 					currentOpenAIResponsesEvent = null
 					return
 				}
@@ -455,7 +468,12 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 				currentOpenAIResponsesEvent = null
 
 				const isFinishChunk = parsed.choices?.[0]?.finish_reason
-				if (isFinishChunk && totalContentLength === 0 && accumulatedThinking.length > 0) {
+				if (
+					!passFramesThrough &&
+					isFinishChunk &&
+					totalContentLength === 0 &&
+					accumulatedThinking.length > 0
+				) {
 					// Rescue zero-output tokens when thinking exhausted budget before content
 					const rescueChunk = {
 						id: parsed.id || `chatcmpl-${Date.now()}`,
@@ -470,7 +488,7 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 					totalContentLength += accumulatedThinking.length
 				}
 
-				if (isFinishChunk && parsed.usage) {
+				if (!passFramesThrough && isFinishChunk && parsed.usage) {
 					const reasoningTokens =
 						parsed.usage.completion_tokens_details?.reasoning_tokens || parsed.usage.reasoning_tokens || 0
 					if (
@@ -485,13 +503,13 @@ export function createSSEStream(options: SSEStreamOptions = {}) {
 				}
 
 				const lineEnding = isNdjsonLine || isTail ? "\n\n" : "\n"
-				if (isFinishChunk && !hasValidUsage(parsed.usage)) {
+				if (!passFramesThrough && isFinishChunk && !hasValidUsage(parsed.usage)) {
 					const estimated = estimateUsage(body, totalContentLength, FORMATS.OPENAI)
 					parsed.usage = filterUsageForFormat(estimated, FORMATS.OPENAI)
 					output = `data: ${JSON.stringify(parsed)}${lineEnding}`
 					usage = estimated
 					modified = true
-				} else if (isFinishChunk && usage) {
+				} else if (!passFramesThrough && isFinishChunk && usage) {
 					const buffered = addBufferToUsage(usage)
 					parsed.usage = filterUsageForFormat(buffered, FORMATS.OPENAI)
 					output = `data: ${JSON.stringify(parsed)}${lineEnding}`
@@ -861,6 +879,7 @@ export function createPassthroughStreamWithLogger(
 	apiKey = null,
 	toolNameMap = null,
 	aliasModel = null,
+	transparentPassthrough = false,
 ) {
 	return createSSEStream({
 		mode: STREAM_MODE.PASSTHROUGH,
@@ -873,5 +892,6 @@ export function createPassthroughStreamWithLogger(
 		apiKey,
 		toolNameMap,
 		aliasModel,
+		transparentPassthrough,
 	})
 }

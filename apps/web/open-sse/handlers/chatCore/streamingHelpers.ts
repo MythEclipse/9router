@@ -1,4 +1,5 @@
 import { saveRequestDetail } from "@/lib/usageDb"
+import { hasValidOpencodeVersion } from "../../config/opencodeIdentity.ts"
 import { PROVIDERS } from "../../config/providers.ts"
 import { HTTP_STATUS, STREAM_STALL_TIMEOUT_MS } from "../../config/runtimeConfig.ts"
 import { tapStreamForCache } from "../../rtk/cacheTap.ts"
@@ -31,6 +32,10 @@ const CODEX_SOURCE_TO_TARGET = {
 	[FORMATS.ANTIGRAVITY]: FORMATS.ANTIGRAVITY,
 	[FORMATS.GEMINI]: FORMATS.ANTIGRAVITY,
 }
+
+// Providers serving the OpenCode CLI's own lanes; a CLI client gets upstream
+// frames passed through without rewriting ids or injecting usage estimates.
+const OPENCODE_LANE = new Set(["opencode", "oc", "oc1", "opencode-zen", "ocz"])
 
 // Maximum length for upstream error messages (prevent information leakage)
 const MAX_ERROR_MESSAGE_LENGTH = 500
@@ -121,6 +126,9 @@ export function buildTransformStream({
 		)
 	}
 
+	// The OpenCode CLI pointed at 9router must see upstream frames untouched, so
+	// the passthrough stream skips id rewrites and usage injection for it.
+	const opencodeCli = OPENCODE_LANE.has(String(provider || "")) && hasValidOpencodeVersion(userAgent)
 	return createPassthroughStreamWithLogger(
 		provider,
 		reqLogger,
@@ -131,6 +139,7 @@ export function buildTransformStream({
 		apiKey,
 		toolNameMap,
 		aliasModel,
+		opencodeCli,
 	)
 }
 

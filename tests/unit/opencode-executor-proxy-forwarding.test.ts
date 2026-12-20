@@ -17,6 +17,7 @@ vi.mock("../../apps/web/open-sse/services/opencodeTlsClient.js", () => ({
 vi.mock("../../apps/web/open-sse/utils/opencodeAgentHarness.js", () => ({
 	loadAgentHarness: async () => null,
 	applyAgentHarness: () => {},
+	restatePreambleModel: () => {},
 }))
 
 describe("opencode executor forwards the resolved proxy", () => {

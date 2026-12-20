@@ -54,9 +54,9 @@ const Opencode = {
 		// plan-gated. Free = `cost.text.input.price === 0 && output.price === 0`.
 		{ id: "beam-free", name: "Beam Free", isFree: true },
 		{ id: "big-pickle", name: "Big Pickle", isFree: true },
-		{ id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free", isFree: true },
+		{ id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash 1214 Free", isFree: true },
 		{ id: "flint-40b-free", name: "Flint 40B Free", isFree: true },
-		{ id: "hy4-flash-free", name: "Hy4 Flash Free", isFree: true },
+		{ id: "hy4-flash-free", name: "Hy4 flash Free", isFree: true },
 		{ id: "iceman-free", name: "Iceman Free", isFree: true },
 		{ id: "mimo-v2.6-flash-free", name: "MiMo-V2.6-Flash Free", isFree: true },
 		{ id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning Free", isFree: true },

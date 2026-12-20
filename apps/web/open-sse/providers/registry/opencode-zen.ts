@@ -243,7 +243,7 @@ const OpencodeZen = {
 		{ id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash 1017", supportedFormats: ["openai"] },
 		{
 			id: "deepseek-v4.1-flash-free",
-			name: "DeepSeek V4.1 Flash Free",
+			name: "DeepSeek V4.1 Flash 1214 Free",
 			supportedFormats: ["openai"],
 		},
 		{ id: "flint-40b-free", name: "Flint 40B Free", supportedFormats: ["openai"] },
