@@ -1,9 +1,13 @@
-# v37.2.1 (2026-12-20) · 1 commit
+# v37.2.1 (2026-12-20) · 2 commits
 
 ## Fixes
 - **Opencode**: sync provider to OpenCode v2.6.6 (@opencode/cli)
 
   The `@opencode/cli` npm package now ships 2.6.6, so `OPENCODE_VERSION` moves from 2.5.1 to 2.6.6 and the User-Agent the free lane advertises follows it (`opencode/latest/2.6.6/cli`). The free-tier harness assets are re-captured from that binary — the preamble shrinks from 12662 to 11841 chars (the Code Mode catalog restructured, and the `/tmp/opencode` note moved below `</env>`), and the fingerprint `read`/`shell` definitions pick up the 2.6.6 text (`read` drops the `offset` minimum, `shell` gains the new timeout/background wording and session-ID note). `composePreamble` and `ENV_FINGERPRINT_PROMPT` now emit the `<env>` block without the `/tmp/opencode` line inside it, matching the CLI's shape instead of duplicating the line. Tests pin the new UA.
+
+- **Opencode**: make the CLI client's request and stream identical to a direct call
+
+  An OpenCode CLI pointed at 9router now reaches opencode.ai exactly as it does when pointed at opencode.ai directly. The client's own `# Your Model` block (`Provider ID: 9router`, prefixed model id) is restated as `opencode` + the bare id + the models.dev name while its date and `<env>` blocks stay untouched; the executor stops injecting `prompt_cache_key`, drops the invented `b3`/`traceparent` headers and sends the CLI's `Accept: */*`; the display name now resolves through `PROVIDER_MODELS` instead of the always-empty `config.models` read. For the CLI client, upstream SSE frames are passed through untouched (no id rewrites, estimated-usage injection or reasoning-alias lift), while other clients on the lane keep the normal normalization.
 
 # v35.3.1 (2026-12-15) · 2 commits
 
