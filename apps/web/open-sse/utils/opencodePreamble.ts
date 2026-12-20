@@ -7,7 +7,7 @@
  * system prompt contradicts the request body - it names `big-pickle` while the body
  * asks for something else - so these blocks are regenerated for every request.
  *
- * The formats are taken from the CLI binary (v2.1.4), not invented: the identity
+ * The formats are taken from the CLI binary (v2.6.6), not invented: the identity
  * plugin splices `# Your Model` at system index 1, and the `core/date` and
  * `core/environment` context providers render the other two.
  *
@@ -55,13 +55,14 @@ function dateBlock(identity: PreambleIdentity): string[] {
 }
 
 function environmentBlock(identity: PreambleIdentity): string[] {
+	// Since v2.6.3 the CLI emits the `<env>` block without the `/tmp/opencode`
+	// note: that line now trails the closing tag in the static prompt tail.
 	return [
 		"<env>",
 		`  Working directory: ${identity.workingDirectory}`,
 		`  Workspace root folder: ${identity.workspaceRoot}`,
 		`  Is directory a git repo: ${identity.isGitRepo ? "yes" : "no"}`,
 		`  Platform: ${identity.platform}`,
-		`  Prefer ${identity.tmpDirectory} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`,
 		"</env>",
 	]
 }

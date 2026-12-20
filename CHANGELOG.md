@@ -1,3 +1,10 @@
+# v37.2.1 (2026-12-20) · 1 commit
+
+## Fixes
+- **Opencode**: sync provider to OpenCode v2.6.6 (@opencode/cli)
+
+  The `@opencode/cli` npm package now ships 2.6.6, so `OPENCODE_VERSION` moves from 2.5.1 to 2.6.6 and the User-Agent the free lane advertises follows it (`opencode/latest/2.6.6/cli`). The free-tier harness assets are re-captured from that binary — the preamble shrinks from 12662 to 11841 chars (the Code Mode catalog restructured, and the `/tmp/opencode` note moved below `</env>`), and the fingerprint `read`/`shell` definitions pick up the 2.6.6 text (`read` drops the `offset` minimum, `shell` gains the new timeout/background wording and session-ID note). `composePreamble` and `ENV_FINGERPRINT_PROMPT` now emit the `<env>` block without the `/tmp/opencode` line inside it, matching the CLI's shape instead of duplicating the line. Tests pin the new UA.
+
 # v35.3.1 (2026-12-15) · 2 commits
 
 ## Fixes
