@@ -320,8 +320,11 @@ export class BaseExecutor {
 				if (error.name === "AbortError" && !isConnectTimeout) throw error
 
 				// Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
-				// so a silently-dropped keep-alive socket is never reused from the pool.
-				if (await tryRetry(urlIndex, String(HTTP_STATUS.BAD_GATEWAY), `network "${error.message}"`)) {
+				// so a silently-dropped keep-alive socket is never reused from the pool. A
+				// provider may set a dedicated `network` slot to retry transport failures even
+				// when it opts out of retrying HTTP 502 responses (e.g. opencode free tier).
+				const networkStatusKey = retryConfig["network"] ? "network" : String(HTTP_STATUS.BAD_GATEWAY)
+				if (await tryRetry(urlIndex, networkStatusKey, `network "${error.message}"`)) {
 					forceFreshSocketByUrl[urlIndex] = true
 					urlIndex--
 					continue

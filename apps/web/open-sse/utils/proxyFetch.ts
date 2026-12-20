@@ -532,7 +532,7 @@ async function fetchWithTlsFallback(
 		// Protocol adapters may need Node's HTTP/1 transport on the direct path.
 		// Keep proxy/no-proxy resolution and strict-proxy enforcement here.
 		if (!proxyUrl && (directFetch || options.directFetch)) {
-			return await (directFetch || options.directFetch)(url, options)
+			return await (directFetch || options.directFetch)(url, { ...options, forceFreshSocket })
 		}
 		const init = await withProxy(options, proxyUrl, false, forceFreshSocket)
 		return await (proxyUrl || isBunRuntime ? originalFetch(url, init) : directEgressFetch(url, init))
@@ -803,7 +803,7 @@ export async function proxyAwareFetch(
 	// keep the undici path below.
 	if (proxyUrl && effectiveDirectFetch?.proxyCapable === true) {
 		try {
-			const res = await effectiveDirectFetch(url, { ...options, proxyUrl }, proxyUrl)
+			const res = await effectiveDirectFetch(url, { ...options, proxyUrl, forceFreshSocket }, proxyUrl)
 			// Reported only after the adapter that holds the tunnel returned.
 			const via = res?.headers?.get?.("x-9r-proxy-via")
 			dbg(
@@ -901,7 +901,7 @@ export async function proxyAwareFetch(
 
 	// got-scraping disabled - use native fetch directly
 	// (Re-enable per-host by wrapping with tryGotScrapingFetch when needed)
-	if (directFetch) return directFetch(url, options)
+	if (directFetch) return directFetch(url, { ...options, forceFreshSocket } as RequestInit)
 	return fetchWithTlsFallback(url, options, null, null, forceFreshSocket)
 }
 

@@ -47,6 +47,7 @@ type WreqModule = {
 // tunnel. The key "" is the no-proxy (direct) session.
 const sessionsByProxy = new Map<string, Promise<WreqSession>>()
 const SESSIONS_MAX = 8
+const RETIRED_SESSION_GRACE_MS = 5 * 60 * 1000
 
 export class OpencodeTlsUnavailableError extends Error {
 	constructor(message: string) {
@@ -83,8 +84,24 @@ async function buildSession(proxyUrl?: string): Promise<WreqSession> {
 	return Object.assign(session, { __proxyKey: normalizeProxyKey(proxyUrl) })
 }
 
-async function loadSession(proxyUrl: string = ""): Promise<WreqSession> {
+function retireSession(session: WreqSession): void {
+	// In-flight streams may still be reading through this session; close the
+	// native handle only after a grace period so a retry never aborts them.
+	const timer = setTimeout(() => {
+		try {
+			void Promise.resolve(session.close?.()).catch(() => {})
+		} catch {}
+	}, RETIRED_SESSION_GRACE_MS)
+	timer.unref?.()
+}
+
+async function loadSession(proxyUrl: string = "", fresh = false): Promise<WreqSession> {
 	const key = normalizeProxyKey(proxyUrl)
+	if (fresh && sessionsByProxy.has(key)) {
+		const stale = sessionsByProxy.get(key)
+		sessionsByProxy.delete(key)
+		stale?.then?.((session) => retireSession(session)).catch(() => {})
+	}
 	if (!sessionsByProxy.has(key)) {
 		if (sessionsByProxy.size >= SESSIONS_MAX) {
 			// Evict oldest: a rotated-out pool identity should not hold connections.
@@ -118,11 +135,17 @@ export async function opencodeTlsFetch(
 		signal,
 		timeoutMs = DEFAULT_TIMEOUT_MS,
 		proxyUrl = "",
-	}: { signal?: AbortSignal; timeoutMs?: number; proxyUrl?: string } = {},
+		freshSession = false,
+	}: {
+		signal?: AbortSignal
+		timeoutMs?: number
+		proxyUrl?: string
+		freshSession?: boolean
+	} = {},
 ): Promise<Response> {
 	let session: WreqSession
 	try {
-		session = await loadSession(proxyUrl)
+		session = await loadSession(proxyUrl, freshSession)
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : "unknown"
 		throw new OpencodeTlsUnavailableError(

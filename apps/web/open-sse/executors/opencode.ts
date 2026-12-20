@@ -531,7 +531,11 @@ export class OpenCodeExecutor extends BaseExecutor {
 
 		const directFetch = async (url: any, options: any = {}, proxyUrl?: string) => {
 			try {
-				return await opencodeTlsFetch(url, options, { signal: options.signal, proxyUrl })
+				return await opencodeTlsFetch(url, options, {
+					signal: options.signal,
+					proxyUrl,
+					freshSession: options.forceFreshSocket === true,
+				})
 			} catch (error) {
 				if (!(error instanceof OpencodeTlsUnavailableError)) throw error
 				args.log?.warn?.("OPENCODE", `${error.message}; falling back to native fetch`)
