@@ -91,19 +91,18 @@ function hitsClaudeCodeSchemaGate(tool) {
 	return rule.properties.some((p) => props.includes(p))
 }
 
-// Verbatim from the OpenCode v2.0.26 CLI. Upstream compares description and
+// Verbatim from the OpenCode v2.6.6 CLI. Upstream compares description and
 // parameters, so do not reword or reformat these.
 const FINGERPRINT_TOOL_DEFINITIONS = {
 	read: {
 		description:
-			"Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
+			"Read the contents of a file or directory. Supports text files, images, and PDFs. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
 		parameters: {
 			type: "object",
 			properties: {
 				path: { type: "string", description: "File or directory to read" },
 				offset: {
 					type: "integer",
-					minimum: 0,
 					description: "The line or directory entry to start reading from (1-based)",
 				},
 				limit: {
@@ -119,7 +118,7 @@ const FINGERPRINT_TOOL_DEFINITIONS = {
 	},
 	shell: {
 		description:
-			"Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands accept an optional timeout, background commands have no timeout by default. Background commands return immediately, and you will be notified when they complete.",
+			"Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout move to the background. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -133,7 +132,7 @@ const FINGERPRINT_TOOL_DEFINITIONS = {
 					type: "integer",
 					minimum: 0,
 					description:
-						"Timeout in milliseconds. Set to 0 to disable the timeout. Defaults to 120000 for foreground commands. Background commands have no timeout by default.",
+						"Optional timeout in milliseconds. The foreground wait defaults to 120000 and is capped at 600000 (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.",
 				},
 				background: {
 					type: "boolean",
@@ -160,8 +159,9 @@ const ENV_FINGERPRINT_PROMPT = [
 	`  Workspace root folder: ${WORKSPACE_DIRECTORY}`,
 	"  Is directory a git repo: no",
 	`  Platform: ${process.platform}`,
-	`  Prefer ${TMP_DIRECTORY} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`,
 	"</env>",
+	"",
+	`Prefer ${TMP_DIRECTORY} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`,
 ].join("\n")
 
 /** The fingerprint name when `name` is exactly one; "" otherwise. */

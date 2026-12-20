@@ -71,12 +71,12 @@ describe("OpenCodeZenExecutor free-tier auth", () => {
 		expect(headers["Authorization"]).toBe("Bearer public")
 		expect(headers["x-opencode-session"]).toMatch(OPENCODE_SESSION_RE)
 		// Not sent: the shipping CLI has no such header (`strings` on opencode
-		// 2.4.5 -> 0 hits) and it is a 429 trigger on its own.
+		// 2.6.6 -> 0 hits) and it is a 429 trigger on its own.
 		expect(headers["x-opencode-request"]).toBeUndefined()
 		// The CLI sets UA and this header from one field; a UA ending in "/cli"
 		// while the header says "desktop" is a contradiction the gate can flag.
 		expect(headers["x-opencode-client"]).toBe("cli")
-		expect(headers["User-Agent"]).toBe("opencode/latest/2.5.1/cli")
+		expect(headers["User-Agent"]).toBe("opencode/latest/2.6.6/cli")
 	})
 
 	it("does the same for responses-endpoint free models", () => {

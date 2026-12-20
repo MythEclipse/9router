@@ -12,7 +12,7 @@ import {
 } from "../../apps/web/open-sse/config/opencodeIdentity.js"
 
 // The free tier admits a request only when it looks like the shipping CLI. These
-// assertions pin the identity to the binary: v2.4.5 (2026-12-04) builds its UA as
+// assertions pin the identity to the binary: v2.6.6 (2026-12-20) builds its UA as
 // `opencode/<channel>/<version>/<client>` and its session ids as ses_<12 hex><14 b62>.
 
 describe("opencode identity", () => {

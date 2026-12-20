@@ -264,7 +264,7 @@ export class OpenCodeZenExecutor extends DefaultExecutor {
 			// `Bearer public` succeeds. Paid models keep the connection key untouched.
 			headers["Authorization"] = "Bearer public"
 			// No x-opencode-request here. The shipping CLI never sends that header
-			// (`strings` on opencode 2.4.5: 0 occurrences), and live probes show it
+			// (`strings` on opencode 2.6.6: 0 occurrences), and live probes show it
 			// is itself a 429 trigger - identical payload, header removed, 200 OK.
 			delete headers["x-opencode-request"]
 		}
