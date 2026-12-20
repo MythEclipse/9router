@@ -154,6 +154,27 @@ describe("opencodeTlsClient proxy-aware sessions", () => {
 		await opencodeTlsFetch("https://opencode.ai/a", {}, { proxyUrl: "http://127.0.0.1:7890" })
 		expect(createSessionMock).toHaveBeenCalledTimes(2)
 	})
+
+	it("rebuilds the session for a retry that asks for a fresh socket", async () => {
+		const staleFetch = vi.fn().mockResolvedValue(new Response("stale", { status: 200 }))
+		const freshFetch = vi.fn().mockResolvedValue(new Response("fresh", { status: 200 }))
+		createSessionMock
+			.mockResolvedValueOnce(makeSession(staleFetch))
+			.mockResolvedValueOnce(makeSession(freshFetch))
+
+		const { opencodeTlsFetch } = await import("../../apps/web/open-sse/services/opencodeTlsClient.js")
+		await opencodeTlsFetch("https://opencode.ai/a", {}, { proxyUrl: "http://127.0.0.1:7890" })
+		const retried = await opencodeTlsFetch(
+			"https://opencode.ai/a",
+			{},
+			{ proxyUrl: "http://127.0.0.1:7890", freshSession: true },
+		)
+
+		expect(createSessionMock).toHaveBeenCalledTimes(2)
+		expect(staleFetch).toHaveBeenCalledTimes(1)
+		expect(freshFetch).toHaveBeenCalledTimes(1)
+		expect(await retried.text()).toBe("fresh")
+	})
 })
 
 describe("proxyAwareFetch delegates the proxy to the transport adapter", () => {
@@ -177,6 +198,25 @@ describe("proxyAwareFetch delegates the proxy to the transport adapter", () => {
 		// Third argument is the resolved proxy URL the adapter must tunnel through.
 		expect(adapter.mock.calls[0][2]).toBe("socks5://127.0.0.1:9050")
 		expect(adapter.mock.calls[0][1].proxyUrl).toBe("socks5://127.0.0.1:9050")
+	})
+
+	it("forwards forceFreshSocket to a proxyCapable adapter on a retry", async () => {
+		const adapter = Object.assign(vi.fn().mockResolvedValue(new Response("ok", { status: 200 })), {
+			proxyCapable: true,
+		})
+		const { proxyAwareFetch } = await import("../../apps/web/open-sse/utils/proxyFetch.js")
+
+		await proxyAwareFetch(
+			"https://opencode.ai/inference/v1/chat/completions",
+			{ method: "POST", body: "{}", directFetch: adapter } as any,
+			{
+				connectionProxyEnabled: true,
+				connectionProxyUrl: "socks5://127.0.0.1:9050",
+				forceFreshSocket: true,
+			} as any,
+		)
+
+		expect(adapter.mock.calls[0][1].forceFreshSocket).toBe(true)
 	})
 
 	it("keeps a non-proxyCapable adapter off the proxy path so the proxy still carries it", async () => {

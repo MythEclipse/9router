@@ -89,6 +89,34 @@ describe("BaseExecutor.execute - network error retry/fallback", () => {
 		expect(thrown?.message).toBe("boom")
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 	})
+
+	it("retries transport errors through a dedicated `network` slot when 502 HTTP retries are off", async () => {
+		const ex = makeExec({
+			baseUrl: "https://x/api",
+			retry: { 502: { attempts: 0, delayMs: 0 }, network: { attempts: 1, delayMs: 0 } },
+		})
+		fetchMock
+			.mockImplementationOnce(async () => {
+				throw new Error("stream closed because of a broken pipe")
+			})
+			.mockResolvedValueOnce(res(200))
+		const out = await ex.execute({ model: "m", body: {}, stream: false, credentials: creds })
+		expect(out.response.status).toBe(200)
+		expect(fetchMock).toHaveBeenCalledTimes(2)
+		// The retry must ask the transport for a fresh socket/session.
+		expect(fetchMock.mock.calls[1][2]?.forceFreshSocket).toBe(true)
+	})
+
+	it("does not retry an HTTP 502 response when only the `network` slot is set", async () => {
+		const ex = makeExec({
+			baseUrl: "https://x/api",
+			retry: { 502: { attempts: 0, delayMs: 0 }, network: { attempts: 2, delayMs: 0 } },
+		})
+		fetchMock.mockResolvedValue(res(502))
+		const out = await ex.execute({ model: "m", body: {}, stream: false, credentials: creds })
+		expect(out.response.status).toBe(502)
+		expect(fetchMock).toHaveBeenCalledTimes(1)
+	})
 })
 
 describe("BaseExecutor.execute - computeRetryDelay hook veto", () => {

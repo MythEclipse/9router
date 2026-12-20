@@ -28,6 +28,10 @@ const Opencode = {
 			502: { attempts: 0, delayMs: 0 },
 			503: { attempts: 0, delayMs: 0 },
 			504: { attempts: 0, delayMs: 0 },
+			// Transport failures (wreq-js "broken pipe" on a dropped keep-alive or
+			// proxy tunnel) never reached the model, so replay them on a fresh
+			// session even though HTTP 502/429 responses are not retried.
+			network: { attempts: 2, delayMs: 1000 },
 		},
 		// Zen reasoning models reject multi-turn history whose assistant messages
 		// carry no reasoning_content (400 missing_required_parameter), and the
