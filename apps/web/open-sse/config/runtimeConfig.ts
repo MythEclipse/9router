@@ -204,6 +204,15 @@ export const DEFAULT_RETRY_CONFIG: Record<number, RetryEntry> = {
 	504: { attempts: 2, delayMs: 3000 },
 }
 
+// Transient proxy-tunnel errors (e.g. local VPN proxy returning 503/ECONNREFUSED
+// while rotating or restarting the container) last longer than a single 3x3s
+// upstream retry window (~9s). Keep retrying strictly through the proxy — never
+// falling back to direct egress — for up to ~24s before giving up.
+export const PROXY_TUNNEL_RETRY_CONFIG: RetryEntry = {
+	attempts: 8,
+	delayMs: 3000,
+}
+
 // Normalize a retry entry to { attempts, delayMs }
 export function resolveRetryEntry(entry?: RetryEntryInput | null): RetryEntry {
 	if (entry == null) return { attempts: 0, delayMs: RETRY_CONFIG.delayMs }

@@ -3,6 +3,7 @@ import {
 	DEFAULT_RETRY_CONFIG,
 	FETCH_CONNECT_TIMEOUT_MS,
 	HTTP_STATUS,
+	PROXY_TUNNEL_RETRY_CONFIG,
 	resolveRetryEntry,
 } from "../config/runtimeConfig.ts"
 import type { TransportConfig } from "../providers/schema.ts"
@@ -26,6 +27,21 @@ import { proxyAwareFetch } from "../utils/proxyFetch.ts"
 
 /** Retry bookkeeping is per base-URL index. */
 type RetryAttempts = Record<number, number>
+
+const TRANSIENT_PROXY_TUNNEL_PATTERN =
+	/\b(?:502|503|504)\b|Proxy refused to open a tunnel|ECONNREFUSED|ECONNRESET|socket hang up|EPIPE/i
+
+/**
+ * Detect a transient proxy-tunnel failure raised by `proxyAwareFetch` while a
+ * local VPN/proxy container is rotating or restarting. Auth errors (407) are
+ * permanent and must not be retried.
+ */
+export function isTransientProxyTunnelError(err: unknown): boolean {
+	const msg = err instanceof Error ? err.message : String(err ?? "")
+	if (!msg.includes("[ProxyFetch] Proxy required but failed")) return false
+	if (/\b407\b|Proxy Authentication Required/i.test(msg)) return false
+	return TRANSIENT_PROXY_TUNNEL_PATTERN.test(msg)
+}
 
 /**
  * BaseExecutor - Base class for provider executors
@@ -187,6 +203,7 @@ export class BaseExecutor {
 		let lastError: (Error & { name?: string }) | null = null
 		let lastStatus = 0
 		const retryAttemptsByUrl: RetryAttempts = {}
+		const proxyTunnelRetryByUrl: RetryAttempts = {}
 		const forceFreshSocketByUrl: Record<number, boolean> = {}
 
 		// Merge default retry config with provider-specific config
@@ -318,6 +335,43 @@ export class BaseExecutor {
 				)
 				// Connect timeout is internal - convert to retryable network error, don't propagate AbortError
 				if (error.name === "AbortError" && !isConnectTimeout) throw error
+
+				// If the configured proxy is briefly unavailable (e.g. rotating/restarting
+				// a local VPN container and returning 503), wait and retry strictly through
+				// the proxy instead of skipping the account or falling back to direct egress.
+				if (isTransientProxyTunnelError(error)) {
+					const used = proxyTunnelRetryByUrl[urlIndex] || 0
+					const { attempts, delayMs } = PROXY_TUNNEL_RETRY_CONFIG
+					if (attempts > 0 && used < attempts) {
+						proxyTunnelRetryByUrl[urlIndex] = used + 1
+						log?.debug?.(
+							"RETRY",
+							`proxy rotating "${error.message}" retry ${used + 1}/${attempts} after ${delayMs / 1000}s`,
+						)
+						if (signal?.aborted) {
+							const abortErr = new Error("Request aborted during proxy retry backoff")
+							abortErr.name = "AbortError"
+							throw abortErr
+						}
+						await new Promise<void>((resolve, reject) => {
+							let timer: ReturnType<typeof setTimeout> | null = null
+							const onAbort = () => {
+								if (timer) clearTimeout(timer)
+								const abortErr = new Error("Request aborted during proxy retry backoff")
+								abortErr.name = "AbortError"
+								reject(abortErr)
+							}
+							timer = setTimeout(() => {
+								signal?.removeEventListener("abort", onAbort)
+								resolve()
+							}, delayMs)
+							signal?.addEventListener("abort", onAbort, { once: true })
+						})
+						forceFreshSocketByUrl[urlIndex] = true
+						urlIndex--
+						continue
+					}
+				}
 
 				// Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
 				// so a silently-dropped keep-alive socket is never reused from the pool. A
