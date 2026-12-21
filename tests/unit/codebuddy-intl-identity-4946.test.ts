@@ -8,12 +8,11 @@ import registry from "../../apps/web/open-sse/providers/registry/codebuddy-intl"
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, "../..")
 
-// The identity values below are the ones the official WorkBuddy AI desktop
-// client puts on POST /v2/chat/completions. Re-verified 2026-12-07 against
-// workbuddy.ai/v2/update (desktop 5.12.3.45607466) and the macOS arm64 package
-// it serves, whose bundled CLI reports 2.181.0. The desktop build pins its own
-// CLI, so the CLI segment tracks the package, not npm.
-const CAPTURED_UA = "WorkBuddy/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0"
+// The identity values below match the installed @tencent-ai/codebuddy-code
+// CLI (2.190.0), verified 2026-12-21 from product.json (`endpoint:
+// https://www.codebuddy.ai`, `platform: CLI`, `productName: CodeBuddy`) and
+// the CLI's live log posting to https://www.codebuddy.ai/v2/chat/completions.
+const CAPTURED_UA = "CLI/2.190.0 CodeBuddy/2.190.0"
 
 const CONVERSATION_HEADERS = [
 	"X-Conversation-ID",
@@ -45,32 +44,33 @@ function buildHeaders() {
 
 describe("codebuddy-intl outbound identity (#4946)", () => {
 	describe("registry transport", () => {
-		it("talks to the workbuddy.ai chat gateway", () => {
-			expect(registry.transport.baseUrl).toBe("https://www.workbuddy.ai/v2/chat/completions")
+		it("talks to the codebuddy.ai chat gateway", () => {
+			expect(registry.transport.baseUrl).toBe("https://www.codebuddy.ai/v2/chat/completions")
 		})
 
-		it("sends the captured desktop User-Agent", () => {
+		it("sends the installed CLI User-Agent", () => {
 			expect(registry.transport.headers["User-Agent"]).toBe(CAPTURED_UA)
 		})
 
-		it("identifies as WorkBuddy, not IDE", () => {
-			expect(registry.transport.headers["X-IDE-Type"]).toBe("WorkBuddy")
-			expect(registry.transport.headers["X-IDE-Name"]).toBe("WorkBuddy")
-			expect(registry.transport.headers["X-IDE-Version"]).toBe("5.12.3")
+		it("identifies as CLI, matching product.json", () => {
+			expect(registry.transport.headers["X-IDE-Type"]).toBe("CLI")
+			expect(registry.transport.headers["X-IDE-Name"]).toBe("CLI")
+			expect(registry.transport.headers["X-IDE-Version"]).toBe("2.190.0")
 		})
 
 		it("carries the captured product and agent headers", () => {
 			expect(registry.transport.headers["X-Product"]).toBe("SaaS")
-			expect(registry.transport.headers["X-Private-Data"]).toBe("true")
+			expect(registry.transport.headers["X-Private-Data"]).toBe("false")
 			expect(registry.transport.headers["X-Agent-Intent"]).toBe("craft")
 			expect(registry.transport.headers["X-Agent-Purpose"]).toBe("conversation")
+			expect(registry.transport.headers["X-Agent-Runtime"]).toBe("other")
 			expect(registry.transport.headers["X-Agent-Type"]).toBe("main")
-			expect(registry.transport.headers["X-Domain"]).toBe("www.workbuddy.ai")
+			expect(registry.transport.headers["X-Domain"]).toBe("www.codebuddy.ai")
 		})
 
-		it("reads usage from the workbuddy.ai billing endpoint", () => {
+		it("reads usage from the codebuddy.ai billing endpoint", () => {
 			expect(registry.transport.usage.url).toBe(
-				"https://www.workbuddy.ai/v2/billing/meter/get-user-resource",
+				"https://www.codebuddy.ai/v2/billing/meter/get-user-resource",
 			)
 		})
 	})
@@ -126,7 +126,7 @@ describe("codebuddy-intl outbound identity (#4946)", () => {
 			)
 			expect(registrySrc).not.toContain("IDE/2.108.1 CodeBuddy/2.108.1")
 			expect(registrySrc).not.toContain('"X-IDE-Type": "IDE"')
-			expect(registrySrc).not.toContain("codebuddy.ai/v2/chat/completions")
+			expect(registrySrc).not.toContain("workbuddy.ai/v2/chat/completions")
 		})
 	})
 })

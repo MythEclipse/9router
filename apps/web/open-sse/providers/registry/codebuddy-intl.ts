@@ -18,8 +18,7 @@
 // workbuddy.ai/v2/update (5.12.3.45607466) and the macOS arm64 package it
 // serves, whose app.asar.unpacked/.../cli/package.json reports 2.181.0.
 import {
-	CODEBUDDY_INTL_APP_NAME,
-	CODEBUDDY_INTL_APP_VERSION,
+	CODEBUDDY_INTL_CLI_VERSION,
 	CODEBUDDY_INTL_SERVICE_UA,
 	CODEBUDDY_INTL_UA,
 	CODEBUDDY_STAINLESS,
@@ -44,28 +43,27 @@ const CodebuddyIntl = {
 	authModes: ["oauth", "apikey"],
 	hasOAuth: true,
 	transport: {
-		// Chat gateway is OpenAI-compatible SSE (same /v2/chat/completions path as CN).
-		baseUrl: "https://www.workbuddy.ai/v2/chat/completions",
+		// Chat gateway matches installed @tencent-ai/codebuddy-code 2.190.0
+		// product.json (`endpoint: "https://www.codebuddy.ai"`).
+		baseUrl: "https://www.codebuddy.ai/v2/chat/completions",
 		forceStream: true,
 		// CodeBuddy intl speaks the same unified OpenAI reasoning_effort shape as CN.
 		thinkingFormat: "openai",
 		headers: {
 			"User-Agent": CODEBUDDY_INTL_UA,
 			"X-Product": "SaaS",
-			"X-IDE-Type": "WorkBuddy",
-			"X-IDE-Name": "WorkBuddy",
-			"X-IDE-Version": CODEBUDDY_INTL_APP_VERSION,
-			"X-Private-Data": "true",
-			// The agent-plane block a real desktop chat always carries. Without it
-			// the request still answers, but it is not attributable to the client
-			// lane and quota/telemetry attribution differs from the real client.
+			"X-IDE-Type": "CLI",
+			"X-IDE-Name": "CLI",
+			"X-IDE-Version": CODEBUDDY_INTL_CLI_VERSION,
+			"X-Private-Data": "false",
+			// The agent-plane block the installed CLI sends on chat requests.
 			"X-Agent-Core": "agent-cli",
 			"X-Agent-Intent": "craft",
 			"X-Agent-Purpose": "conversation",
-			"X-Agent-Runtime": "local-agent",
+			"X-Agent-Runtime": "other",
 			"X-Agent-Type": "main",
 			"X-Feature-Module": "cli_local",
-			"X-Domain": "www.workbuddy.ai",
+			"X-Domain": "www.codebuddy.ai",
 			"x-requested-with": "XMLHttpRequest",
 			"x-codebuddy-request": "1",
 			// Stainless block the client's bundled SDK stamps on every chat call.
@@ -86,7 +84,7 @@ const CodebuddyIntl = {
 		},
 		// Intl billing endpoint mirrors CN shape (data.Response.Data.Accounts[]).
 		usage: {
-			url: "https://www.workbuddy.ai/v2/billing/meter/get-user-resource",
+			url: "https://www.codebuddy.ai/v2/billing/meter/get-user-resource",
 		},
 	},
 	// Same model lineup exposed by the CN gateway — intl backend is the same catalog.
@@ -107,6 +105,7 @@ const CodebuddyIntl = {
 		// deepseek-v4-flash replaced server-side by deepseek-v4.1-flash (same
 		// catalog as CN; the old endpoint still answers 200 but the list is the contract).
 		{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash" },
+		{ id: "deepseek-v4.1-flash-sg", name: "DeepSeek-V4.1-Flash (SG)" },
 		{ id: "deepseek-v3-2-volc", name: "DeepSeek-V3.2" },
 	],
 	oauth: {

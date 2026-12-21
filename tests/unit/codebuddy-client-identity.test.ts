@@ -50,19 +50,14 @@ describe("codebuddy client identity", () => {
 		expect(CODEBUDDY_CN_CLI_VERSION).toBe("2.190.0")
 	})
 
-	it("pins the intl CLI to the desktop build, not to npm", () => {
-		// The intl client is the desktop app, which bundles its own CLI. Reading
-		// `CLI/<ver>` off npm would fabricate a pair the vendor never ships, so the
-		// two versions are deliberately different and both come from the package.
-		expect(CODEBUDDY_INTL_APP_VERSION).toBe("5.12.3")
-		expect(CODEBUDDY_INTL_CLI_VERSION).toBe("2.181.0")
-		expect(CODEBUDDY_INTL_CLI_VERSION).not.toBe(CODEBUDDY_CN_CLI_VERSION)
+	it("aligns the intl CLI identity with the installed codebuddy-code CLI", () => {
+		expect(CODEBUDDY_INTL_APP_VERSION).toBe(CODEBUDDY_CN_CLI_VERSION)
+		expect(CODEBUDDY_INTL_CLI_VERSION).toBe(CODEBUDDY_CN_CLI_VERSION)
 	})
 
-	it("builds the intl UA in the client's mixed-case form", () => {
-		// WorkBuddy/<app ver> workbuddy-ai/<app ver> CLI/<cli ver>
+	it("builds the intl UA in the installed CLI two-token form", () => {
 		expect(CODEBUDDY_INTL_UA).toBe(
-			`WorkBuddy/${CODEBUDDY_INTL_APP_VERSION} workbuddy-ai/${CODEBUDDY_INTL_APP_VERSION} CLI/${CODEBUDDY_INTL_CLI_VERSION}`,
+			`CLI/${CODEBUDDY_INTL_CLI_VERSION} CodeBuddy/${CODEBUDDY_INTL_CLI_VERSION}`,
 		)
 	})
 })
@@ -146,12 +141,9 @@ describe("codebuddy chat headers", () => {
 		})
 	}
 
-	it("keeps the two lanes' UAs distinct", () => {
-		// CN is the CLI; intl is the desktop app naming itself twice.
+	it("uses the installed CLI UA on both lanes", () => {
 		expect(headersFor("codebuddy-cn")["User-Agent"]).toMatch(/^CLI\/[\d.]+ CodeBuddy\/[\d.]+$/)
-		expect(headersFor("codebuddy-intl")["User-Agent"]).toMatch(
-			/^WorkBuddy\/[\d.]+ workbuddy-ai\/[\d.]+ CLI\/[\d.]+$/,
-		)
+		expect(headersFor("codebuddy-intl")["User-Agent"]).toMatch(/^CLI\/[\d.]+ CodeBuddy\/[\d.]+$/)
 	})
 })
 

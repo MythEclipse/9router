@@ -27,14 +27,19 @@
 /** CN: the CLI is the client, so npm latest is the version to advertise. */
 export const CODEBUDDY_CN_CLI_VERSION = "2.190.0"
 
-/** Intl: desktop app version the UA reports as `WorkBuddy/<ver>`. */
-export const CODEBUDDY_INTL_APP_VERSION = "5.12.3"
+/**
+ * Intl: aligned with the installed `@tencent-ai/codebuddy-code` CLI (2.190.0).
+ * Verified from the installed package's `product.json` (`platform: "CLI"`,
+ * `productName: "CodeBuddy"`, `endpoint: "https://www.codebuddy.ai"`) and its
+ * live 2026-12-21 log hitting `https://www.codebuddy.ai/v2/chat/completions`.
+ */
+export const CODEBUDDY_INTL_APP_VERSION = CODEBUDDY_CN_CLI_VERSION
 
-/** Intl: CLI pinned inside that desktop build; the UA's `CLI/<ver>` segment. */
-export const CODEBUDDY_INTL_CLI_VERSION = "2.181.0"
+/** Intl: CLI version reported in UA and `extra_vars.harnessMetadata.harnessVersion`. */
+export const CODEBUDDY_INTL_CLI_VERSION = CODEBUDDY_CN_CLI_VERSION
 
-/** Intl application name, straight out of product.json. */
-export const CODEBUDDY_INTL_APP_NAME = "workbuddy-ai"
+/** Intl application name, matching `product.json` (`CodeBuddy`). */
+export const CODEBUDDY_INTL_APP_NAME = "CodeBuddy"
 
 /**
  * UA the CN CLI sends. Two tokens: the brand token and the product token. A
@@ -43,17 +48,14 @@ export const CODEBUDDY_INTL_APP_NAME = "workbuddy-ai"
 export const CODEBUDDY_CN_UA = `CLI/${CODEBUDDY_CN_CLI_VERSION} CodeBuddy/${CODEBUDDY_CN_CLI_VERSION}`
 
 /**
- * UA the intl client sends on chat: app name and version, then the bundled CLI.
- * The Electron main process uses a different all-lowercase UA on its own
- * side channels (msg-center / conversations); that one never rides a chat call.
+ * UA the intl CLI sends on chat: same two-token form as CN.
  */
-export const CODEBUDDY_INTL_UA = `WorkBuddy/${CODEBUDDY_INTL_APP_VERSION} ${CODEBUDDY_INTL_APP_NAME}/${CODEBUDDY_INTL_APP_VERSION} CLI/${CODEBUDDY_INTL_CLI_VERSION}`
+export const CODEBUDDY_INTL_UA = CODEBUDDY_CN_UA
 
 /**
- * UA the intl background service uses for OAuth and token refresh: two app-name
- * tokens and the CLI. Refresh does not go out on the chat UA.
+ * UA the intl CLI uses for OAuth and token refresh.
  */
-export const CODEBUDDY_INTL_SERVICE_UA = `${CODEBUDDY_INTL_APP_NAME}/${CODEBUDDY_INTL_APP_VERSION} ${CODEBUDDY_INTL_APP_NAME}/${CODEBUDDY_INTL_APP_VERSION} CLI/${CODEBUDDY_INTL_CLI_VERSION}`
+export const CODEBUDDY_INTL_SERVICE_UA = CODEBUDDY_CN_UA
 
 /**
  * Stainless SDK fingerprint. The client's bundled @anthropic-ai/sdk stamps these
