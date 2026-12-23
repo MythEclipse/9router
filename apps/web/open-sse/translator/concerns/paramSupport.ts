@@ -1,4 +1,5 @@
 import { getCapabilitiesForModel } from "../../providers/capabilities.ts"
+import { requiresReasoningContent } from "../../utils/reasoningContentInjector.ts"
 
 // Strip request params a given provider/model rejects upstream (e.g. HTTP 400).
 // Config-driven: add a rule instead of scattering `delete body.x` across executors.
@@ -154,6 +155,15 @@ export function stripUnsupportedParams(provider, model, body) {
 				clampNumber(body, "max_completion_tokens", ceiling)
 				clampNumber(body, "max_output_tokens", ceiling)
 			}
+		}
+	}
+	// Replayed thinking is re-billed every turn; keep it only where upstream requires echo.
+	if (!requiresReasoningContent(provider, model) && Array.isArray(body.messages)) {
+		for (const msg of body.messages) {
+			if (!msg || msg.role !== "assistant") continue
+			delete msg.reasoning_content
+			delete msg.reasoning
+			delete msg.reasoning_details
 		}
 	}
 	return body
