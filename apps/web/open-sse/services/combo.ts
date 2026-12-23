@@ -124,7 +124,10 @@ export async function handleComboChat({
 		log.info("COMBO", `Trying model ${i + 1}/${rotatedModels.length}: ${modelStr}`)
 
 		try {
-			const result = await handleSingleModel(deepCopyBody(body), modelStr)
+			const result = await handleSingleModel(
+				i === rotatedModels.length - 1 ? body : deepCopyBody(body),
+				modelStr,
+			)
 
 			// Success (2xx) - return response unless empty/zero-content on a non-final seat
 			if (result.ok) {

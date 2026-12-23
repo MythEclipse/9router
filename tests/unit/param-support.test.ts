@@ -89,15 +89,18 @@ describe("stripUnsupportedParams", () => {
 		}
 	})
 
-	it("leaves reasoning fields alone for providers that accept or require them", () => {
+	it("keeps reasoning fields only for providers that require echo", () => {
 		const body = {
 			messages: [{ role: "assistant", content: "hello", reasoning_content: "thinking..." }],
 		}
 
 		stripUnsupportedParams("deepseek", "deepseek-reasoner", body)
-		stripUnsupportedParams("openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free", body)
 
 		expect(body.messages[0].reasoning_content).toBe("thinking...")
+
+		stripUnsupportedParams("openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free", body)
+
+		expect(body.messages[0].reasoning_content).toBeUndefined()
 	})
 
 	it("normalizes NVIDIA reasoning aliases before DeepSeek placeholder injection", () => {

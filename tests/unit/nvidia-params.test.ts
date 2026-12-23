@@ -55,9 +55,9 @@ describe("NVIDIA parameter stripping", () => {
 		expect(payload.custom_field).toBeUndefined()
 		expect(payload.temperature).toBe(0.7)
 
-		// Checks reasoning field was renamed to reasoning_content
+		// Replayed reasoning is stripped: llama does not require echo
 		expect(payload.messages[1].reasoning).toBeUndefined()
-		expect(payload.messages[1].reasoning_content).toBe("thinking text")
+		expect(payload.messages[1].reasoning_content).toBeUndefined()
 	})
 
 	it("DefaultExecutor.transformRequest strips all unsupported params and non-streaming stream_options", () => {
@@ -81,7 +81,7 @@ describe("NVIDIA parameter stripping", () => {
 		expect("prompt_cache_key" in transformed).toBe(false)
 		expect("service_tier" in transformed).toBe(false)
 		expect("reasoning" in transformed.messages[1]).toBe(false)
-		expect(transformed.messages[1].reasoning_content).toBe("secret thought")
+		expect(transformed.messages[1].reasoning_content).toBeUndefined()
 	})
 })
 

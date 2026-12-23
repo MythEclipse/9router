@@ -43,6 +43,10 @@ function applyRule(body, rule) {
 	return { ...body, messages }
 }
 
+export function requiresReasoningContent(provider, model) {
+	return Boolean(providerRuleFor(provider) || MODEL_RULES.find((r) => r.match(model)))
+}
+
 function applyDeepSeekV4ProAlias({ provider, model, body }) {
 	const alias = DEEPSEEK_V4_PRO_ALIASES[model]
 	if (provider !== "deepseek" || !alias || !body) return body
@@ -69,9 +73,7 @@ function applyDeepSeekV4ProAlias({ provider, model, body }) {
 }
 
 export function injectReasoningContent({ provider, model, body }) {
-	const providerRule = providerRuleFor(provider)
-	const modelRule = MODEL_RULES.find((r) => r.match(model))
-	const rule = providerRule || modelRule
+	const rule = providerRuleFor(provider) || MODEL_RULES.find((r) => r.match(model))
 	const nextBody = applyDeepSeekV4ProAlias({ provider, model, body })
 	return applyRule(nextBody, rule)
 }

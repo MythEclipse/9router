@@ -51,10 +51,13 @@ export function handleBypassRequest(body, model, userAgent = "", ccFilterNaming 
 
 	// Pattern 4: Skip patterns
 	if (!shouldBypass && SKIP_PATTERNS?.length) {
-		const userMessages = messages.filter((m) => m.role === "user")
-		const userText = userMessages.map((m) => getText(m.content)).join(" ")
-		if (SKIP_PATTERNS.some((p) => userText.includes(p))) {
-			shouldBypass = true
+		for (const m of messages) {
+			if (m.role !== "user") continue
+			const text = getText(m.content)
+			if (SKIP_PATTERNS.some((p) => text.includes(p))) {
+				shouldBypass = true
+				break
+			}
 		}
 	}
 

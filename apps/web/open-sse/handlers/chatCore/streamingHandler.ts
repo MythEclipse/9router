@@ -224,7 +224,7 @@ export async function handleStreamingResponse({
 				latency: { ttft: 0, total: Date.now() - requestStartTime },
 				tokens: { prompt_tokens: 0, completion_tokens: 0 },
 				request: extractRequestConfig(body, stream),
-				providerRequest: finalBody || translatedBody || null,
+				providerRequest: null,
 				providerResponse: "[Streaming - raw response not captured]",
 				response: { content: "[Streaming in progress...]", thinking: null, type: "streaming" },
 				pxpipe,
