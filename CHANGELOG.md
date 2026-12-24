@@ -1,3 +1,10 @@
+# v37.3.0 (2026-12-24) · 1 commit
+
+## Docs
+- **General**: add Laravel Rust single-crate migration plan
+
+  `PLAN.md` documents migrating 9router from the Bun workspace monorepo (Next.js gateway/dashboard, Hono/oRPC API, shared packages, npm CLI) to one Laravel Rust crate at the repository root. The plan requires the complete official starter scaffold — `AGENTS.md`, `CLAUDE.md`, all `.agents/skills/*` skills, `.cargo/config.toml`, starter CI workflow, migrations, resources and tests — and covers the phased roadmap, HTTP/SSE/CLI contract checklists, SQLite compatibility, testing strategy, risks and definition of done.
+
 # v37.2.1 (2026-12-20) · 3 commits
 
 ## Fixes
