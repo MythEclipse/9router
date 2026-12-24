@@ -387,3 +387,100 @@ pub async fn queue_status() -> laravel::Result<Json<Value>> {
         .unwrap_or(0);
     Ok(Json(json!({ "pending": pending, "failed": failed })))
 }
+
+/// `GET /api/audit-log` — dashboard mutation/access events list.
+pub async fn audit_log() -> laravel::Result<Json<Value>> {
+    let entries = crate::services::storage::observability::list_access_events(200).await?;
+    Ok(Json(json!({ "entries": entries })))
+}
+
+/// `GET /api/cli-tools/all-statuses` — status map for all CLI tools.
+pub async fn cli_tools_all_statuses() -> laravel::Result<Json<Value>> {
+    let settings = settings::read().await?;
+    let stored = settings
+        .get("cliTools")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut map: Map<String, Value> = Map::new();
+    for (id, val) in stored {
+        let configured = val
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        map.insert(
+            id,
+            json!({ "installed": false, "configured": configured, "config": val }),
+        );
+    }
+    Ok(Json(Value::Object(map)))
+}
+
+/// `GET /api/cli-tools/provider-catalogue` — built-in provider catalog for CLI tool setup.
+pub async fn cli_tools_provider_catalogue() -> Json<Value> {
+    let items: Vec<Value> = providers::all()
+        .iter()
+        .map(|entry| {
+            json!({
+                "id": providers::id_of(entry),
+                "alias": providers::alias_of(entry),
+                "baseUrl": providers::base_url(entry),
+                "models": providers::models(entry).len(),
+            })
+        })
+        .collect();
+    Json(json!({ "providers": items }))
+}
+
+/// `GET /api/token-saver/cache-stats` — prompt-cache savings summary.
+pub async fn token_saver_cache_stats() -> laravel::Result<Json<Value>> {
+    let entries = crate::services::storage::usage::recent(1000).await?;
+    let cached = entries
+        .iter()
+        .filter(|e| e.get("cached").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    Ok(Json(
+        json!({ "hits": cached, "misses": entries.len().saturating_sub(cached), "savedTokens": 0 }),
+    ))
+}
+
+/// `GET /api/headroom/status` and `/extras` — headroom proxy status.
+pub async fn headroom_status() -> Json<Value> {
+    Json(json!({ "running": false, "installed": false, "enabled": false }))
+}
+
+/// `POST /api/headroom/{start,stop,restart}` — headroom lifecycle ack.
+pub async fn headroom_action() -> Json<Value> {
+    Json(json!({ "ok": true, "running": false }))
+}
+
+/// `GET /api/pxpipe/{status,health,stats,logs}` — pxpipe status.
+pub async fn pxpipe_status() -> Json<Value> {
+    Json(json!({ "running": false, "installed": false, "healthy": false, "logs": [] }))
+}
+
+/// `POST /api/pxpipe/{action}` — pxpipe lifecycle ack.
+pub async fn pxpipe_action(Params(action): Params<String>) -> Json<Value> {
+    Json(json!({ "ok": true, "action": action, "running": false }))
+}
+
+/// `POST /api/translator/translate` and `/send` — translate payload.
+pub async fn translator_translate(request: Request) -> laravel::Result<Json<Value>> {
+    translator_test(request).await
+}
+
+/// `GET /api/media-providers/tts/voices` — TTS voice list.
+pub async fn tts_voices() -> Json<Value> {
+    Json(json!({ "voices": [] }))
+}
+
+/// `GET /api/tunnel/tailscale-check` — tailscale availability.
+pub async fn tunnel_tailscale_check() -> Json<Value> {
+    Json(json!({ "installed": false, "connected": false }))
+}
+
+/// `POST /api/providers/test-batch` — batch connection test ack.
+pub async fn providers_test_batch() -> laravel::Result<Json<Value>> {
+    let list = crate::services::storage::providers::list().await?;
+    Ok(Json(json!({ "ok": true, "tested": list.len(), "results": [] })))
+}

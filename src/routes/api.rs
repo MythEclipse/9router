@@ -94,6 +94,7 @@ pub fn routes(route: &mut Router) {
             route.get("/providers/suggested-models", providers::suggested_models);
             route.post("/providers/validate", providers::validate);
             route.post("/providers/test", providers::test);
+            route.post("/providers/test-batch", extras::providers_test_batch);
             route.get("/providers/{id}", providers::show);
             route.patch("/providers/{id}", providers::update);
             route.delete("/providers/{id}", providers::destroy);
@@ -140,6 +141,11 @@ pub fn routes(route: &mut Router) {
             route.get("/usage/anomalies", usage::anomalies);
             route.get("/usage/request-logs", usage::request_details);
             route.get("/usage/request-details", usage::request_details);
+            route.get("/usage/request-details/{id}", usage::request_detail_show);
+            route.get("/usage/antigravity-tier", usage::antigravity_tier);
+            route.get("/usage/{id}", usage::connection_usage);
+            route.post("/usage/{id}/claude-reset", usage::reset_connection_quota);
+            route.post("/usage/{id}/codex-reset-credits", usage::reset_connection_quota);
             route.get("/metrics", usage::metrics);
             route.get("/models", v1::catalog);
 
@@ -202,6 +208,26 @@ pub fn routes(route: &mut Router) {
 
             // CLI tools, cloud, tunnel, generic config groups, translator, media, jobs.
             route.get("/cli-tools", extras::cli_tools_index);
+            route.get("/cli-tools/all-statuses", extras::cli_tools_all_statuses);
+            route.get("/cli-tools/provider-catalogue", extras::cli_tools_provider_catalogue);
+            route.get("/audit-log", extras::audit_log);
+            route.get("/settings/database", observability::export_backup);
+            route.post("/settings/database", observability::import_backup);
+            route.get("/token-saver/cache-stats", extras::token_saver_cache_stats);
+            route.get("/headroom/status", extras::headroom_status);
+            route.get("/headroom/extras", extras::headroom_status);
+            route.post("/headroom/start", extras::headroom_action);
+            route.post("/headroom/stop", extras::headroom_action);
+            route.post("/headroom/restart", extras::headroom_action);
+            route.get("/pxpipe/status", extras::pxpipe_status);
+            route.get("/pxpipe/health", extras::pxpipe_status);
+            route.get("/pxpipe/stats", extras::pxpipe_status);
+            route.get("/pxpipe/logs", extras::pxpipe_status);
+            route.post("/pxpipe/{action}", extras::pxpipe_action);
+            route.get("/media-providers/tts/voices", extras::tts_voices);
+            route.post("/tunnel/enable", extras::tunnel_start);
+            route.post("/tunnel/disable", extras::tunnel_stop);
+            route.get("/tunnel/tailscale-check", extras::tunnel_tailscale_check);
             route.post("/cli-tools/{tool}/configure", extras::cli_tool_configure);
             route.get("/cli-tools/{tool}/config", extras::cli_tool_config);
             route.get("/cloud/status", extras::cloud_status);
@@ -229,6 +255,8 @@ pub fn routes(route: &mut Router) {
             route.post("/mitm/cert/host/{host}", crate::http::handlers::mitm::cert_host_path);
             route.get("/translator/status", extras::translator_status);
             route.post("/translator/test", extras::translator_test);
+            route.post("/translator/translate", extras::translator_translate);
+            route.post("/translator/send", extras::translator_translate);
             route.get("/translator/console-logs", extras::console_logs_index);
             route.delete("/translator/console-logs", extras::console_logs_clear);
             route.get("/translator/console-logs/stream", extras::console_logs_stream);

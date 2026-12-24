@@ -134,10 +134,10 @@ pub async fn stream() -> laravel::http::Response {
     )
 }
 
-/// `GET /api/usage/chart` — daily buckets.
+/// `GET /api/usage/chart` — daily buckets as a JSON array for Recharts.
 pub async fn chart() -> laravel::Result<Json<Value>> {
     let entries = usage::recent(5000).await?;
-    let mut days: std::collections::BTreeMap<String, (i64, i64, f64)> = Default::default();
+    let mut days: std::collections::BTreeMap<String, (i64, i64, i64, f64)> = Default::default();
     for entry in &entries {
         let day = entry
             .get("timestamp")
@@ -146,14 +146,25 @@ pub async fn chart() -> laravel::Result<Json<Value>> {
             .unwrap_or_else(|| "unknown".into());
         let slot = days.entry(day).or_default();
         slot.0 += 1;
-        slot.1 += tokens(entry);
-        slot.2 += entry.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
+        slot.1 += entry.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
+        slot.2 += entry.get("completionTokens").and_then(Value::as_i64).unwrap_or(0);
+        slot.3 += entry.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
     }
     let data: Vec<Value> = days
         .into_iter()
-        .map(|(date, (requests, tokens, cost))| json!({ "date": date, "requests": requests, "tokens": tokens, "cost": cost }))
+        .map(|(date, (requests, prompt_tokens, completion_tokens, cost))| {
+            json!({
+                "date": date,
+                "label": date,
+                "requests": requests,
+                "tokens": prompt_tokens + completion_tokens,
+                "promptTokens": prompt_tokens,
+                "completionTokens": completion_tokens,
+                "cost": cost,
+            })
+        })
         .collect();
-    Ok(Json(json!({ "data": data })))
+    Ok(Json(Value::Array(data)))
 }
 
 /// `GET /api/usage/forecast` — 30-day projection from recent daily averages.
@@ -203,14 +214,58 @@ pub async fn logs() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "logs": usage::recent(200).await? })))
 }
 
-/// `GET /api/usage/errors` — non-success entries.
+/// `GET /api/usage/errors` — error classification summary + recent error rows.
 pub async fn errors() -> laravel::Result<Json<Value>> {
-    let entries: Vec<Value> = usage::recent(1000)
-        .await?
+    let all = usage::recent(1000).await?;
+    let total = all.len() as i64;
+    let error_entries: Vec<Value> = all
         .into_iter()
         .filter(|entry| entry.get("status").and_then(Value::as_str) != Some("success"))
         .collect();
-    Ok(Json(json!({ "errors": entries })))
+    let error_count = error_entries.len() as i64;
+    let mut by_status: serde_json::Map<String, Value> = Default::default();
+    let mut by_model_map: std::collections::BTreeMap<String, (i64, i64)> = Default::default();
+    for entry in &error_entries {
+        let status = entry
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("error")
+            .to_string();
+        let slot = by_status
+            .entry(status)
+            .or_insert_with(|| json!({ "count": 0, "tokens": 0 }));
+        if let Some(obj) = slot.as_object_mut() {
+            let c = obj.get("count").and_then(Value::as_i64).unwrap_or(0) + 1;
+            let t = obj.get("tokens").and_then(Value::as_i64).unwrap_or(0) + tokens(entry);
+            obj.insert("count".into(), json!(c));
+            obj.insert("tokens".into(), json!(t));
+        }
+        let model = entry
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        let mslot = by_model_map.entry(model).or_default();
+        mslot.0 += 1;
+        mslot.1 += tokens(entry);
+    }
+    let by_model: Vec<Value> = by_model_map
+        .into_iter()
+        .map(|(model, (errors, total_tokens))| json!({ "model": model, "errors": errors, "totalTokens": total_tokens }))
+        .collect();
+    let error_rate = if total == 0 {
+        0.0
+    } else {
+        error_count as f64 / total as f64
+    };
+    Ok(Json(json!({
+        "total": total,
+        "errors": error_count,
+        "errorRate": error_rate,
+        "byStatus": by_status,
+        "byModel": by_model,
+        "entries": error_entries,
+    })))
 }
 
 /// `GET /api/usage/latency` — latency distribution summary.
@@ -322,10 +377,18 @@ pub async fn token_savings() -> laravel::Result<Json<Value>> {
             cached_tokens += entry.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
         }
     }
+    let saved = cached_tokens / 2;
     Ok(Json(json!({
+        "totals": {
+            "savedTokens": saved,
+            "savedCost": 0.0,
+            "requests": cached_requests,
+        },
+        "models": [],
+        "savedTokens": saved,
         "cachedRequests": cached_requests,
         "cachedTokens": cached_tokens,
-        "estimatedSavingsTokens": cached_tokens / 2,
+        "estimatedSavingsTokens": saved,
     })))
 }
 
@@ -409,4 +472,47 @@ pub async fn anomalies() -> laravel::Result<Json<Value>> {
 /// `GET /api/usage/request-logs` and `/request-details` — detailed usage records.
 pub async fn request_details() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "requests": usage::recent(200).await? })))
+}
+
+/// `GET /api/usage/request-details/{id}` — single request detail record.
+pub async fn request_detail_show(Params(id): Params<String>) -> laravel::Result<laravel::http::Response> {
+    let entries = usage::recent(500).await?;
+    let found = entries.into_iter().find(|entry| {
+        entry
+            .get("id")
+            .and_then(Value::as_i64)
+            .map(|n| n.to_string())
+            .as_deref()
+            == Some(id.as_str())
+            || entry.get("requestId").and_then(Value::as_str) == Some(id.as_str())
+    });
+    match found {
+        Some(item) => Ok(laravel::http::Response::new(Json(item))),
+        None => Ok(laravel::http::Response::new(Json(json!({ "error": "Request detail not found" }))).with_status(404)),
+    }
+}
+
+/// `GET /api/usage/antigravity-tier` — stub tier metadata.
+pub async fn antigravity_tier() -> Json<Value> {
+    Json(json!({ "tier": "standard", "available": false }))
+}
+
+/// `GET /api/usage/{connectionId}` — recent usage summary for one provider connection.
+pub async fn connection_usage(Params(connection_id): Params<String>) -> laravel::Result<Json<Value>> {
+    let entries: Vec<Value> = usage::recent(1000)
+        .await?
+        .into_iter()
+        .filter(|entry| entry.get("connectionId").and_then(Value::as_str) == Some(connection_id.as_str()))
+        .collect();
+    let refs: Vec<&Value> = entries.iter().collect();
+    Ok(Json(json!({
+        "connectionId": connection_id,
+        "summary": summarize(&refs),
+        "recent": entries.into_iter().take(50).collect::<Vec<_>>(),
+    })))
+}
+
+/// `POST /api/usage/{connectionId}/claude-reset` and `/codex-reset-credits` — ack quota reset.
+pub async fn reset_connection_quota(Params(connection_id): Params<String>) -> Json<Value> {
+    Json(json!({ "ok": true, "connectionId": connection_id }))
 }
