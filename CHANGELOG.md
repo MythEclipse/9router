@@ -1,3 +1,10 @@
+# v37.19.0 (2026-12-24) · 1 commit
+
+## Features
+- **Dashboard**: rich Logs page
+
+  `/logs` now renders a dedicated `Logs` Inertia page fed by `usage::recent(200)` instead of the generic `Resource` JSON viewer. The page lists time, provider, model, endpoint, prompt/completion tokens, cost, latency and status, with text search, status and provider filters, row count, and click-to-expand request details (request id, API key, connection, TTFT, cached flag). Files: `src/http/handlers/dashboard.rs`, `resources/js/pages/Logs.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+
 # v37.18.0 (2026-12-24) · 1 commit
 
 ## Features
