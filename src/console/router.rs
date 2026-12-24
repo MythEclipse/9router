@@ -49,3 +49,176 @@ pub async fn combos_list(console: &mut Console) -> laravel::Result<()> {
     }
     Ok(())
 }
+
+const TOOL_ENV: &[(&str, &str)] = &[
+    ("claude", "ANTHROPIC_BASE_URL"),
+    ("gemini", "GEMINI_API_BASE"),
+    ("codex", "OPENAI_BASE_URL"),
+    ("cursor", "OPENAI_BASE_URL"),
+    ("opencode", "OPENAI_BASE_URL"),
+    ("qwen", "OPENAI_BASE_URL"),
+    ("iflow", "OPENAI_BASE_URL"),
+    ("grok", "OPENAI_BASE_URL"),
+];
+
+/// Print gateway connection settings for coding CLI tools.
+#[command("connect")]
+pub async fn connect(
+    /// Restrict output to one tool id.
+    tool: Option<String>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let settings = crate::services::storage::settings::read().await?;
+    let stored = settings
+        .get("cliTools")
+        .and_then(|value| value.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let default_base = format!(
+        "http://127.0.0.1:{}",
+        std::env::var("SERVER_PORT").unwrap_or_else(|_| "20128".into())
+    );
+    for (id, env_var) in TOOL_ENV {
+        if let Some(filter) = &tool
+            && filter != id
+        {
+            continue;
+        }
+        let base = stored
+            .get(*id)
+            .and_then(|value| value.get("baseUrl"))
+            .and_then(|value| value.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{default_base}/v1"));
+        console.line(format!("{id}\t{env_var}={base}"));
+    }
+    Ok(())
+}
+
+/// Show configured API keys (or details for one key).
+#[command("show")]
+pub async fn show(
+    /// API key value to inspect.
+    key: Option<String>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    if let Some(value) = key {
+        match api_keys::find_by_key(&value).await? {
+            Some(record) => {
+                let name = record.get("name").and_then(|v| v.as_str()).unwrap_or("(unnamed)");
+                let used = record.get("usedTokens").and_then(|v| v.as_i64()).unwrap_or(0);
+                let limit = record.get("tokenLimit").and_then(|v| v.as_i64()).unwrap_or(0);
+                console.line(format!("{name}\tusedTokens={used}\ttokenLimit={limit}"));
+            }
+            None => console.line("API key not found"),
+        }
+        return Ok(());
+    }
+    for key in api_keys::list().await? {
+        let name = key.get("name").and_then(|v| v.as_str()).unwrap_or("(unnamed)");
+        let value = key.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let active = key.get("isActive").and_then(|v| v.as_bool()).unwrap_or(true);
+        console.line(format!("{name}\t{value}\tactive={active}"));
+    }
+    Ok(())
+}
+
+/// Show xAI video generation model configuration.
+#[command("xai:video")]
+pub async fn xai_video(console: &mut Console) -> laravel::Result<()> {
+    let Some(entry) = providers::find("xai") else {
+        console.line("xai provider is not registered");
+        return Ok(());
+    };
+    let models = providers::models(entry);
+    let video: Vec<String> = models
+        .iter()
+        .filter(|model| {
+            let id = model.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            id.contains("video")
+        })
+        .filter_map(|model| model.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    if video.is_empty() {
+        console.line("xai provider registered with no video models");
+    } else {
+        for id in video {
+            console.line(format!("xai/{id}"));
+        }
+    }
+    Ok(())
+}
+
+/// Show tray status or install the desktop autostart entry.
+#[command("tray")]
+pub async fn tray(
+    /// Install an autostart entry for the current user.
+    #[arg(long)]
+    install: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let platform = std::env::consts::OS;
+    let autostart = if cfg!(target_os = "macos") {
+        std::env::var("HOME")
+            .map(|home| format!("{home}/Library/LaunchAgents/com.9router.app.plist"))
+            .unwrap_or_default()
+    } else if cfg!(target_os = "windows") {
+        std::env::var("APPDATA")
+            .map(|dir| format!("{dir}\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\9router.lnk"))
+            .unwrap_or_default()
+    } else {
+        std::env::var("HOME")
+            .map(|home| format!("{home}/.config/autostart/9router.desktop"))
+            .unwrap_or_default()
+    };
+    if install {
+        let exe = std::env::current_exe()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "9router".into());
+        if cfg!(target_os = "linux") && !autostart.is_empty() {
+            if let Some(parent) = std::path::Path::new(&autostart).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let entry = format!(
+                "[Desktop Entry]\nType=Application\nName=9router\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
+            );
+            match std::fs::write(&autostart, entry) {
+                Ok(()) => console.line(format!("Autostart entry written: {autostart}")),
+                Err(error) => console.line(format!("Failed to write autostart entry: {error}")),
+            }
+        } else {
+            console.line(format!("Autostart entry path for {platform}: {autostart}"));
+        }
+    } else {
+        let installed = !autostart.is_empty() && std::path::Path::new(&autostart).exists();
+        console.line(format!(
+            "platform={platform}\tautostart={autostart}\tinstalled={installed}"
+        ));
+    }
+    Ok(())
+}
+
+/// Run the 9router HTTP server with launcher options.
+#[command("serve")]
+pub async fn serve(
+    /// Port to listen on.
+    #[arg(long, default_value_t = 20128)]
+    port: u16,
+    /// Host interface to bind.
+    #[arg(long, default_value = "0.0.0.0")]
+    host: String,
+    /// Run in tray mode (records TRAY_ENABLED for the session).
+    #[arg(long)]
+    tray: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    if tray {
+        unsafe { std::env::set_var("TRAY_ENABLED", "1") };
+    }
+    console.line(format!("Starting 9router on http://{host}:{port}"));
+    let address = format!("{host}:{port}");
+    match crate::app::create().serve(address).await {
+        Ok(()) => Ok(()),
+        Err(error) => Err(std::io::Error::other(error).into()),
+    }
+}
