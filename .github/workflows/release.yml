@@ -49,8 +49,8 @@ jobs:
                   test "$(node -p 'require("./npm/package.json").version')" = "$VERSION"
                   # Regenerate Cargo.lock with the new version to capture all dependencies
                   cargo generate-lockfile
-                  # Restore the exact release version in Cargo.lock after resolution
-                  node -e 'const fs=require("fs"); const p="Cargo.lock"; const s=fs.readFileSync(p,"utf8"); const n=s.replace(/(name = "nine-router"\nversion = ")[^"]+(\")/, `$1${process.env.VERSION}$2`); if(n===s) throw Error("nine-router lock entry missing"); fs.writeFileSync(p,n);'
+                  # Assert Cargo regenerated the correct package version.
+                  node -e 'const fs=require("fs"); const s=fs.readFileSync("Cargo.lock","utf8"); const m=s.match(/name = "nine-router"\s+version = "([^"]+)"/); if(!m) throw Error("nine-router lock entry missing"); if(m[1]!==process.env.VERSION) throw Error(`Cargo.lock version ${m[1]} does not match ${process.env.VERSION}`);'
 
             - name: Commit version increment and create tag
               env:
