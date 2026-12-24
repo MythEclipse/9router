@@ -1,3 +1,10 @@
+# v37.25.0 (2026-12-24) · 1 commit
+
+## Features
+- **Dashboard**: rich OAuth page
+
+  `/oauth` renders an `OAuth` Inertia page listing every registry provider with `configured` state and the `*_OAUTH_CLIENT_ID` / `CLIENT_SECRET` / `AUTHORIZE_URL` / `TOKEN_URL` env var names, using a new `admin::oauth_status_for` helper (also backing `GET /api/oauth/{provider}`). The page supports search, configured-only filtering, per-provider token import via `POST /api/oauth/{provider}/import` with access token and connection name. Files: `src/http/handlers/admin.rs`, `src/http/handlers/dashboard.rs`, `resources/js/pages/OAuth.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+
 # v37.24.0 (2026-12-24) · 1 commit
 
 ## Features
