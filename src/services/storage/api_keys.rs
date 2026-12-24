@@ -183,3 +183,11 @@ pub async fn add_cost(id: &str, cost: f64) -> laravel::Result<()> {
     .await?;
     Ok(())
 }
+
+/// Reset usage counters and daily spend for an API key.
+pub async fn reset_usage(id: &str) -> laravel::Result<()> {
+    db::query!("UPDATE apiKeys SET usedTokens = 0, usedRequests = 0, costSpent = 0.0, costDay = '' WHERE id = {id}")
+        .update()
+        .await?;
+    Ok(())
+}

@@ -217,3 +217,150 @@ async fn provider_extras_and_proxy_bulk(app: Application) {
         .assert_status(201)
         .assert_json_path("count", json!(1));
 }
+
+#[laravel::test]
+async fn extras_cli_tools_tunnel_memory_translator_and_queue(app: Application) {
+    let session = login(&app).await;
+
+    app.get("/api/cli-tools").with_cookies_from(&session).await.assert_ok();
+    app.post("/api/cli-tools/claude/configure")
+        .with_cookies_from(&session)
+        .json(json!({ "apiKey": "k" }))
+        .await
+        .assert_ok()
+        .assert_json_path("config.baseUrl", json!("http://127.0.0.1:20128/v1"));
+    app.get("/api/cli-tools/claude/config")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("env.ANTHROPIC_BASE_URL", json!("http://127.0.0.1:20128/v1"));
+
+    app.get("/api/cloud/status")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    app.post("/api/cloud/sync")
+        .with_cookies_from(&session)
+        .json(json!({ "enabled": true }))
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(true));
+
+    app.get("/api/tunnel/status")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    app.post("/api/tunnel/start")
+        .with_cookies_from(&session)
+        .json(json!({}))
+        .await
+        .assert_ok()
+        .assert_json_path("tunnel.running", json!(true));
+    app.post("/api/tunnel/stop")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("tunnel.running", json!(false));
+
+    app.get("/api/headroom").with_cookies_from(&session).await.assert_ok();
+    app.post("/api/headroom")
+        .with_cookies_from(&session)
+        .json(json!({ "enabled": true }))
+        .await
+        .assert_ok()
+        .assert_json_path("value.enabled", json!(true));
+    app.get("/api/plugins").with_cookies_from(&session).await.assert_ok();
+    app.get("/api/mcp").with_cookies_from(&session).await.assert_ok();
+
+    app.post("/api/memory")
+        .with_cookies_from(&session)
+        .json(json!({ "text": "remember this" }))
+        .await
+        .assert_status(201)
+        .assert_json_path("text", json!("remember this"));
+    app.get("/api/memory")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("memories.0.text", json!("remember this"));
+
+    app.get("/api/translator/status")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    app.post("/api/translator/test")
+        .with_cookies_from(&session)
+        .json(json!({
+            "from": "openai", "to": "claude", "model": "claude-3-5-sonnet",
+            "body": { "messages": [{ "role": "user", "content": "hi" }] }
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("output.messages.0.role", json!("user"));
+
+    app.get("/api/media-providers")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    app.get("/api/dashboard-jobs")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    app.post("/api/dashboard-jobs")
+        .with_cookies_from(&session)
+        .json(json!({ "type": "sync" }))
+        .await
+        .assert_status(201)
+        .assert_json_path("status", json!("queued"));
+    app.get("/api/queue").with_cookies_from(&session).await.assert_ok();
+}
+
+#[laravel::test]
+async fn key_test_reset_and_password_change(app: Application) {
+    let session = login(&app).await;
+    let key = app::services::storage::api_keys::create(&json!({ "name": "k", "tokenLimit": 100 }))
+        .await
+        .unwrap();
+    let id = key["id"].as_str().unwrap().to_string();
+    app::services::storage::api_keys::add_usage(&id, 10, 1).await.unwrap();
+
+    app.post(format!("/api/keys/{id}/test"))
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(true));
+    app.post(format!("/api/keys/{id}/reset-usage"))
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    let after = app::services::storage::api_keys::get(&id).await.unwrap().unwrap();
+    assert_eq!(after["usedTokens"], json!(0));
+
+    app.post("/api/settings/password")
+        .with_cookies_from(&session)
+        .json(json!({ "currentPassword": "123456", "newPassword": "newpass1" }))
+        .await
+        .assert_ok();
+    app.post("/api/auth/login")
+        .json(json!({ "password": "newpass1" }))
+        .await
+        .assert_ok();
+    app.post("/api/auth/login")
+        .json(json!({ "password": "123456" }))
+        .await
+        .assert_status(401);
+}
+
+#[laravel::test]
+async fn login_rate_limit_blocks_after_failures(app: Application) {
+    for _ in 0..10 {
+        app.post("/api/auth/login")
+            .json(json!({ "password": "wrong" }))
+            .await
+            .assert_status(401);
+    }
+    app.post("/api/auth/login")
+        .json(json!({ "password": "wrong" }))
+        .await
+        .assert_status(429);
+}

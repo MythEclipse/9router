@@ -256,3 +256,40 @@ pub async fn oauth_action(
         "message": "Interactive OAuth flow requires provider credentials and a browser callback.",
     }))))
 }
+
+/// `POST /api/settings/password` — change the dashboard password.
+pub async fn password_change(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let current = body
+        .get("currentPassword")
+        .or_else(|| body.get("current"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let new_password = body
+        .get("newPassword")
+        .or_else(|| body.get("password"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !crate::auth::password_matches(current).await {
+        return Ok(Response::new(Json(json!({ "error": "Current password is incorrect" }))).with_status(400));
+    }
+    if new_password.len() < 6 {
+        return Ok(
+            Response::new(Json(json!({ "error": "New password must be at least 6 characters" }))).with_status(422),
+        );
+    }
+    let hash = match laravel::hash::make(new_password).await {
+        Ok(hash) => hash.0,
+        Err(error) => {
+            return Ok(
+                Response::new(Json(json!({ "error": format!("Failed to hash password: {error}") }))).with_status(500),
+            );
+        }
+    };
+    let mut current_settings = settings::read().await?;
+    if let Some(map) = current_settings.as_object_mut() {
+        map.insert("password".into(), json!(hash));
+    }
+    settings::write(&current_settings).await?;
+    Ok(Response::new(Json(json!({ "ok": true }))))
+}
