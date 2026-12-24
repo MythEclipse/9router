@@ -270,19 +270,6 @@ async fn extras_cli_tools_tunnel_memory_translator_and_queue(app: Application) {
         .assert_ok()
         .assert_json_path("value.enabled", json!(true));
     app.get("/api/plugins").with_cookies_from(&session).await.assert_ok();
-    app.get("/api/mcp").with_cookies_from(&session).await.assert_ok();
-
-    app.post("/api/memory")
-        .with_cookies_from(&session)
-        .json(json!({ "text": "remember this" }))
-        .await
-        .assert_status(201)
-        .assert_json_path("text", json!("remember this"));
-    app.get("/api/memory")
-        .with_cookies_from(&session)
-        .await
-        .assert_ok()
-        .assert_json_path("memories.0.text", json!("remember this"));
 
     app.get("/api/translator/status")
         .with_cookies_from(&session)

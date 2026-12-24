@@ -202,8 +202,6 @@ data_page!(
     translator_page => ("Translator", "/api/translator/status", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::translator_status()),
     media_providers_page => ("Media Providers", "/api/media-providers", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::media_providers()),
     plugins_page => ("Plugins", "/api/plugins", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::plugins_show()),
-    mcp_page => ("MCP", "/api/mcp", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::mcp_show()),
-    memory_page => ("Memory", "/api/memory", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::memory_index()),
     notifications_page => ("Notifications", "/api/notifications", false, vec![action("Scan alerts", "POST", "/api/notifications/scan")], crate::http::handlers::admin::notifications_index()),
     cloud_page => ("Cloud", "/api/cloud/status", false, vec![action("Sync now", "POST", "/api/cloud/sync")], crate::http::handlers::extras::cloud_status()),
     tunnel_page => ("Tunnel", "/api/tunnel/status", false, vec![action("Start tunnel", "POST", "/api/tunnel/start"), action("Stop tunnel", "POST", "/api/tunnel/stop")], crate::http::handlers::extras::tunnel_status()),
@@ -216,7 +214,6 @@ data_page!(
     dashboard_jobs_page => ("Dashboard Jobs", "/api/dashboard-jobs", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::dashboard_jobs_index()),
     queue_page => ("Queue", "/api/queue", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::queue_status()),
     backup_page => ("Backup", "/api/backup", false, Vec::<serde_json::Value>::new(), crate::http::handlers::observability::export_backup()),
-    skills_page => ("Skills", "/api/config/skills", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::config_show_for("skills")),
     settings_history_page => ("Settings History", "/api/settings/history", false, Vec::<serde_json::Value>::new(), crate::http::handlers::admin::settings_history()),
     tags_page => ("Tags", "/api/tags", false, Vec::<serde_json::Value>::new(), crate::http::handlers::observability::tags()),
 );

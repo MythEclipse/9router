@@ -200,7 +200,7 @@ pub fn routes(route: &mut Router) {
             route.get("/oauth/{provider}", admin::oauth_status);
             route.post("/oauth/{provider}/{action}", admin::oauth_action);
 
-            // CLI tools, cloud, tunnel, generic config groups, memory, translator, media, jobs.
+            // CLI tools, cloud, tunnel, generic config groups, translator, media, jobs.
             route.get("/cli-tools", extras::cli_tools_index);
             route.post("/cli-tools/{tool}/configure", extras::cli_tool_configure);
             route.get("/cli-tools/{tool}/config", extras::cli_tool_config);
@@ -215,8 +215,6 @@ pub fn routes(route: &mut Router) {
             route.post("/pxpipe", extras::pxpipe_update);
             route.get("/plugins", extras::plugins_show);
             route.post("/plugins", extras::plugins_update);
-            route.get("/mcp", extras::mcp_show);
-            route.post("/mcp", extras::mcp_update);
             route.get("/config/tray", crate::http::handlers::tray::show);
             route.post("/config/tray/install", crate::http::handlers::tray::install);
             route.post("/config/tray/uninstall", crate::http::handlers::tray::uninstall);
@@ -229,9 +227,6 @@ pub fn routes(route: &mut Router) {
             route.post("/mitm/cert/generate", crate::http::handlers::mitm::cert_generate);
             route.post("/mitm/cert/host", crate::http::handlers::mitm::cert_host);
             route.post("/mitm/cert/host/{host}", crate::http::handlers::mitm::cert_host_path);
-            route.get("/memory", extras::memory_index);
-            route.post("/memory", extras::memory_store);
-            route.delete("/memory/{id}", extras::memory_destroy);
             route.get("/translator/status", extras::translator_status);
             route.post("/translator/test", extras::translator_test);
             route.get("/translator/console-logs", extras::console_logs_index);

@@ -168,7 +168,7 @@ pub async fn tunnel_stop() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "ok": true, "tunnel": state })))
 }
 
-/// Generic settings-backed config groups (headroom, pxpipe, plugins, mcp).
+/// Generic settings-backed config groups (headroom, pxpipe, plugins).
 pub async fn config_show_for(group: &str) -> laravel::Result<Json<Value>> {
     if group == "mitm" {
         let status = crate::services::mitm::status().await?;
@@ -215,37 +215,6 @@ pub async fn plugins_show() -> laravel::Result<Json<Value>> {
 }
 pub async fn plugins_update(request: Request) -> laravel::Result<Json<Value>> {
     config_update_for("plugins", request).await
-}
-pub async fn mcp_show() -> laravel::Result<Json<Value>> {
-    config_show_for("mcp").await
-}
-pub async fn mcp_update(request: Request) -> laravel::Result<Json<Value>> {
-    config_update_for("mcp", request).await
-}
-
-/// `GET /api/memory` — stored memory entries.
-pub async fn memory_index() -> laravel::Result<Json<Value>> {
-    let entries = kv::list("memory").await?;
-    Ok(Json(json!({ "memories": entries })))
-}
-
-/// `POST /api/memory` — store a memory entry.
-pub async fn memory_store(request: Request) -> laravel::Result<Response> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let id = format!("mem-{}", uuid::Uuid::new_v4().simple());
-    let mut record = body.clone();
-    if let Some(map) = record.as_object_mut() {
-        map.insert("id".into(), json!(id));
-        map.entry("createdAt").or_insert_with(|| json!(now_iso()));
-    }
-    kv::put("memory", &id, &record).await?;
-    Ok(Response::new(Json(record)).with_status(201))
-}
-
-/// `DELETE /api/memory/{id}` — delete a memory entry.
-pub async fn memory_destroy(Params(id): Params<String>) -> laravel::Result<Json<Value>> {
-    kv::delete("memory", &id).await?;
-    Ok(Json(json!({ "ok": true, "id": id })))
 }
 
 /// `GET /api/translator/status` — supported client/upstream formats and registry stats.

@@ -41,8 +41,6 @@ const ModelEditorPage = lazy(() => import('@/app/(dashboard)/dashboard/model-edi
 // @ts-expect-error legacy module
 const PluginsPage = lazy(() => import('@/app/(dashboard)/dashboard/plugins/page.tsx'));
 // @ts-expect-error legacy module
-const MemoryPage = lazy(() => import('@/app/(dashboard)/dashboard/memory/page.tsx'));
-// @ts-expect-error legacy module
 const ConsoleLogPage = lazy(() => import('@/app/(dashboard)/dashboard/console-log/page.tsx'));
 // @ts-expect-error legacy module
 const ErrorLogPage = lazy(() => import('@/app/(dashboard)/dashboard/error-log/page.tsx'));
@@ -66,8 +64,6 @@ const MitmPage = lazy(() => import('@/app/(dashboard)/dashboard/mitm/page.tsx'))
 const ProfilePage = lazy(() => import('@/app/(dashboard)/dashboard/profile/page.tsx'));
 // @ts-expect-error legacy module
 const PxpipePage = lazy(() => import('@/app/(dashboard)/dashboard/pxpipe/page.tsx'));
-// @ts-expect-error legacy module
-const SkillsPage = lazy(() => import('@/app/(dashboard)/dashboard/skills/page.tsx'));
 // @ts-expect-error legacy module
 const ExperimentsPage = lazy(() => import('@/app/(dashboard)/dashboard/experiments/page.tsx'));
 // @ts-expect-error legacy module
@@ -109,7 +105,6 @@ function resolveDashboardRoute(pathname: string, machineId: string): Match {
     if (clean === '/dashboard/arena') return { Component: ArenaPage, params: {} };
     if (clean === '/dashboard/model-editor') return { Component: ModelEditorPage, params: {} };
     if (clean === '/dashboard/plugins') return { Component: PluginsPage, params: {} };
-    if (clean === '/dashboard/memory') return { Component: MemoryPage, params: {} };
     if (clean === '/dashboard/console-log') return { Component: ConsoleLogPage, params: {} };
     if (clean === '/dashboard/error-log') return { Component: ErrorLogPage, params: {} };
     if (clean === '/dashboard/logs') return { Component: LogsPage, params: {} };
@@ -137,7 +132,6 @@ function resolveDashboardRoute(pathname: string, machineId: string): Match {
     if (clean === '/dashboard/mitm') return { Component: MitmPage, params: {} };
     if (clean === '/dashboard/profile') return { Component: ProfilePage, params: {} };
     if (clean === '/dashboard/pxpipe') return { Component: PxpipePage, params: {} };
-    if (clean === '/dashboard/skills') return { Component: SkillsPage, params: {} };
     if (clean === '/dashboard/experiments') return { Component: ExperimentsPage, params: {} };
     if (clean === '/dashboard/basic-chat') return { Component: BasicChatPage, params: {} };
     return { Component: EndpointPage, params: {}, props: { machineId } };

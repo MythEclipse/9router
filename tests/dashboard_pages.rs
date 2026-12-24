@@ -8,8 +8,6 @@ async fn dashboard_resource_pages_render(app: Application) {
         "/translator",
         "/media-providers",
         "/plugins",
-        "/mcp",
-        "/memory",
         "/notifications",
         "/cloud",
         "/tunnel",
@@ -22,7 +20,6 @@ async fn dashboard_resource_pages_render(app: Application) {
         "/dashboard-jobs",
         "/queue",
         "/backup",
-        "/skills",
         "/settings/history",
         "/tags",
     ];

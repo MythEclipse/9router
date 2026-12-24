@@ -23,8 +23,6 @@ pub fn routes(route: &mut Router) {
     route.get("/translator", dashboard::translator_page);
     route.get("/media-providers", dashboard::media_providers_page);
     route.get("/plugins", dashboard::plugins_page);
-    route.get("/mcp", dashboard::mcp_page);
-    route.get("/memory", dashboard::memory_page);
     route.get("/oauth", dashboard::oauth_page);
     route.get("/notifications", dashboard::notifications_page);
     route.get("/cloud", dashboard::cloud_page);
@@ -41,7 +39,6 @@ pub fn routes(route: &mut Router) {
     route.get("/diagnostics", dashboard::diagnostics_page);
     route.get("/tray", dashboard::tray_page);
     route.get("/mitm", dashboard::mitm_page);
-    route.get("/skills", dashboard::skills_page);
     route.get("/tags", dashboard::tags_page);
     route.get("/welcome", welcome::show);
 
