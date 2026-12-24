@@ -64,7 +64,7 @@ Not done:
   model mapping tables).
 - Full translator matrix (12 request × 10 response pairs; tool-call streaming edge cases,
   Responses API streaming, image/audio formats).
-- Token refresh/OAuth flows, RTK compression, retry/fallback policy details.
+- Token refresh during gateway requests, retry/fallback policy details.
 
 ## Phase 4 — /v1 and /v1beta HTTP surface — partially done
 
@@ -137,7 +137,11 @@ Added: `.github/workflows/release.yml` (linux amd64/arm64 binary releases + npm 
 `npm/` wrapper package (`9router` bin downloads matching release), rewritten `README.md` and
 `docs/ARCHITECTURE.md`.
 
-Not done: system tray, MITM proxy + certificate management, CLI commands for proxy/mitm/tray
+Added: `serve --port --host --tray`, `connect`, `show`, `xai:video`, `tray [--install]`
+(autostart entry), `legacy:import`; RTK tool-output compression in the gateway
+(`rtkEnabled`/`rtkMaxChars` settings).
+
+Not done: system tray process, MITM proxy + certificate management, CLI commands for proxy/mitm
 modes, interactive launcher menu, deploy payload workflow wiring, hook-driven semver
 (`lefthook.yml` removed with the monorepo), `scripts/bump-version`.
 

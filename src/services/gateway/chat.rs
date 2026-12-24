@@ -656,6 +656,16 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         let prompt = record.get("systemPrompt").and_then(Value::as_str).unwrap_or("");
         inject_system_prompt(&mut body, client, prompt);
     }
+    if let Ok(settings) = crate::services::storage::settings::read().await
+        && settings.get("rtkEnabled").and_then(Value::as_bool).unwrap_or(false)
+    {
+        let max = settings
+            .get("rtkMaxChars")
+            .and_then(Value::as_u64)
+            .unwrap_or(4000)
+            .max(200) as usize;
+        compress_tool_outputs(&mut body, max);
+    }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let endpoint = request.path().to_string();
     let started = std::time::Instant::now();
@@ -1588,4 +1598,55 @@ async fn passthrough_inner(request: Request, suffix: &str, track_video: bool) ->
         502,
         &last_error.unwrap_or_else(|| "All upstream attempts failed".to_string()),
     ))
+}
+
+/// RTK: trim oversized tool outputs in a request body to `max` characters (head + tail).
+pub fn compress_tool_outputs(body: &mut Value, max: usize) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for message in messages {
+        let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+        let is_tool = role == "tool" || role == "function";
+        match message.get_mut("content") {
+            Some(Value::String(text)) if is_tool => {
+                *text = truncate_tool_text(text, max);
+            }
+            Some(Value::Array(blocks)) => {
+                for block in blocks {
+                    let block_type = block.get("type").and_then(Value::as_str).unwrap_or("");
+                    if block_type == "tool_result" || block_type == "tool" {
+                        match block.get_mut("content") {
+                            Some(Value::String(text)) => *text = truncate_tool_text(text, max),
+                            Some(Value::Array(inner)) => {
+                                for part in inner {
+                                    if let Some(Value::String(text)) = part.get_mut("text") {
+                                        *text = truncate_tool_text(text, max);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn truncate_tool_text(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max / 2).collect();
+    let tail: String = {
+        let count = text.chars().count();
+        text.chars().skip(count.saturating_sub(max / 2)).collect()
+    };
+    let omitted = text
+        .chars()
+        .count()
+        .saturating_sub(head.chars().count() + tail.chars().count());
+    format!("{head}\n...[RTK truncated {omitted} chars]...\n{tail}")
 }
