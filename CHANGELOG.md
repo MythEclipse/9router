@@ -1,3 +1,10 @@
+# v37.13.0 (2026-12-24) · 1 commit
+
+## Features
+- **Gateway**: compress oversized tool outputs (RTK)
+
+  When `rtkEnabled` is true in settings, `POST /v1/chat/completions` trims `role: tool`/`function` message content and `tool_result` blocks longer than `rtkMaxChars` (default 4000, minimum 200) to head + tail halves with an `...[RTK truncated N chars]...` marker. User and assistant content is untouched. Covered by `tests/rtk.rs`.
+
 # v37.12.0 (2026-12-24) · 1 commit
 
 ## Features
