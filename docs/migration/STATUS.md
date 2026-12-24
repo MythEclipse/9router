@@ -58,7 +58,8 @@ Done:
 Added: request details captured in the gateway success path, connection proxy pools in the request
 path (`proxyPoolId`/`proxyUrl`), dashboard access-event recording middleware, upstream retry
 policy (one retry with backoff on 429/5xx/transport errors; other 4xx returned without retry or
-fallback), RTK tool-output compression.
+fallback), RTK tool-output compression, OAuth token refresh in the gateway path (expired
+connections refreshed before the call and once on 401 via `<PROVIDER>_OAUTH_TOKEN_URL`).
 
 Not done:
 - Per-provider executors beyond format-level defaults (54 legacy executors: OAuth refresh,
@@ -66,7 +67,8 @@ Not done:
   model mapping tables).
 - Full translator matrix (12 request × 10 response pairs; tool-call streaming edge cases,
   Responses API streaming, image/audio formats).
-- Token refresh during gateway requests.
+- Provider-specific executor behaviors beyond format-level defaults (e.g. provider-native tool
+  quirks).
 
 ## Phase 4 — /v1 and /v1beta HTTP surface — partially done
 

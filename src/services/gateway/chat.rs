@@ -281,13 +281,89 @@ fn normalize_base_url(base: &str, format: UpstreamFormat, model: &str) -> String
     }
 }
 
+fn oauth_env(provider_id: &str, suffix: &str) -> Option<String> {
+    let normalized: String = provider_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    std::env::var(format!("{normalized}_OAUTH_{suffix}"))
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
+/// Refresh an OAuth provider connection when it is expired (or `force` is set on 401).
+async fn refresh_oauth_connection(provider_id: &str, connection: &Value, force: bool) -> Option<Value> {
+    if connection.get("authType").and_then(Value::as_str) != Some("oauth") {
+        return None;
+    }
+    let refresh_token = connection.get("refreshToken").and_then(Value::as_str)?;
+    if !force {
+        let expires_at = connection
+            .get("expiresAt")
+            .and_then(Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok());
+        if let Some(expires) = expires_at
+            && expires.with_timezone(&chrono::Utc) > chrono::Utc::now() + chrono::Duration::seconds(60)
+        {
+            return None;
+        }
+    }
+    let token_url = oauth_env(provider_id, "TOKEN_URL")?;
+    let client_id = oauth_env(provider_id, "CLIENT_ID")?;
+    let client_secret = oauth_env(provider_id, "CLIENT_SECRET").unwrap_or_default();
+    let response = reqwest::Client::new()
+        .post(&token_url)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+        ])
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let payload: Value = response.json().await.ok()?;
+    let access_token = payload.get("access_token").and_then(Value::as_str)?;
+    let mut update = json!({ "accessToken": access_token });
+    if let Some(map) = update.as_object_mut() {
+        if let Some(new_refresh) = payload.get("refresh_token").cloned() {
+            map.insert("refreshToken".into(), new_refresh);
+        }
+        if let Some(secs) = payload.get("expires_in").and_then(Value::as_i64) {
+            map.insert(
+                "expiresAt".into(),
+                json!((chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()),
+            );
+        }
+    }
+    let connection_id = connection.get("id").and_then(Value::as_str)?;
+    crate::services::storage::providers::update(connection_id, &update)
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
     let entry = target.provider_entry;
     let provider_id = entry
         .map(providers::id_of)
         .unwrap_or(target.provider_alias.as_str())
         .to_string();
-    let connection = find_connection(&target.provider_alias, &provider_id).await;
+    let mut connection = find_connection(&target.provider_alias, &provider_id).await;
+    if let Some(current) = &connection
+        && let Some(refreshed) = refresh_oauth_connection(&provider_id, current, false).await
+    {
+        connection = Some(refreshed);
+    }
     let connection_id = connection
         .as_ref()
         .and_then(|c| c.get("id"))
@@ -679,11 +755,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
 
     let mut last_error: Option<String> = None;
     for target in targets {
-        let Some(upstream) = build_upstream(&target, stream).await else {
+        let Some(mut upstream) = build_upstream(&target, stream).await else {
             last_error = Some(format!("No credentials for provider {}", target.provider_alias));
             continue;
         };
-        let upstream_body = build_upstream_body(upstream.format, client, &body, &target, stream);
+        let mut upstream_body = build_upstream_body(upstream.format, client, &body, &target, stream);
         let client_http = match upstream.proxy.as_deref().and_then(|url| reqwest::Proxy::all(url).ok()) {
             Some(proxy) => reqwest::Client::builder().proxy(proxy).build().unwrap_or_default(),
             None => reqwest::Client::new(),
@@ -697,6 +773,23 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             match request_builder.send().await {
                 Ok(response) => {
                     let status = response.status();
+                    if status.as_u16() == 401 && attempt < MAX_UPSTREAM_RETRIES {
+                        let provider_id = target
+                            .provider_entry
+                            .map(providers::id_of)
+                            .unwrap_or(target.provider_alias.as_str())
+                            .to_string();
+                        if let Some(connection) = find_connection(&target.provider_alias, &provider_id).await
+                            && let Some(refreshed) = refresh_oauth_connection(&provider_id, &connection, true).await
+                            && let Some(rebuilt) = build_upstream(&target, stream).await
+                        {
+                            upstream = rebuilt;
+                            upstream_body = build_upstream_body(upstream.format, client, &body, &target, stream);
+                            let _ = refreshed;
+                            attempt += 1;
+                            continue;
+                        }
+                    }
                     let retryable = status.as_u16() == 429 || status.is_server_error();
                     if retryable && attempt < MAX_UPSTREAM_RETRIES {
                         attempt += 1;
