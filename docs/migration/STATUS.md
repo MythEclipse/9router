@@ -147,9 +147,13 @@ Added: `serve --port --host --tray`, `connect`, `show`, `xai:video`, `tray [--in
 via openssl (`storage/app/mitm/ca.crt|ca.key`), CA-signed host certs, settings in
 `kv/mitmState`, API `GET/POST /api/mitm`, `GET/DELETE /api/mitm/cert`,
 `POST /api/mitm/cert/generate`, `POST /api/mitm/cert/host[/{host}]`, config group `/api/config/mitm`,
-CLI `mitm:cert [--host]` and `mitm:status`.
+CLI `mitm:cert [--host]` and `mitm:status`; MITM interception proxy (`src/services/mitm_proxy.rs`)
+listening on `127.0.0.1:<port>` while enabled: handles plain HTTP proxy requests and CONNECT
+TLS interception using per-host CA-signed certificates, injects `injectHeaders` from `mitmState`,
+optionally accepts invalid upstream certs (`acceptInvalidUpstreamCerts`), and reports `running` in
+`GET /api/mitm`.
 
-Not done: system tray process, MITM TLS interception proxy process (state and certificates only),
+Not done: system tray process,
 CLI commands for proxy mode, interactive launcher menu, deploy payload workflow wiring,
 hook-driven semver (`lefthook.yml` removed with the monorepo), `scripts/bump-version`.
 

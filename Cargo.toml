@@ -27,10 +27,11 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.10"
 hmac = "0.12"
-base64 = "0.22"
 hex = "0.4"
 rusqlite = "0.43"
 axum = "0.8"
+tokio-rustls = "0.26"
+base64 = "0.22"
 http = "1"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
