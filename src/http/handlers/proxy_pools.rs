@@ -60,8 +60,9 @@ pub async fn bulk(request: Request) -> laravel::Result<Response> {
     Ok(Response::new(Json(json!({ "created": created, "count": created.len() }))).with_status(201))
 }
 
-/// `POST /api/proxy-pools/{id}/test` — test a stored proxy pool URL.
-pub async fn test(Params(id): Params<String>) -> laravel::Result<Response> {
+/// `POST /api/proxy-pools/{id}/test` — test a stored proxy pool URL against an upstream endpoint.
+pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let Some(pool) = store::get(&id).await? else {
         return Ok(Response::new(Json(json!({ "ok": false, "error": "Proxy pool not found" }))).with_status(404));
     };
@@ -75,6 +76,19 @@ pub async fn test(Params(id): Params<String>) -> laravel::Result<Response> {
             json!({ "ok": false, "error": "Proxy pool has no url" }),
         )));
     }
+    let target = body
+        .get("targetUrl")
+        .and_then(Value::as_str)
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .map(str::to_string)
+        .or_else(|| {
+            body.get("provider")
+                .and_then(Value::as_str)
+                .and_then(crate::services::gateway::providers::find)
+                .and_then(crate::services::gateway::providers::base_url)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "https://api.openai.com/v1/models".to_string());
     let Ok(proxy) = reqwest::Proxy::all(url) else {
         return Ok(Response::new(Json(
             json!({ "ok": false, "error": "Invalid proxy url" }),
@@ -90,12 +104,17 @@ pub async fn test(Params(id): Params<String>) -> laravel::Result<Response> {
         )));
     };
     let started = std::time::Instant::now();
-    match client.get("https://api.openai.com/v1/models").send().await {
+    match client.get(&target).send().await {
         Ok(response) => Ok(Response::new(Json(json!({
             "ok": response.status().is_success() || response.status().is_client_error(),
+            "target": target,
             "status": response.status().as_u16(),
             "latencyMs": started.elapsed().as_millis() as i64,
         })))),
-        Err(error) => Ok(Response::new(Json(json!({ "ok": false, "error": error.to_string() })))),
+        Err(error) => Ok(Response::new(Json(json!({
+            "ok": false,
+            "target": target,
+            "error": error.to_string(),
+        })))),
     }
 }

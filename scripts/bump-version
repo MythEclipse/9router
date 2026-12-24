@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+    echo "Usage: $0 <major.minor.patch>" >&2
+    exit 1
+fi
+
+NEW_VERSION="$1"
+if [[ ! "$NEW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Error: version must match major.minor.patch (got '$NEW_VERSION')" >&2
+    exit 1
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+sed -i -E "0,/^version = \"[^\"]+\"/s//version = \"${NEW_VERSION}\"/" "$ROOT/Cargo.toml"
+
+if [[ -f "$ROOT/package.json" ]]; then
+    node -e "
+const fs = require('fs');
+const p = process.argv[1];
+const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+pkg.version = process.argv[2];
+fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+" "$ROOT/package.json" "$NEW_VERSION"
+fi
+
+echo "Bumped version to ${NEW_VERSION} in Cargo.toml and package.json"

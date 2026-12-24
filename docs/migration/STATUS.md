@@ -61,6 +61,12 @@ policy (one retry with backoff on 429/5xx/transport errors; other 4xx returned w
 fallback), RTK tool-output compression, OAuth token refresh in the gateway path (expired
 connections refreshed before the call and once on 401 via `<PROVIDER>_OAUTH_TOKEN_URL`).
 
+Added: `UpstreamFormat::Vertex` (`vertex_url` with `projectId`/`location` or env
+`VERTEX_PROJECT_ID`/`VERTEX_LOCATION`, default `global`, `:streamGenerateContent?alt=sse` on stream),
+`UpstreamFormat::Ollama` (`/api/chat` URL normalization, `ollama_to_openai_response`, NDJSON streaming
+via `transform_ollama_payload`), and `providers::upstream_model_id` (`upstreamModelId` override
+forwarded in `Target::upstream_model`), with unit tests in `src/services/gateway/chat.rs`.
+
 Not done:
 - Per-provider executors beyond format-level defaults (54 legacy executors: OAuth refresh,
   Cursor/Kiro/Antigravity/Vertex/CommandCode/Ollama-specific quirks, provider-specific headers,
@@ -116,7 +122,7 @@ Added: interactive OAuth flow endpoints (`GET /api/oauth/{provider}` status, POS
 connection creation, `poll`/`status`, `refresh`); client credentials from env
 `<PROVIDER>_OAUTH_CLIENT_ID/SECRET/AUTHORIZE_URL/TOKEN_URL` or request body.
 
-Not done: proxy pool test on upstream providers, cli-tools writing to real home-dir config files,
+Not done: cli-tools writing to real home-dir config files,
 cloud sync to an actual remote, tunnel process control (state only), legacy import verification
 against real `DATA_DIR`.
 
@@ -154,7 +160,10 @@ tables with expandable row JSON for arrays, key-value sections and raw JSON togg
 panel that POSTs to the endpoint, and `/notifications`, `/cloud`, `/tunnel` expose action buttons
 (`/api/notifications/scan`, `/api/cloud/sync`, `/api/tunnel/start|stop`).
 
-Not done: changelog modal, i18n, dark mode polish.
+Added: changelog modal and dark mode toggle (persisted in `localStorage`) in `AppLayout.tsx`, plus
+active navigation link highlighting.
+
+Not done: i18n.
 
 ## Phase 7 — CLI, tray, MITM, deploy, CI — partially done
 
@@ -189,7 +198,7 @@ MITM cert status, tray status).
 
 Not done: system tray process,
 CLI commands for proxy mode, deploy payload workflow wiring,
-hook-driven semver (`lefthook.yml` removed with the monorepo), `scripts/bump-version`.
+hook-driven semver (`lefthook.yml` removed with the monorepo). (`scripts/bump-version` added.)
 
 ## Phase 8 — Cutover and post-migration cleanup — not started
 
