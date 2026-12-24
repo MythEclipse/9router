@@ -1,3 +1,10 @@
+# v37.12.0 (2026-12-24) · 1 commit
+
+## Features
+- **OAuth**: add interactive OAuth authorize, callback, poll and refresh flows
+
+  `GET /api/oauth/{provider}` reports flow configuration from `<PROVIDER>_OAUTH_CLIENT_ID`, `CLIENT_SECRET`, `AUTHORIZE_URL` and `TOKEN_URL` (or body overrides). `POST /api/oauth/{provider}/authorize|start|login` stores state in `kv/oauthStates` and returns an authorize URL; `callback|exchange` swaps the code at the token endpoint and creates an oauth provider connection; `poll|status` reports state status; `refresh` renews access/refresh tokens and expiry for a stored connection.
+
 # v37.11.0 (2026-12-24) · 1 commit
 
 ## Features

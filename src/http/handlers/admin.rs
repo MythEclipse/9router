@@ -246,15 +246,19 @@ pub async fn oauth_action(
             }
         }
     }
-    // Interactive OAuth flows (start/authorize/callback/exchange/poll/status) require a
-    // browser round trip; report configuration state instead of inventing a token.
-    Ok(Response::new(Json(json!({
-        "ok": false,
-        "provider": provider_id,
-        "action": action,
-        "configured": false,
-        "message": "Interactive OAuth flow requires provider credentials and a browser callback.",
-    }))))
+    match action.as_str() {
+        "authorize" | "start" | "login" => oauth_start(&provider_id, &body).await,
+        "callback" | "exchange" => oauth_callback(&provider_id, &body).await,
+        "poll" | "status" => oauth_poll(&provider_id, &body).await,
+        "refresh" => oauth_refresh(&provider_id, &body).await,
+        _ => Ok(Response::new(Json(json!({
+            "ok": false,
+            "provider": provider_id,
+            "action": action,
+            "message": "Unsupported OAuth action.",
+        })))
+        .with_status(400)),
+    }
 }
 
 /// `POST /api/settings/password` — change the dashboard password.
@@ -292,4 +296,277 @@ pub async fn password_change(request: Request) -> laravel::Result<Response> {
     }
     settings::write(&current_settings).await?;
     Ok(Response::new(Json(json!({ "ok": true }))))
+}
+
+struct OAuthConfig {
+    client_id: String,
+    client_secret: String,
+    authorize_url: String,
+    token_url: String,
+}
+
+fn env_key(provider: &str, suffix: &str) -> String {
+    let normalized: String = provider
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{normalized}_OAUTH_{suffix}")
+}
+
+fn oauth_config(provider: &str, body: &Value) -> OAuthConfig {
+    let pick = |field: &str, suffix: &str| -> String {
+        body.get(field)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| std::env::var(env_key(provider, suffix)).ok())
+            .unwrap_or_default()
+    };
+    let authorize_url = pick("authorizeUrl", "AUTHORIZE_URL");
+    let token_url = pick("tokenUrl", "TOKEN_URL");
+    OAuthConfig {
+        client_id: pick("clientId", "CLIENT_ID"),
+        client_secret: pick("clientSecret", "CLIENT_SECRET"),
+        authorize_url: if authorize_url.is_empty() {
+            format!("https://{provider}.com/oauth/authorize")
+        } else {
+            authorize_url
+        },
+        token_url: if token_url.is_empty() {
+            format!("https://{provider}.com/oauth/token")
+        } else {
+            token_url
+        },
+    }
+}
+
+async fn oauth_start(provider: &str, body: &Value) -> laravel::Result<Response> {
+    let config = oauth_config(provider, body);
+    if config.client_id.is_empty() {
+        return Ok(Response::new(Json(json!({
+            "ok": false,
+            "provider": provider,
+            "configured": false,
+            "error": "Missing OAuth client id. Set {env} or pass clientId.",
+            "env": env_key(provider, "CLIENT_ID"),
+        })))
+        .with_status(400));
+    }
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    let redirect_uri = body
+        .get("redirectUri")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("http://127.0.0.1:20128/api/oauth/{provider}/callback"));
+    let record = json!({
+        "provider": provider,
+        "redirectUri": redirect_uri,
+        "clientId": config.client_id,
+        "clientSecret": config.client_secret,
+        "tokenUrl": config.token_url,
+        "createdAt": now_iso(),
+    });
+    kv::put("oauthStates", &state, &record).await?;
+    let mut url = format!(
+        "{}?response_type=code&client_id={}&redirect_uri={}&state={}",
+        config.authorize_url,
+        urlencode(&config.client_id),
+        urlencode(&redirect_uri),
+        urlencode(&state)
+    );
+    if let Some(scopes) = body.get("scopes").and_then(Value::as_str) {
+        url.push_str(&format!("&scope={}", urlencode(scopes)));
+    }
+    Ok(Response::new(Json(json!({
+        "ok": true,
+        "provider": provider,
+        "state": state,
+        "redirectUri": redirect_uri,
+        "authorizeUrl": url,
+    }))))
+}
+
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+async fn oauth_callback(provider: &str, body: &Value) -> laravel::Result<Response> {
+    let code = body.get("code").and_then(Value::as_str).unwrap_or("");
+    let state = body.get("state").and_then(Value::as_str).unwrap_or("");
+    if code.is_empty() {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": "Missing authorization code" }))).with_status(400));
+    }
+    let stored = if state.is_empty() {
+        None
+    } else {
+        kv::get("oauthStates", state).await?
+    };
+    let Some(stored) = stored else {
+        return Ok(
+            Response::new(Json(json!({ "ok": false, "error": "Unknown or expired OAuth state" }))).with_status(400),
+        );
+    };
+    if !state.is_empty() {
+        let _ = kv::delete("oauthStates", state).await;
+    }
+    let token_url = stored.get("tokenUrl").and_then(Value::as_str).unwrap_or("");
+    let redirect_uri = stored.get("redirectUri").and_then(Value::as_str).unwrap_or("");
+    let client_id = stored.get("clientId").and_then(Value::as_str).unwrap_or("");
+    let client_secret = stored.get("clientSecret").and_then(Value::as_str).unwrap_or("");
+    let response = match reqwest::Client::new()
+        .post(token_url)
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect_uri),
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+        ])
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            return Ok(Response::new(Json(
+                json!({ "ok": false, "error": format!("Token exchange failed: {error}") }),
+            ))
+            .with_status(502));
+        }
+    };
+    let status = response.status();
+    let payload: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        return Ok(Response::new(Json(json!({
+            "ok": false,
+            "error": "Provider rejected the token exchange",
+            "status": status.as_u16(),
+        })))
+        .with_status(400));
+    }
+    let access_token = payload.get("access_token").and_then(Value::as_str).unwrap_or("");
+    if access_token.is_empty() {
+        return Ok(Response::new(Json(
+            json!({ "ok": false, "error": "Provider response missing access_token" }),
+        ))
+        .with_status(400));
+    }
+    let connection = provider_store::create(&json!({
+        "provider": provider,
+        "authType": "oauth",
+        "name": format!("{provider} (oauth)"),
+        "accessToken": access_token,
+        "refreshToken": payload.get("refresh_token").cloned().unwrap_or(Value::Null),
+        "expiresAt": payload.get("expires_in").and_then(Value::as_i64).map(|secs| (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()),
+    }))
+    .await?;
+    let mut out = connection;
+    if let Some(map) = out.as_object_mut() {
+        map.remove("accessToken");
+        map.remove("refreshToken");
+    }
+    Ok(Response::new(Json(json!({ "ok": true, "connection": out }))).with_status(201))
+}
+
+async fn oauth_poll(provider: &str, body: &Value) -> laravel::Result<Response> {
+    let state = body.get("state").and_then(Value::as_str).unwrap_or("");
+    if state.is_empty() {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": "Missing state" }))).with_status(400));
+    }
+    let pending = kv::get("oauthStates", state).await?.is_some();
+    Ok(Response::new(Json(json!({
+        "provider": provider,
+        "state": state,
+        "status": if pending { "pending" } else { "unknown" },
+    }))))
+}
+
+async fn oauth_refresh(provider: &str, body: &Value) -> laravel::Result<Response> {
+    let connection_id = body
+        .get("connectionId")
+        .or_else(|| body.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let Some(connection) = provider_store::get(connection_id).await? else {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": "Connection not found" }))).with_status(404));
+    };
+    let refresh_token = connection.get("refreshToken").and_then(Value::as_str).unwrap_or("");
+    if refresh_token.is_empty() {
+        return Ok(
+            Response::new(Json(json!({ "ok": false, "error": "Connection has no refresh token" }))).with_status(400),
+        );
+    }
+    let config = oauth_config(provider, body);
+    if config.client_id.is_empty() {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": "Missing OAuth client id" }))).with_status(400));
+    }
+    let response = match reqwest::Client::new()
+        .post(&config.token_url)
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", config.client_id.as_str()),
+            ("client_secret", config.client_secret.as_str()),
+        ])
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            return Ok(Response::new(Json(
+                json!({ "ok": false, "error": format!("Token refresh failed: {error}") }),
+            ))
+            .with_status(502));
+        }
+    };
+    let status = response.status();
+    let payload: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    let access_token = payload.get("access_token").and_then(Value::as_str).unwrap_or("");
+    if !status.is_success() || access_token.is_empty() {
+        return Ok(
+            Response::new(Json(json!({ "ok": false, "error": "Provider rejected the refresh" }))).with_status(400),
+        );
+    }
+    let mut update = json!({ "accessToken": access_token });
+    if let Some(map) = update.as_object_mut() {
+        if let Some(new_refresh) = payload.get("refresh_token").cloned() {
+            map.insert("refreshToken".into(), new_refresh);
+        }
+        if let Some(secs) = payload.get("expires_in").and_then(Value::as_i64) {
+            map.insert(
+                "expiresAt".into(),
+                json!((chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()),
+            );
+        }
+    }
+    let updated = provider_store::update(connection_id, &update).await?;
+    let mut out = updated.unwrap_or_else(|| json!({}));
+    if let Some(map) = out.as_object_mut() {
+        map.remove("accessToken");
+        map.remove("refreshToken");
+    }
+    Ok(Response::new(Json(json!({ "ok": true, "connection": out }))))
+}
+
+/// `GET /api/oauth/{provider}` — OAuth flow configuration status for a provider.
+pub async fn oauth_status(Params(provider): Params<String>) -> laravel::Result<Json<Value>> {
+    let config = oauth_config(&provider, &json!({}));
+    Ok(Json(json!({
+        "provider": provider,
+        "configured": !config.client_id.is_empty(),
+        "clientIdEnv": env_key(&provider, "CLIENT_ID"),
+        "clientSecretEnv": env_key(&provider, "CLIENT_SECRET"),
+        "authorizeUrlEnv": env_key(&provider, "AUTHORIZE_URL"),
+        "tokenUrlEnv": env_key(&provider, "TOKEN_URL"),
+    })))
 }
