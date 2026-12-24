@@ -143,11 +143,15 @@ Added: `.github/workflows/release.yml` (linux amd64/arm64 binary releases + npm 
 
 Added: `serve --port --host --tray`, `connect`, `show`, `xai:video`, `tray [--install]`
 (autostart entry), `legacy:import`; RTK tool-output compression in the gateway
-(`rtkEnabled`/`rtkMaxChars` settings).
+(`rtkEnabled`/`rtkMaxChars` settings); MITM certificate management: root CA generation/parsing
+via openssl (`storage/app/mitm/ca.crt|ca.key`), CA-signed host certs, settings in
+`kv/mitmState`, API `GET/POST /api/mitm`, `GET/DELETE /api/mitm/cert`,
+`POST /api/mitm/cert/generate`, `POST /api/mitm/cert/host[/{host}]`, config group `/api/config/mitm`,
+CLI `mitm:cert [--host]` and `mitm:status`.
 
-Not done: system tray process, MITM proxy + certificate management, CLI commands for proxy/mitm
-modes, interactive launcher menu, deploy payload workflow wiring, hook-driven semver
-(`lefthook.yml` removed with the monorepo), `scripts/bump-version`.
+Not done: system tray process, MITM TLS interception proxy process (state and certificates only),
+CLI commands for proxy mode, interactive launcher menu, deploy payload workflow wiring,
+hook-driven semver (`lefthook.yml` removed with the monorepo), `scripts/bump-version`.
 
 ## Phase 8 — Cutover and post-migration cleanup — not started
 

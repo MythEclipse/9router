@@ -6,6 +6,7 @@ pub mod dashboard;
 pub mod extras;
 pub mod health;
 pub mod keys;
+pub mod mitm;
 pub mod models;
 pub mod observability;
 pub mod provider_nodes;

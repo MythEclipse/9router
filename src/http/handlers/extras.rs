@@ -170,6 +170,10 @@ pub async fn tunnel_stop() -> laravel::Result<Json<Value>> {
 
 /// Generic settings-backed config groups (headroom, pxpipe, plugins, mcp).
 async fn config_show_for(group: &str) -> laravel::Result<Json<Value>> {
+    if group == "mitm" {
+        let status = crate::services::mitm::status().await?;
+        return Ok(Json(json!({ "group": group, "value": status })));
+    }
     let settings = settings::read().await?;
     Ok(Json(
         json!({ "group": group, "value": object_or_empty(&settings, group) }),
@@ -178,6 +182,10 @@ async fn config_show_for(group: &str) -> laravel::Result<Json<Value>> {
 
 async fn config_update_for(group: &str, request: Request) -> laravel::Result<Json<Value>> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if group == "mitm" {
+        let status = crate::services::mitm::update(&body).await?;
+        return Ok(Json(json!({ "group": group, "value": status })));
+    }
     let value = merge_setting(group, body).await?;
     Ok(Json(json!({ "group": group, "value": value })))
 }
