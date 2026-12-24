@@ -56,7 +56,9 @@ Done:
   Gemini translation, embeddings passthrough, invalid key, combo resolution, model listing).
 
 Added: request details captured in the gateway success path, connection proxy pools in the request
-path (`proxyPoolId`/`proxyUrl`), dashboard access-event recording middleware.
+path (`proxyPoolId`/`proxyUrl`), dashboard access-event recording middleware, upstream retry
+policy (one retry with backoff on 429/5xx/transport errors; other 4xx returned without retry or
+fallback), RTK tool-output compression.
 
 Not done:
 - Per-provider executors beyond format-level defaults (54 legacy executors: OAuth refresh,
@@ -64,7 +66,7 @@ Not done:
   model mapping tables).
 - Full translator matrix (12 request × 10 response pairs; tool-call streaming edge cases,
   Responses API streaming, image/audio formats).
-- Token refresh during gateway requests, retry/fallback policy details.
+- Token refresh during gateway requests.
 
 ## Phase 4 — /v1 and /v1beta HTTP surface — partially done
 

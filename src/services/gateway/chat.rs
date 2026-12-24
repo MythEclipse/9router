@@ -633,6 +633,8 @@ fn inject_system_prompt(body: &mut Value, client: ClientFormat, prompt: &str) {
     }
 }
 
+const MAX_UPSTREAM_RETRIES: u8 = 1;
+
 pub async fn handle(request: Request, client: ClientFormat) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     handle_value(request, client, body).await
@@ -686,20 +688,43 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             Some(proxy) => reqwest::Client::builder().proxy(proxy).build().unwrap_or_default(),
             None => reqwest::Client::new(),
         };
-        let request_builder = client_http
-            .post(&upstream.url)
-            .headers(upstream.headers.clone())
-            .json(&upstream_body);
-        let response = match request_builder.send().await {
-            Ok(response) => response,
-            Err(error) => {
-                last_error = Some(format!("Upstream request failed: {error}"));
-                continue;
+        let mut attempt = 0u8;
+        let response = loop {
+            let request_builder = client_http
+                .post(&upstream.url)
+                .headers(upstream.headers.clone())
+                .json(&upstream_body);
+            match request_builder.send().await {
+                Ok(response) => {
+                    let status = response.status();
+                    let retryable = status.as_u16() == 429 || status.is_server_error();
+                    if retryable && attempt < MAX_UPSTREAM_RETRIES {
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
+                        continue;
+                    }
+                    break Some(response);
+                }
+                Err(error) => {
+                    if attempt < MAX_UPSTREAM_RETRIES {
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
+                        continue;
+                    }
+                    last_error = Some(format!("Upstream request failed: {error}"));
+                    break None;
+                }
             }
+        };
+        let Some(response) = response else {
+            continue;
         };
         let status = response.status();
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
+            if status.is_client_error() && status.as_u16() != 429 {
+                return Ok(error_response(client, status.as_u16(), &text));
+            }
             last_error = Some(format!("Upstream returned {status}: {text}"));
             continue;
         }
