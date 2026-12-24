@@ -40,7 +40,7 @@ jobs:
 
             - name: Build frontend assets
               run: |
-                  npm ci
+                  npm ci --legacy-peer-deps
                   npm run build
 
             - name: Build release binary

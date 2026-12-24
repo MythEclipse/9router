@@ -30,7 +30,7 @@ jobs:
                   cache: npm
 
             - name: Install frontend dependencies
-              run: npm ci
+              run: npm ci --legacy-peer-deps
 
             - name: Build frontend assets
               run: npm run build
