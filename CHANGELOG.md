@@ -3,7 +3,7 @@
 ## Features
 - **Dashboard**: rich OAuth page
 
-  `/oauth` renders an `OAuth` Inertia page listing every registry provider with `configured` state and the `*_OAUTH_CLIENT_ID` / `CLIENT_SECRET` / `AUTHORIZE_URL` / `TOKEN_URL` env var names, using a new `admin::oauth_status_for` helper (also backing `GET /api/oauth/{provider}`). The page supports search, configured-only filtering, per-provider token import via `POST /api/oauth/{provider}/import` with access token and connection name. Files: `src/http/handlers/admin.rs`, `src/http/handlers/dashboard.rs`, `resources/js/pages/OAuth.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+  `/oauth` renders an `OAuth` Inertia page listing every registry provider with `configured` state and the `*_OAUTH_CLIENT_ID` / `CLIENT_SECRET` / `AUTHORIZE_URL` / `TOKEN_URL` env var names, using a new `admin::oauth_status_for` helper (also backing `GET /api/oauth/{provider}`). The page supports search, configured-only filtering, per-provider token import via `POST /api/oauth/{provider}/import` with access token and connection name. `admin.rs` extracts `oauth_status_for` and keeps `GET /api/oauth/{provider}` delegating to it (20 lines changed); `dashboard.rs` adds `oauth_page` enriching each status with `name`/`alias` (23 lines changed); `OAuth.tsx` (180 lines) shows a configured count, an inline import panel with env var hints, and disables submit until a token is entered. Files: `src/http/handlers/admin.rs`, `src/http/handlers/dashboard.rs`, `resources/js/pages/OAuth.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
 
 # v37.24.0 (2026-12-24) · 1 commit
 
