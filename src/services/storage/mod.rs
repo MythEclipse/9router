@@ -1,5 +1,6 @@
 pub mod api_keys;
 pub mod combos;
+pub mod observability;
 pub mod provider_nodes;
 pub mod providers;
 pub mod proxy_pools;
@@ -11,10 +12,10 @@ use std::path::PathBuf;
 /// Resolve 9router's runtime data directory. `DATA_DIR` is honoured for parity with the
 /// Node deployment; otherwise data lives beside the SQLite database under storage/app.
 pub fn data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("DATA_DIR") {
-        if !dir.trim().is_empty() {
-            return PathBuf::from(dir);
-        }
+    if let Ok(dir) = std::env::var("DATA_DIR")
+        && !dir.trim().is_empty()
+    {
+        return PathBuf::from(dir);
     }
     PathBuf::from("storage/app")
 }

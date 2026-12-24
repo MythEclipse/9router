@@ -50,9 +50,7 @@ pub async fn audio_transcriptions(request: Request) -> laravel::Result<Response>
     chat::passthrough(request, "/audio/transcriptions").await
 }
 
-pub async fn retrieve_model(
-    Params((provider, model)): Params<(String, String)>,
-) -> Json<Value> {
+pub async fn retrieve_model(Params((provider, model)): Params<(String, String)>) -> Json<Value> {
     Json(json!({
         "id": format!("{provider}/{model}"),
         "object": "model",

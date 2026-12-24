@@ -1,8 +1,10 @@
 pub mod auth;
 pub mod changelog;
 pub mod combos;
+pub mod dashboard;
 pub mod health;
 pub mod keys;
+pub mod observability;
 pub mod provider_nodes;
 pub mod providers;
 pub mod proxy_pools;

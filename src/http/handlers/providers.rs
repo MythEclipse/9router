@@ -14,20 +14,16 @@ fn strip_secrets(mut connection: Value) -> Value {
 }
 
 pub async fn index() -> laravel::Result<Json<Value>> {
-    let connections: Vec<Value> = providers::list()
-        .await?
-        .into_iter()
-        .map(strip_secrets)
-        .collect();
+    let connections: Vec<Value> = providers::list().await?.into_iter().map(strip_secrets).collect();
     Ok(Json(json!({ "connections": connections })))
 }
 
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    if let Some(id) = body.get("id").and_then(Value::as_str) {
-        if let Some(updated) = providers::update(id, &body).await? {
-            return Ok(Response::new(Json(json!({ "connection": strip_secrets(updated) }))));
-        }
+    if let Some(id) = body.get("id").and_then(Value::as_str)
+        && let Some(updated) = providers::update(id, &body).await?
+    {
+        return Ok(Response::new(Json(json!({ "connection": strip_secrets(updated) }))));
     }
     let created = providers::create(&body).await?;
     Ok(Response::new(Json(json!({ "connection": strip_secrets(created) }))).with_status(201))

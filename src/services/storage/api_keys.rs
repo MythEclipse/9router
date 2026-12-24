@@ -78,7 +78,11 @@ pub async fn create(input: &Value) -> laravel::Result<Value> {
         .unwrap_or_else(|| format!("sk-{}", new_id().replace('-', "")));
     let name = input.get("name").and_then(Value::as_str).unwrap_or("");
     let machine_id = input.get("machineId").and_then(Value::as_str);
-    let is_active = if input.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let is_active = if input.get("isActive").and_then(Value::as_bool) == Some(false) {
+        0
+    } else {
+        1
+    };
     let created_at = now_iso();
     let token_limit = input.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
     let reset_interval = input.get("resetInterval").and_then(Value::as_str).unwrap_or("never");
@@ -94,7 +98,11 @@ pub async fn create(input: &Value) -> laravel::Result<Value> {
     let limit_kind = input.get("limitKind").and_then(Value::as_str).unwrap_or("tokens");
     let request_limit = input.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
     let daily_cost_limit = input.get("dailyCostLimit").and_then(Value::as_f64).unwrap_or(0.0);
-    let access_restricted = if input.get("accessRestricted").and_then(Value::as_bool) == Some(true) { 1 } else { 0 };
+    let access_restricted = if input.get("accessRestricted").and_then(Value::as_bool) == Some(true) {
+        1
+    } else {
+        0
+    };
     let access_allow = input.get("accessAllow").and_then(Value::as_str).unwrap_or("[]");
 
     db::query!(
@@ -117,7 +125,11 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
         }
     }
     let name = merged.get("name").and_then(Value::as_str).unwrap_or("");
-    let is_active = if merged.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let is_active = if merged.get("isActive").and_then(Value::as_bool) == Some(false) {
+        0
+    } else {
+        1
+    };
     let token_limit = merged.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
     let reset_interval = merged.get("resetInterval").and_then(Value::as_str).unwrap_or("never");
     let allowed_models = merged.get("allowedModels").and_then(Value::as_str).unwrap_or("*");
@@ -131,7 +143,11 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
     let limit_kind = merged.get("limitKind").and_then(Value::as_str).unwrap_or("tokens");
     let request_limit = merged.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
     let daily_cost_limit = merged.get("dailyCostLimit").and_then(Value::as_f64).unwrap_or(0.0);
-    let access_restricted = if merged.get("accessRestricted").and_then(Value::as_bool) == Some(true) { 1 } else { 0 };
+    let access_restricted = if merged.get("accessRestricted").and_then(Value::as_bool) == Some(true) {
+        1
+    } else {
+        0
+    };
     let access_allow = merged.get("accessAllow").and_then(Value::as_str).unwrap_or("[]");
 
     db::query!(

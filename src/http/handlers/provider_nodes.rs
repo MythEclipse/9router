@@ -10,10 +10,10 @@ pub async fn index() -> laravel::Result<Json<Value>> {
 
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    if let Some(id) = body.get("id").and_then(Value::as_str) {
-        if let Some(updated) = store::update(id, &body).await? {
-            return Ok(Response::new(Json(json!({ "node": updated }))));
-        }
+    if let Some(id) = body.get("id").and_then(Value::as_str)
+        && let Some(updated) = store::update(id, &body).await?
+    {
+        return Ok(Response::new(Json(json!({ "node": updated }))));
     }
     let created = store::create(&body).await?;
     Ok(Response::new(Json(json!({ "node": created }))).with_status(201))

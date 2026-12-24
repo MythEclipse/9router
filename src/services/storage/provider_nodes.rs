@@ -22,9 +22,10 @@ fn row_to_json(row: &laravel::db::Row) -> laravel::Result<Value> {
 }
 
 pub async fn list() -> laravel::Result<Vec<Value>> {
-    let rows = db::query!("SELECT id, type, name, data, createdAt, updatedAt FROM providerNodes ORDER BY createdAt ASC")
-        .select()
-        .await?;
+    let rows =
+        db::query!("SELECT id, type, name, data, createdAt, updatedAt FROM providerNodes ORDER BY createdAt ASC")
+            .select()
+            .await?;
     rows.iter().map(row_to_json).collect()
 }
 
@@ -36,7 +37,11 @@ pub async fn get(id: &str) -> laravel::Result<Option<Value>> {
 }
 
 pub async fn create(input: &Value) -> laravel::Result<Value> {
-    let id = input.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(new_id);
+    let id = input
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(new_id);
     let kind = input.get("type").and_then(Value::as_str);
     let name = input.get("name").and_then(Value::as_str);
     let mut data = input.clone();
@@ -75,9 +80,11 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
     }
     let data_raw = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
     let now = now_iso();
-    db::query!("UPDATE providerNodes SET type = {kind}, name = {name}, data = {data_raw}, updatedAt = {now} WHERE id = {id}")
-        .update()
-        .await?;
+    db::query!(
+        "UPDATE providerNodes SET type = {kind}, name = {name}, data = {data_raw}, updatedAt = {now} WHERE id = {id}"
+    )
+    .update()
+    .await?;
     get(id).await
 }
 

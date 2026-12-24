@@ -8,10 +8,7 @@ use crate::services::storage::api_keys;
 pub async fn login(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let password = body.get("password").and_then(Value::as_str).unwrap_or("");
-    let api_key = body
-        .get("apiKey")
-        .or_else(|| body.get("key"))
-        .and_then(Value::as_str);
+    let api_key = body.get("apiKey").or_else(|| body.get("key")).and_then(Value::as_str);
 
     if !password.is_empty() {
         if auth::password_matches(password).await {
@@ -19,17 +16,14 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
             return Ok(Response::new(Json(json!({ "ok": true, "role": "admin" })))
                 .with_header("set-cookie", auth::cookie_header(&token)));
         }
-        return Ok(
-            Response::new(Json(json!({ "error": "Invalid password" }))).with_status(401)
-        );
+        return Ok(Response::new(Json(json!({ "error": "Invalid password" }))).with_status(401));
     }
 
     if let Some(raw_key) = api_key {
         if let Some(key) = api_keys::find_by_key(raw_key.trim()).await? {
             let is_active = key.get("isActive").and_then(Value::as_bool).unwrap_or(true);
             if !is_active {
-                return Ok(Response::new(Json(json!({ "error": "API key is inactive" })))
-                    .with_status(401));
+                return Ok(Response::new(Json(json!({ "error": "API key is inactive" }))).with_status(401));
             }
             let key_id = key.get("id").and_then(Value::as_str).unwrap_or("");
             let token = auth::create_token(&json!({ "role": "apikey", "keyId": key_id }));

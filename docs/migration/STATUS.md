@@ -1,0 +1,112 @@
+# 9router Laravel Rust migration — status
+
+Branch: `feat/laravel-rust-migration` (work committed on top of `master`).
+Starter: full `laravel new example-app --rust` scaffold copied into the repo root;
+legacy TS monorepo (`apps/`, `packages/`, `cli/`, Bun/Moon tooling) removed and kept only in git history.
+
+## Phase 0 — Baseline, contract freeze, framework validation — done
+
+- `docs/migration/starter-manifest.txt` — full starter file manifest.
+- `docs/migration/routes.txt` — legacy route/page inventory (223 API route files + 37 pages).
+- `docs/migration/env-vars.txt` — legacy `process.env.*` inventory.
+- `docs/migration/schema-packages-db.sql`, `docs/migration/schema-api.sql` — SQLite schema baseline.
+- `docs/migration/provider-registry.json` — 149-entry provider registry snapshot.
+- `docs/migration/executors.txt`, `docs/migration/provider-files.txt` — executor and provider file inventory.
+
+## Phase 1 — Single-crate scaffold and monorepo removal — done
+
+- Full starter copied to root (verified against manifest), monorepo dirs/tooling removed.
+- `Cargo.toml`: package `nine-router`, lib `app`, bin `9router`, `laravel-rust 0.5` with `database-sqlite`.
+- `src/config/database.rs`: SQLite (`storage/app/9router.sqlite`, WAL, busy_timeout).
+- `.env` / `.env.example` / `.env.testing` migrated to SQLite; `APP_NAME=9router`, `PORT=20128`.
+- Verified: `cargo check`, `cargo test`, `route:list`, `npm run build`.
+
+## Phase 2 — Persistence and core runtime skeleton — done
+
+- `database/migrations/2026_12_24_000001_create_9router_schema.rs`: all 22 legacy tables
+  (`_meta`, `settings`, `providerConnections`, `providerNodes`, `proxyPools`, `apiKeys`,
+  `combos`, `kv`, `usageHistory`, `usageDaily`, `usagePending`, `securityEvents`,
+  `accessEvents`, `requestDetails`, `errorLogs`, `api_keys`, `activity`, `user`, `session`,
+  `account`, `verification`, `idempotency_keys`) with indexes, idempotent, `schema_version=19`.
+- Storage layer: `src/services/storage/{settings,api_keys,combos,providers,provider_nodes,proxy_pools,usage,observability}.rs`.
+- Dashboard auth: `src/auth.rs` (HS256 JWT cookie `auth_token`, `INITIAL_PASSWORD`/bcrypt check,
+  `REQUIRE_LOGIN`), `require_dashboard_auth` middleware, `/api/auth/{login,logout,status,oidc/test}`.
+- Core endpoints: `/api/health`, `/api/version`, `/api/init`, `/api/changelog(.api)`,
+  `/api/settings` GET/PATCH/PUT, `/api/keys` CRUD+bulk, `/api/combos` CRUD+duplicate+presets,
+  `/api/providers` CRUD (secrets stripped), `/api/provider-nodes` CRUD, `/api/proxy-pools` CRUD,
+  `/api/usage`, `/api/usage/daily`, `/api/metrics`, `/api/models`,
+  `/api/request-details`, `/api/security/events`, `/api/access-events`, `/api/error-logs`,
+  `/api/tags`, `/api/backup` export/import.
+- Tests: `tests/management_api.rs`.
+
+## Phase 3 — Gateway engine — partially done
+
+Done:
+- Provider registry: all 149 registry entries embedded (`src/services/gateway/providers/registry.json`,
+  `providers/mod.rs`): lookup by id/alias/aliases/uiAlias, base URL, format, model list, `/v1/models`.
+- Translators (`src/services/gateway/translator.rs`): OpenAI→Claude request, Claude→OpenAI response,
+  OpenAI→Gemini request, Gemini→OpenAI response, Claude request→OpenAI, OpenAI response→Claude,
+  Responses request→OpenAI, OpenAI response→Responses, SSE helpers.
+- Executor (`src/services/gateway/chat.rs`): model resolution (`provider/model`, bare model,
+  combo, `modelAliases`), connection selection (priority, active), base URL override,
+  env key fallback, registry auth headers, OpenAI/Claude/Gemini upstream formats,
+  streaming SSE with OpenAI/Claude/Responses client transforms, usage + api key counters,
+  non-stream + stream, passthrough for embeddings/images/audio.
+- Tests: `tests/gateway.rs` (mock upstream: OpenAI passthrough, streaming, Claude round trip,
+  Gemini translation, embeddings passthrough, invalid key, combo resolution, model listing).
+
+Not done:
+- Per-provider executors beyond format-level defaults (54 legacy executors: OAuth refresh,
+  Cursor/Kiro/Antigravity/Vertex/CommandCode/Ollama-specific quirks, provider-specific headers,
+  model mapping tables).
+- Full translator matrix (12 request × 10 response pairs; tool-call streaming edge cases,
+  Responses API streaming, image/audio formats).
+- Token refresh/OAuth flows, proxy pools in request path, quota/RPM/TPM enforcement,
+  daily cost limits, IP whitelist, endpoint permissions, RTK compression, request details capture
+  in the gateway path, retry/fallback policy details.
+
+## Phase 4 — /v1 and /v1beta HTTP surface — partially done
+
+Done: `/api/v1/models`, `/api/v1/models/{provider}/{model}`, `/api/v1/chat/completions`,
+`/api/v1/messages`, `/api/v1/responses`, `/api/v1/embeddings`, `/api/v1/images/generations`,
+`/api/v1/audio/speech`, `/api/v1/audio/transcriptions`.
+
+Not done: `/v1beta/models/{model}:generateContent` and `:streamGenerateContent` Gemini-compatible
+client surface, `/v1/messages/count_tokens`, `/v1/responses` streaming parity, `/v1/models` filters
+(kind query), provider-specific endpoints.
+
+## Phase 5 — Management API parity — partially done
+
+Done: auth, settings, keys, combos, providers, provider-nodes, proxy-pools, usage, metrics,
+models, request-details, security events, access events, error logs, tags, backup export/import.
+
+Not done: OAuth provider endpoints (start/callback/poll), key validation/test endpoints,
+model aliases/disabled models/custom models endpoints, usage stats/aggregations beyond daily,
+proxy pool test, provider node test, settings password change, login rate limiting,
+access event recording middleware, legacy import from `DATA_DIR` files.
+
+## Phase 6 — Dashboard (Inertia + React) — partially done
+
+Done: `AppLayout` + `Login`, `Dashboard`, `Providers`, `Combos`, `Keys`, `Usage`, `Settings`
+pages wired to `/`, `/login`, `/providers`, `/combos`, `/keys`, `/usage`, `/settings`.
+
+Not done: remaining ~30 legacy pages (endpoint/provider detail pages, CLI tools/tray settings,
+MITM/cert page, request logs, security, backups UI, changelog modal, i18n, dark mode polish).
+
+## Phase 7 — CLI, tray, MITM, deploy, CI — partially done
+
+Done: binary defaults (`PORT`/`SERVER_PORT` 20128, `SERVER_HOST` 0.0.0.0, `APP_NAME`),
+console commands `keys:create`, `keys:list`, `providers:list`, `combos:list`,
+`Dockerfile` (multi-stage, sqlite data volume), `.github/workflows/ci.yml` (sqlite, clippy, tests,
+frontend), `.github/workflows/image.yml` (GHCR build/push), rewritten `deploy/imrnes/deploy.sh`
+(native binary release, migrate step, health checks, rollback), updated `9router.service`,
+`deploy/orange/launcher.sh`.
+
+Not done: system tray, MITM proxy + certificate management, CLI commands for proxy/mitm/tray
+modes, GitHub release workflow for binaries, deploy payload workflow wiring, hook-driven semver
+(`lefthook.yml` was removed with the monorepo), `scripts/bump-version`.
+
+## Phase 8 — Cutover and post-migration cleanup — not started
+
+Not done: legacy data import verification against a real `DATA_DIR`, production cutover on
+imrnes/orange, docs rewrite (`docs/ARCHITECTURE.md`, README), removing migration baseline files.

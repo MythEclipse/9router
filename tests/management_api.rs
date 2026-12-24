@@ -1,17 +1,17 @@
 use laravel::testing::prelude::*;
 
 async fn login(app: &Application) -> laravel::testing::TestResponse {
-    let response = app
-        .post("/api/auth/login")
-        .json(json!({ "password": "123456" }))
-        .await;
+    let response = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
     response.assert_ok();
     response
 }
 
 #[laravel::test]
 async fn health_and_version_are_public(app: Application) {
-    app.get("/api/health").await.assert_ok().assert_json(json!({ "ok": true }));
+    app.get("/api/health")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true }));
     app.get("/api/init").await.assert_ok();
     app.get("/api/auth/status")
         .await
@@ -33,10 +33,7 @@ async fn dashboard_routes_require_a_session(app: Application) {
 async fn login_grants_dashboard_access_and_settings_merge(app: Application) -> laravel::Result<()> {
     let response = login(&app).await;
 
-    app.get("/api/settings")
-        .with_cookies_from(&response)
-        .await
-        .assert_ok();
+    app.get("/api/settings").with_cookies_from(&response).await.assert_ok();
 
     app.patch("/api/settings")
         .with_cookies_from(&response)
@@ -71,24 +68,24 @@ async fn api_keys_crud_and_bulk(app: Application) {
     let id = body["id"].as_str().expect("id").to_string();
     assert!(body["key"].as_str().unwrap_or("").starts_with("sk-"));
 
-    app.get(&format!("/api/keys/{id}"))
+    app.get(format!("/api/keys/{id}"))
         .with_cookies_from(&response)
         .await
         .assert_ok()
         .assert_json_path("id", json!(id));
 
-    app.patch(&format!("/api/keys/{id}"))
+    app.patch(format!("/api/keys/{id}"))
         .with_cookies_from(&response)
         .json(json!({ "isActive": false }))
         .await
         .assert_ok()
         .assert_json_path("isActive", json!(false));
 
-    app.delete(&format!("/api/keys/{id}"))
+    app.delete(format!("/api/keys/{id}"))
         .with_cookies_from(&response)
         .await
         .assert_ok();
-    app.get(&format!("/api/keys/{id}"))
+    app.get(format!("/api/keys/{id}"))
         .with_cookies_from(&response)
         .await
         .assert_not_found();
@@ -111,12 +108,12 @@ async fn combos_and_provider_connections_crud(app: Application) {
         .assert_ok()
         .assert_json_path("combos.0.name", json!("fast"));
 
-    app.post(&format!("/api/combos/{combo_id}/duplicate"))
+    app.post(format!("/api/combos/{combo_id}/duplicate"))
         .with_cookies_from(&response)
         .await
         .assert_created();
 
-    app.delete(&format!("/api/combos/{combo_id}"))
+    app.delete(format!("/api/combos/{combo_id}"))
         .with_cookies_from(&response)
         .await
         .assert_ok();
@@ -129,14 +126,14 @@ async fn combos_and_provider_connections_crud(app: Application) {
     connection.assert_created();
     let connection_body: serde_json::Value = connection.json();
     assert!(connection_body["connection"].get("apiKey").is_none());
-    let connection_id = connection_body["connection"]["id"].as_str().expect("connection id").to_string();
+    let connection_id = connection_body["connection"]["id"]
+        .as_str()
+        .expect("connection id")
+        .to_string();
 
-    app.get("/api/providers")
-        .with_cookies_from(&response)
-        .await
-        .assert_ok();
+    app.get("/api/providers").with_cookies_from(&response).await.assert_ok();
 
-    app.delete(&format!("/api/providers/{connection_id}"))
+    app.delete(format!("/api/providers/{connection_id}"))
         .with_cookies_from(&response)
         .await
         .assert_ok();

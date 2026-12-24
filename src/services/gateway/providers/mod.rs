@@ -7,9 +7,7 @@ static REGISTRY: OnceLock<Vec<Value>> = OnceLock::new();
 const RAW: &str = include_str!("registry.json");
 
 pub fn all() -> &'static Vec<Value> {
-    REGISTRY.get_or_init(|| {
-        serde_json::from_str::<Vec<Value>>(RAW).unwrap_or_default()
-    })
+    REGISTRY.get_or_init(|| serde_json::from_str::<Vec<Value>>(RAW).unwrap_or_default())
 }
 
 /// Match a provider by id, alias, uiAlias or any alias in `aliases`.
@@ -123,10 +121,11 @@ pub fn model_ids(provider: Option<&str>) -> Vec<(String, String)> {
     for entry in all() {
         let alias = alias_of(entry);
         let id = id_of(entry);
-        if let Some(filter) = provider {
-            if alias != filter && id != filter {
-                continue;
-            }
+        if let Some(filter) = provider
+            && alias != filter
+            && id != filter
+        {
+            continue;
         }
         for model in models(entry) {
             if let Some(model_id) = model.get("id").and_then(Value::as_str) {

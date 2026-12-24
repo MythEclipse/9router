@@ -23,28 +23,36 @@ fn row_to_json(row: &laravel::db::Row) -> laravel::Result<Value> {
 }
 
 pub async fn list() -> laravel::Result<Vec<Value>> {
-    let rows = db::query!("SELECT id, name, kind, models, contextWindow, createdAt, updatedAt FROM combos ORDER BY name ASC")
-        .select()
-        .await?;
+    let rows =
+        db::query!("SELECT id, name, kind, models, contextWindow, createdAt, updatedAt FROM combos ORDER BY name ASC")
+            .select()
+            .await?;
     rows.iter().map(row_to_json).collect()
 }
 
 pub async fn get(id: &str) -> laravel::Result<Option<Value>> {
-    let row = db::query!("SELECT id, name, kind, models, contextWindow, createdAt, updatedAt FROM combos WHERE id = {id}")
-        .select_one()
-        .await?;
+    let row =
+        db::query!("SELECT id, name, kind, models, contextWindow, createdAt, updatedAt FROM combos WHERE id = {id}")
+            .select_one()
+            .await?;
     row.as_ref().map(row_to_json).transpose()
 }
 
 pub async fn find_by_name(name: &str) -> laravel::Result<Option<Value>> {
-    let row = db::query!("SELECT id, name, kind, models, contextWindow, createdAt, updatedAt FROM combos WHERE name = {name}")
-        .select_one()
-        .await?;
+    let row = db::query!(
+        "SELECT id, name, kind, models, contextWindow, createdAt, updatedAt FROM combos WHERE name = {name}"
+    )
+    .select_one()
+    .await?;
     row.as_ref().map(row_to_json).transpose()
 }
 
 pub async fn create(input: &Value) -> laravel::Result<Value> {
-    let id = input.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(new_id);
+    let id = input
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(new_id);
     let name = input.get("name").and_then(Value::as_str).unwrap_or("").to_string();
     let kind = input.get("kind").and_then(Value::as_str).map(str::to_string);
     let models = input.get("models").cloned().unwrap_or_else(|| json!([]));

@@ -1,0 +1,216 @@
+use laravel::db;
+use serde_json::{Value, json};
+
+use super::{new_id, now_iso};
+
+pub async fn usage_daily() -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT substr(timestamp, 1, 10) AS day, COUNT(*) AS requests, COALESCE(SUM(promptTokens), 0) AS prompt_tokens, COALESCE(SUM(completionTokens), 0) AS completion_tokens, COALESCE(SUM(cost), 0.0) AS cost FROM usageHistory GROUP BY day ORDER BY day DESC LIMIT 90"
+    )
+    .select()
+    .await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        let day: String = row.try_get("day")?;
+        let requests: i64 = row.try_get::<Option<i64>>("requests")?.unwrap_or(0);
+        let prompt_tokens: i64 = row.try_get::<Option<i64>>("prompt_tokens")?.unwrap_or(0);
+        let completion_tokens: i64 = row.try_get::<Option<i64>>("completion_tokens")?.unwrap_or(0);
+        let cost: f64 = row.try_get::<Option<f64>>("cost")?.unwrap_or(0.0);
+        out.push(json!({
+            "date": day,
+            "requests": requests,
+            "promptTokens": prompt_tokens,
+            "completionTokens": completion_tokens,
+            "cost": cost,
+        }));
+    }
+    Ok(out)
+}
+
+pub async fn list_request_details(limit: i64) -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT id, timestamp, provider, model, connectionId, status, data FROM requestDetails ORDER BY timestamp DESC LIMIT {limit}"
+    )
+    .select()
+    .await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        let id: String = row.try_get("id")?;
+        let timestamp: String = row.try_get("timestamp")?;
+        let provider: Option<String> = row.try_get::<Option<String>>("provider")?;
+        let model: Option<String> = row.try_get::<Option<String>>("model")?;
+        let connection_id: Option<String> = row.try_get::<Option<String>>("connectionId")?;
+        let status: Option<String> = row.try_get::<Option<String>>("status")?;
+        let data: String = row.try_get("data")?;
+        let mut object = serde_json::from_str::<Value>(&data).unwrap_or_else(|_| json!({}));
+        if let Some(map) = object.as_object_mut() {
+            map.insert("id".into(), json!(id));
+            map.insert("timestamp".into(), json!(timestamp));
+            map.insert("provider".into(), json!(provider));
+            map.insert("model".into(), json!(model));
+            map.insert("connectionId".into(), json!(connection_id));
+            map.insert("status".into(), json!(status));
+        }
+        out.push(object);
+    }
+    Ok(out)
+}
+
+pub async fn insert_request_detail(input: &Value) -> laravel::Result<Value> {
+    let id = input
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(new_id);
+    let timestamp = input
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(now_iso);
+    let provider = input.get("provider").and_then(Value::as_str);
+    let model = input.get("model").and_then(Value::as_str);
+    let connection_id = input.get("connectionId").and_then(Value::as_str);
+    let status = input.get("status").and_then(Value::as_str);
+    let mut data = input.clone();
+    if let Some(map) = data.as_object_mut() {
+        for key in ["id", "timestamp", "provider", "model", "connectionId", "status"] {
+            map.remove(key);
+        }
+    }
+    let data_raw = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
+    db::query!(
+        "INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES ({id}, {timestamp}, {provider}, {model}, {connection_id}, {status}, {data_raw})"
+    )
+    .insert()
+    .await?;
+    Ok(json!({ "id": id }))
+}
+
+pub async fn clear_request_details() -> laravel::Result<()> {
+    db::query!("DELETE FROM requestDetails").delete().await?;
+    Ok(())
+}
+
+pub async fn list_security_events(limit: i64) -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT id, at, type, severity, ip, actor, method, path, status, detail, userAgent FROM securityEvents ORDER BY at DESC LIMIT {limit}"
+    )
+    .select()
+    .await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        let id: i64 = row.try_get("id")?;
+        let at: String = row.try_get("at")?;
+        let event_type: String = row.try_get("type")?;
+        let severity: String = row.try_get("severity")?;
+        let ip: String = row.try_get("ip")?;
+        let actor: Option<String> = row.try_get::<Option<String>>("actor")?;
+        let method: Option<String> = row.try_get::<Option<String>>("method")?;
+        let path: Option<String> = row.try_get::<Option<String>>("path")?;
+        let status: i64 = row.try_get::<Option<i64>>("status")?.unwrap_or(0);
+        let detail: Option<String> = row.try_get::<Option<String>>("detail")?;
+        let user_agent: Option<String> = row.try_get::<Option<String>>("userAgent")?;
+        out.push(json!({
+            "id": id, "at": at, "type": event_type, "severity": severity, "ip": ip,
+            "actor": actor, "method": method, "path": path, "status": status,
+            "detail": detail, "userAgent": user_agent,
+        }));
+    }
+    Ok(out)
+}
+
+pub async fn insert_security_event(input: &Value) -> laravel::Result<()> {
+    let at = input
+        .get("at")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(now_iso);
+    let event_type = input.get("type").and_then(Value::as_str).unwrap_or("event");
+    let severity = input.get("severity").and_then(Value::as_str).unwrap_or("info");
+    let ip = input.get("ip").and_then(Value::as_str).unwrap_or("");
+    let actor = input.get("actor").and_then(Value::as_str);
+    let method = input.get("method").and_then(Value::as_str);
+    let path = input.get("path").and_then(Value::as_str);
+    let status = input.get("status").and_then(Value::as_i64).unwrap_or(0);
+    let detail = input.get("detail").and_then(Value::as_str);
+    let user_agent = input.get("userAgent").and_then(Value::as_str);
+    db::query!(
+        "INSERT INTO securityEvents (at, type, severity, ip, actor, method, path, status, detail, userAgent) VALUES ({at}, {event_type}, {severity}, {ip}, {actor}, {method}, {path}, {status}, {detail}, {user_agent})"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
+
+pub async fn list_access_events(limit: i64) -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT id, at, method, path, status, ms, ip, role FROM accessEvents ORDER BY at DESC LIMIT {limit}"
+    )
+    .select()
+    .await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        let id: i64 = row.try_get("id")?;
+        let at: String = row.try_get("at")?;
+        let method: Option<String> = row.try_get::<Option<String>>("method")?;
+        let path: Option<String> = row.try_get::<Option<String>>("path")?;
+        let status: i64 = row.try_get::<Option<i64>>("status")?.unwrap_or(0);
+        let ms: i64 = row.try_get::<Option<i64>>("ms")?.unwrap_or(0);
+        let ip: Option<String> = row.try_get::<Option<String>>("ip")?;
+        let role: Option<String> = row.try_get::<Option<String>>("role")?;
+        out.push(json!({
+            "id": id, "at": at, "method": method, "path": path,
+            "status": status, "ms": ms, "ip": ip, "role": role,
+        }));
+    }
+    Ok(out)
+}
+
+pub async fn list_error_logs(limit: i64) -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT id, timestamp, provider, model, endpoint, statusCode, errorMessage, errorType, stack, payload FROM errorLogs ORDER BY timestamp DESC LIMIT {limit}"
+    )
+    .select()
+    .await?;
+    let mut out = Vec::new();
+    for row in &rows {
+        let id: i64 = row.try_get("id")?;
+        let timestamp: String = row.try_get("timestamp")?;
+        let provider: Option<String> = row.try_get::<Option<String>>("provider")?;
+        let model: Option<String> = row.try_get::<Option<String>>("model")?;
+        let endpoint: Option<String> = row.try_get::<Option<String>>("endpoint")?;
+        let status_code: Option<i64> = row.try_get::<Option<i64>>("statusCode")?;
+        let error_message: String = row.try_get("errorMessage")?;
+        let error_type: Option<String> = row.try_get::<Option<String>>("errorType")?;
+        let stack: Option<String> = row.try_get::<Option<String>>("stack")?;
+        let payload: Option<String> = row.try_get::<Option<String>>("payload")?;
+        out.push(json!({
+            "id": id, "timestamp": timestamp, "provider": provider, "model": model,
+            "endpoint": endpoint, "statusCode": status_code, "errorMessage": error_message,
+            "errorType": error_type, "stack": stack, "payload": payload,
+        }));
+    }
+    Ok(out)
+}
+
+pub async fn insert_error_log(input: &Value) -> laravel::Result<()> {
+    let timestamp = input
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(now_iso);
+    let provider = input.get("provider").and_then(Value::as_str);
+    let model = input.get("model").and_then(Value::as_str);
+    let endpoint = input.get("endpoint").and_then(Value::as_str);
+    let status_code = input.get("statusCode").and_then(Value::as_i64);
+    let error_message = input.get("errorMessage").and_then(Value::as_str).unwrap_or("");
+    let error_type = input.get("errorType").and_then(Value::as_str);
+    let stack = input.get("stack").and_then(Value::as_str);
+    let payload = input.get("payload").map(|value| value.to_string());
+    db::query!(
+        "INSERT INTO errorLogs (timestamp, provider, model, endpoint, statusCode, errorMessage, errorType, stack, payload) VALUES ({timestamp}, {provider}, {model}, {endpoint}, {status_code}, {error_message}, {error_type}, {stack}, {payload})"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}

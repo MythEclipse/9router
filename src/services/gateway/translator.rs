@@ -84,10 +84,7 @@ pub fn openai_to_claude_request(body: &Value, target_model: &str) -> Value {
                 }
             }
             "tool" => {
-                let tool_call_id = message
-                    .get("tool_call_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let tool_call_id = message.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
                 let text = text_of_content(message.get("content").unwrap_or(&Value::Null));
                 messages.push(json!({
                     "role": "user",
@@ -324,9 +321,8 @@ pub fn openai_to_gemini_request(body: &Value) -> Value {
                     Value::Array(blocks) => {
                         for block in blocks {
                             match block.get("type").and_then(Value::as_str) {
-                                Some("text") => {
-                                    parts.push(json!({ "text": block.get("text").and_then(Value::as_str).unwrap_or("") }))
-                                }
+                                Some("text") => parts
+                                    .push(json!({ "text": block.get("text").and_then(Value::as_str).unwrap_or("") })),
                                 Some("image_url") => {
                                     let url = block
                                         .get("image_url")
@@ -334,7 +330,9 @@ pub fn openai_to_gemini_request(body: &Value) -> Value {
                                         .or_else(|| block.get("image_url"))
                                         .and_then(Value::as_str)
                                         .unwrap_or("");
-                                    if let Some((mime, data)) = url.strip_prefix("data:").and_then(|rest| rest.split_once(";base64,")) {
+                                    if let Some((mime, data)) =
+                                        url.strip_prefix("data:").and_then(|rest| rest.split_once(";base64,"))
+                                    {
                                         parts.push(json!({ "inlineData": { "mimeType": mime, "data": data } }));
                                     } else if !url.is_empty() {
                                         parts.push(json!({ "fileData": { "fileUri": url } }));
@@ -601,10 +599,10 @@ pub fn openai_response_to_claude(body: &Value, model: &str) -> Value {
         .unwrap_or_else(|| json!({}));
     let message = choice.get("message").cloned().unwrap_or_else(|| json!({}));
     let mut content: Vec<Value> = Vec::new();
-    if let Some(text) = message.get("content").and_then(Value::as_str) {
-        if !text.is_empty() {
-            content.push(json!({ "type": "text", "text": text }));
-        }
+    if let Some(text) = message.get("content").and_then(Value::as_str)
+        && !text.is_empty()
+    {
+        content.push(json!({ "type": "text", "text": text }));
     }
     if let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) {
         for call in tool_calls {
@@ -641,10 +639,10 @@ pub fn openai_response_to_claude(body: &Value, model: &str) -> Value {
 /// OpenAI Responses API request -> OpenAI chat completions request.
 pub fn responses_request_to_openai(body: &Value, target_model: &str) -> Value {
     let mut messages: Vec<Value> = Vec::new();
-    if let Some(instructions) = body.get("instructions").and_then(Value::as_str) {
-        if !instructions.is_empty() {
-            messages.push(json!({ "role": "system", "content": instructions }));
-        }
+    if let Some(instructions) = body.get("instructions").and_then(Value::as_str)
+        && !instructions.is_empty()
+    {
+        messages.push(json!({ "role": "system", "content": instructions }));
     }
     match body.get("input") {
         Some(Value::String(text)) => messages.push(json!({ "role": "user", "content": text })),

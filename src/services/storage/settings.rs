@@ -47,11 +47,9 @@ fn merge_into(current: &mut Value, patch: &Value) {
 
 pub async fn write(settings: &Value) -> laravel::Result<()> {
     let data = serde_json::to_string(settings).unwrap_or_else(|_| "{}".to_string());
-    db::query!(
-        "INSERT INTO settings (id, data) VALUES (1, {data}) ON CONFLICT(id) DO UPDATE SET data = excluded.data"
-    )
-    .insert()
-    .await?;
+    db::query!("INSERT INTO settings (id, data) VALUES (1, {data}) ON CONFLICT(id) DO UPDATE SET data = excluded.data")
+        .insert()
+        .await?;
     Ok(())
 }
 

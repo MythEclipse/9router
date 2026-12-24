@@ -65,16 +65,15 @@ async fn resolve_candidates(model_str: &str) -> Vec<Target> {
     }
 
     // Model aliases from settings (`modelAliases: { alias: "provider/model" }`).
-    if let Ok(settings_value) = settings::read().await {
-        if let Some(mapped) = settings_value
+    if let Ok(settings_value) = settings::read().await
+        && let Some(mapped) = settings_value
             .get("modelAliases")
             .and_then(|aliases| aliases.get(model))
             .and_then(Value::as_str)
-        {
-            let resolved = resolve_single(mapped);
-            if !resolved.is_empty() {
-                return resolved;
-            }
+    {
+        let resolved = resolve_single(mapped);
+        if !resolved.is_empty() {
+            return resolved;
         }
     }
 
@@ -130,10 +129,10 @@ fn env_api_key(provider_id: &str) -> Option<String> {
         format!("{normalized}_API_KEY"),
         format!("{}_API_KEY", normalized.replace('_', "")),
     ] {
-        if let Ok(value) = std::env::var(&name) {
-            if !value.trim().is_empty() {
-                return Some(value);
-            }
+        if let Ok(value) = std::env::var(&name)
+            && !value.trim().is_empty()
+        {
+            return Some(value);
         }
     }
     match provider_id {
@@ -184,10 +183,9 @@ fn apply_auth(headers: &mut HeaderMap, entry: Option<&Value>, secret: &str, form
                     Some("x-api-key") => secret.to_string(),
                     Some(_) => format!("Bearer {secret}"),
                 };
-                if let (Ok(name), Ok(value)) = (
-                    HeaderName::from_bytes(header.as_bytes()),
-                    HeaderValue::from_str(&value),
-                ) {
+                if let (Ok(name), Ok(value)) =
+                    (HeaderName::from_bytes(header.as_bytes()), HeaderValue::from_str(&value))
+                {
                     headers.insert(name, value);
                     applied = true;
                 }
@@ -227,7 +225,10 @@ fn apply_registry_headers(headers: &mut HeaderMap, entry: &Value) {
             if let (Some(text), Ok(header_name), Ok(header_value)) = (
                 value.as_str(),
                 HeaderName::from_bytes(name.as_bytes()),
-                value.as_str().map(HeaderValue::from_str).unwrap_or(Ok(HeaderValue::from_static(""))),
+                value
+                    .as_str()
+                    .map(HeaderValue::from_str)
+                    .unwrap_or(Ok(HeaderValue::from_static(""))),
             ) {
                 headers.insert(header_name, header_value);
                 let _ = text;
@@ -248,7 +249,10 @@ fn normalize_base_url(base: &str, format: UpstreamFormat, model: &str) -> String
     let trimmed = base.trim_end_matches('/');
     match format {
         UpstreamFormat::OpenAi => {
-            if trimmed.ends_with("/chat/completions") || trimmed.ends_with("/messages") || trimmed.ends_with("/responses") {
+            if trimmed.ends_with("/chat/completions")
+                || trimmed.ends_with("/messages")
+                || trimmed.ends_with("/responses")
+            {
                 trimmed.to_string()
             } else if trimmed.ends_with("/v1") || trimmed.contains("/v1/") {
                 format!("{trimmed}/chat/completions")
@@ -296,9 +300,11 @@ async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
     let base_override = connection
         .as_ref()
         .and_then(|c| {
-            c.get("baseUrl")
-                .and_then(Value::as_str)
-                .or_else(|| c.get("providerSpecificData").and_then(|d| d.get("baseUrl")).and_then(Value::as_str))
+            c.get("baseUrl").and_then(Value::as_str).or_else(|| {
+                c.get("providerSpecificData")
+                    .and_then(|d| d.get("baseUrl"))
+                    .and_then(Value::as_str)
+            })
         })
         .map(str::to_string);
     let base = base_override
@@ -307,15 +313,16 @@ async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
         .unwrap_or("");
 
     let mut url = normalize_base_url(base, format, &target.model_id);
-    if format == UpstreamFormat::Gemini {
-        if stream {
-            url = url.replace(":generateContent", ":streamGenerateContent");
-            url.push_str(if url.contains('?') { "&alt=sse" } else { "?alt=sse" });
-        }
+    if format == UpstreamFormat::Gemini && stream {
+        url = url.replace(":generateContent", ":streamGenerateContent");
+        url.push_str(if url.contains('?') { "&alt=sse" } else { "?alt=sse" });
     }
 
     let mut headers = HeaderMap::new();
-    headers.insert(reqwest::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(
+        reqwest::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
     if let Some(entry) = entry {
         apply_registry_headers(&mut headers, entry);
     }
@@ -329,7 +336,13 @@ async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
     })
 }
 
-fn build_upstream_body(format: UpstreamFormat, client: ClientFormat, body: &Value, target: &Target, stream: bool) -> Value {
+fn build_upstream_body(
+    format: UpstreamFormat,
+    client: ClientFormat,
+    body: &Value,
+    target: &Target,
+    stream: bool,
+) -> Value {
     let mut internal = match client {
         ClientFormat::OpenAi => body.clone(),
         ClientFormat::Claude => translator::claude_request_to_openai(body, &target.model_id),
@@ -341,7 +354,8 @@ fn build_upstream_body(format: UpstreamFormat, client: ClientFormat, body: &Valu
             map.insert("stream".into(), json!(true));
         }
         if stream && format == UpstreamFormat::OpenAi {
-            map.entry("stream_options").or_insert_with(|| json!({ "include_usage": true }));
+            map.entry("stream_options")
+                .or_insert_with(|| json!({ "include_usage": true }));
         }
     }
     match format {
@@ -366,7 +380,10 @@ fn response_to_client(format: UpstreamFormat, client: ClientFormat, value: Value
 
 fn usage_from_openai(openai: &Value) -> (i64, i64) {
     let usage = openai.get("usage");
-    let prompt = usage.and_then(|u| u.get("prompt_tokens")).and_then(Value::as_i64).unwrap_or(0);
+    let prompt = usage
+        .and_then(|u| u.get("prompt_tokens"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     let completion = usage
         .and_then(|u| u.get("completion_tokens"))
         .and_then(Value::as_i64)
@@ -375,10 +392,10 @@ fn usage_from_openai(openai: &Value) -> (i64, i64) {
 }
 
 fn extract_api_key(request: &Request) -> Option<String> {
-    if let Some(auth) = request.header("authorization") {
-        if let Some(token) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
-            return Some(token.trim().to_string());
-        }
+    if let Some(auth) = request.header("authorization")
+        && let Some(token) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))
+    {
+        return Some(token.trim().to_string());
     }
     request.header("x-api-key").map(str::trim).map(str::to_string)
 }
@@ -422,11 +439,7 @@ pub async fn handle(request: Request, client: ClientFormat) -> laravel::Result<R
 
     let targets = resolve_candidates(&model_str).await;
     if targets.is_empty() {
-        return Ok(error_response(
-            client,
-            400,
-            &format!("Model not found: {model_str}"),
-        ));
+        return Ok(error_response(client, 400, &format!("Model not found: {model_str}")));
     }
 
     let mut last_error: Option<String> = None;
@@ -456,7 +469,11 @@ pub async fn handle(request: Request, client: ClientFormat) -> laravel::Result<R
         }
 
         let model_name = format!("{}/{}", target.provider_alias, target.model_id);
-        let api_key_id = key_record.as_ref().and_then(|k| k.get("id")).and_then(Value::as_str).map(str::to_string);
+        let api_key_id = key_record
+            .as_ref()
+            .and_then(|k| k.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
 
         if stream {
             let transform = StreamContext {
@@ -483,7 +500,8 @@ pub async fn handle(request: Request, client: ClientFormat) -> laravel::Result<R
                     while let Some(index) = buffer.find('\n') {
                         let line = buffer[..index].trim_end_matches('\r').to_string();
                         buffer.drain(..=index);
-                        let out = transform_line(&transform, &line, &mut state, &mut usage_prompt, &mut usage_completion);
+                        let out =
+                            transform_line(&transform, &line, &mut state, &mut usage_prompt, &mut usage_completion);
                         for frame in out {
                             sender.send(frame).await?;
                         }
@@ -833,19 +851,19 @@ fn transform_openai_payload(
                     })
                 ));
             }
-            if let Some(text) = delta.get("content").and_then(Value::as_str) {
-                if !text.is_empty() {
-                    out.push(format!(
-                        "data: {}\n\n",
-                        json!({
-                            "type": "response.output_text.delta",
-                            "item_id": format!("msg_{}", state.id),
-                            "output_index": 0,
-                            "content_index": 0,
-                            "delta": text,
-                        })
-                    ));
-                }
+            if let Some(text) = delta.get("content").and_then(Value::as_str)
+                && !text.is_empty()
+            {
+                out.push(format!(
+                    "data: {}\n\n",
+                    json!({
+                        "type": "response.output_text.delta",
+                        "item_id": format!("msg_{}", state.id),
+                        "output_index": 0,
+                        "content_index": 0,
+                        "delta": text,
+                    })
+                ));
             }
             if finish.is_some() {
                 out.push(format!(
@@ -879,10 +897,10 @@ fn transform_claude_payload(
     let event_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
     match event_type {
         "message_start" => {
-            if let Some(usage) = payload.get("message").and_then(|m| m.get("usage")) {
-                if let Some(input) = usage.get("input_tokens").and_then(Value::as_i64) {
-                    *usage_prompt = input;
-                }
+            if let Some(usage) = payload.get("message").and_then(|m| m.get("usage"))
+                && let Some(input) = usage.get("input_tokens").and_then(Value::as_i64)
+            {
+                *usage_prompt = input;
             }
             if ctx.client == ClientFormat::OpenAi {
                 return vec![openai_chunk(
@@ -907,12 +925,7 @@ fn transform_claude_payload(
                     }
                     match ctx.client {
                         ClientFormat::OpenAi => {
-                            return vec![openai_chunk(
-                                state,
-                                &ctx.model,
-                                json!({ "content": text }),
-                                None,
-                            )];
+                            return vec![openai_chunk(state, &ctx.model, json!({ "content": text }), None)];
                         }
                         ClientFormat::Claude => return vec![claude_event("content_block_delta", payload.clone())],
                         ClientFormat::Responses => {
@@ -944,10 +957,10 @@ fn transform_claude_payload(
             Vec::new()
         }
         "message_delta" => {
-            if let Some(usage) = payload.get("usage") {
-                if let Some(output) = usage.get("output_tokens").and_then(Value::as_i64) {
-                    *usage_completion = output;
-                }
+            if let Some(usage) = payload.get("usage")
+                && let Some(output) = usage.get("output_tokens").and_then(Value::as_i64)
+            {
+                *usage_completion = output;
             }
             match ctx.client {
                 ClientFormat::Claude => return vec![claude_event("message_delta", payload.clone())],
@@ -1086,7 +1099,10 @@ fn transform_gemini_payload(
             }
             ClientFormat::Claude => {
                 if state.claude_block_started {
-                    out.push(claude_event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })));
+                    out.push(claude_event(
+                        "content_block_stop",
+                        json!({ "type": "content_block_stop", "index": 0 }),
+                    ));
                 }
                 out.push(claude_event(
                     "message_delta",
@@ -1120,12 +1136,7 @@ fn transform_gemini_payload(
     out
 }
 
-fn finish_stream(
-    ctx: &StreamContext,
-    state: &mut SseState,
-    _usage_prompt: i64,
-    _usage_completion: i64,
-) -> Vec<String> {
+fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, _usage_completion: i64) -> Vec<String> {
     if state.finished {
         return Vec::new();
     }
@@ -1149,7 +1160,10 @@ fn finish_stream(
                 ));
             }
             if state.claude_block_started {
-                out.push(claude_event("content_block_stop", json!({ "type": "content_block_stop", "index": 0 })));
+                out.push(claude_event(
+                    "content_block_stop",
+                    json!({ "type": "content_block_stop", "index": 0 }),
+                ));
             }
             out.push(claude_event(
                 "message_delta",
@@ -1194,7 +1208,11 @@ pub async fn passthrough(request: Request, suffix: &str) -> laravel::Result<Resp
     };
     let targets = resolve_candidates(&model_str).await;
     if targets.is_empty() {
-        return Ok(error_response(ClientFormat::OpenAi, 400, &format!("Model not found: {model_str}")));
+        return Ok(error_response(
+            ClientFormat::OpenAi,
+            400,
+            &format!("Model not found: {model_str}"),
+        ));
     }
     let mut last_error = None;
     for target in targets {
@@ -1203,7 +1221,9 @@ pub async fn passthrough(request: Request, suffix: &str) -> laravel::Result<Resp
             continue;
         };
         if upstream.format != UpstreamFormat::OpenAi {
-            last_error = Some(format!("Endpoint {suffix} is only supported for OpenAI-compatible providers"));
+            last_error = Some(format!(
+                "Endpoint {suffix} is only supported for OpenAI-compatible providers"
+            ));
             continue;
         }
         let url = match upstream.url.strip_suffix("/chat/completions") {

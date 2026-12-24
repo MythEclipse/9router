@@ -22,9 +22,11 @@ fn row_to_json(row: &laravel::db::Row) -> laravel::Result<Value> {
 }
 
 pub async fn list() -> laravel::Result<Vec<Value>> {
-    let rows = db::query!("SELECT id, isActive, testStatus, data, createdAt, updatedAt FROM proxyPools ORDER BY createdAt ASC")
-        .select()
-        .await?;
+    let rows = db::query!(
+        "SELECT id, isActive, testStatus, data, createdAt, updatedAt FROM proxyPools ORDER BY createdAt ASC"
+    )
+    .select()
+    .await?;
     rows.iter().map(row_to_json).collect()
 }
 
@@ -36,8 +38,16 @@ pub async fn get(id: &str) -> laravel::Result<Option<Value>> {
 }
 
 pub async fn create(input: &Value) -> laravel::Result<Value> {
-    let id = input.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(new_id);
-    let is_active = if input.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let id = input
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(new_id);
+    let is_active = if input.get("isActive").and_then(Value::as_bool) == Some(false) {
+        0
+    } else {
+        1
+    };
     let mut data = input.clone();
     if let Some(map) = data.as_object_mut() {
         for key in ["id", "isActive", "testStatus", "createdAt", "updatedAt"] {
@@ -64,7 +74,11 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
             target.insert(key.clone(), value.clone());
         }
     }
-    let is_active = if merged.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let is_active = if merged.get("isActive").and_then(Value::as_bool) == Some(false) {
+        0
+    } else {
+        1
+    };
     let test_status = merged.get("testStatus").and_then(Value::as_str).unwrap_or("untested");
     let mut data = merged.clone();
     if let Some(map) = data.as_object_mut() {

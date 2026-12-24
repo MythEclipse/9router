@@ -51,16 +51,34 @@ pub async fn get(id: &str) -> laravel::Result<Option<Value>> {
 }
 
 pub async fn create(input: &Value) -> laravel::Result<Value> {
-    let id = input.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(new_id);
+    let id = input
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(new_id);
     let provider = input.get("provider").and_then(Value::as_str).unwrap_or("");
     let auth_type = input.get("authType").and_then(Value::as_str).unwrap_or("apikey");
     let name = input.get("name").and_then(Value::as_str);
     let email = input.get("email").and_then(Value::as_str);
     let priority = input.get("priority").and_then(Value::as_i64);
-    let is_active = if input.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let is_active = if input.get("isActive").and_then(Value::as_bool) == Some(false) {
+        0
+    } else {
+        1
+    };
     let mut data = input.clone();
     if let Some(map) = data.as_object_mut() {
-        for key in ["id", "provider", "authType", "name", "email", "priority", "isActive", "createdAt", "updatedAt"] {
+        for key in [
+            "id",
+            "provider",
+            "authType",
+            "name",
+            "email",
+            "priority",
+            "isActive",
+            "createdAt",
+            "updatedAt",
+        ] {
             map.remove(key);
         }
     }
@@ -90,10 +108,24 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
     let name = merged.get("name").and_then(Value::as_str);
     let email = merged.get("email").and_then(Value::as_str);
     let priority = merged.get("priority").and_then(Value::as_i64);
-    let is_active = if merged.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let is_active = if merged.get("isActive").and_then(Value::as_bool) == Some(false) {
+        0
+    } else {
+        1
+    };
     let mut data = merged.clone();
     if let Some(map) = data.as_object_mut() {
-        for key in ["id", "provider", "authType", "name", "email", "priority", "isActive", "createdAt", "updatedAt"] {
+        for key in [
+            "id",
+            "provider",
+            "authType",
+            "name",
+            "email",
+            "priority",
+            "isActive",
+            "createdAt",
+            "updatedAt",
+        ] {
             map.remove(key);
         }
     }
@@ -109,6 +141,8 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
 }
 
 pub async fn delete(id: &str) -> laravel::Result<bool> {
-    let affected = db::query!("DELETE FROM providerConnections WHERE id = {id}").delete().await?;
+    let affected = db::query!("DELETE FROM providerConnections WHERE id = {id}")
+        .delete()
+        .await?;
     Ok(affected > 0)
 }

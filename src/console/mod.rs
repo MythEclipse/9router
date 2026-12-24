@@ -1,4 +1,5 @@
 mod inspire;
+mod router;
 
 use laravel::schedule::{self, Schedule};
 

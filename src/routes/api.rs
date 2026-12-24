@@ -1,6 +1,8 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{auth, changelog, combos, health, keys, provider_nodes, providers, proxy_pools, settings, usage, v1};
+use crate::http::handlers::{
+    auth, changelog, combos, health, keys, observability, provider_nodes, providers, proxy_pools, settings, usage, v1,
+};
 use crate::http::middleware::dashboard_auth;
 
 pub fn routes(route: &mut Router) {
@@ -66,7 +68,20 @@ pub fn routes(route: &mut Router) {
         route.delete("/proxy-pools/{id}", proxy_pools::destroy);
 
         route.get("/usage", usage::index);
+        route.get("/usage/daily", observability::usage_daily);
         route.get("/metrics", usage::metrics);
         route.get("/models", v1::catalog);
+
+        route.get("/request-details", observability::request_details);
+        route.post("/request-details", observability::store_request_detail);
+        route.delete("/request-details", observability::clear_request_details);
+        route.get("/security/events", observability::security_events);
+        route.post("/security/events", observability::store_security_event);
+        route.get("/access-events", observability::access_events);
+        route.get("/error-logs", observability::error_logs);
+        route.post("/error-logs", observability::store_error_log);
+        route.get("/tags", observability::tags);
+        route.get("/backup", observability::export_backup);
+        route.post("/backup/import", observability::import_backup);
     });
 }

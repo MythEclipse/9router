@@ -1,9 +1,9 @@
+use axum::Router;
 use axum::body::Body;
 use axum::extract::Json as AxumJson;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response as AxumResponse;
 use axum::routing::any;
-use axum::Router;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -138,13 +138,15 @@ async fn openai_chat_passthrough_and_usage(app: Application) {
 
     let response = app
         .post("/api/v1/chat/completions")
-        .header("authorization", &format!("Bearer {key}"))
+        .header("authorization", format!("Bearer {key}"))
         .json(json!({
             "model": "openai/gpt-4o-mini",
             "messages": [{ "role": "user", "content": "hi" }],
         }))
         .await;
-    response.assert_ok().assert_json_path("choices.0.message.content", json!("hello from openai"));
+    response
+        .assert_ok()
+        .assert_json_path("choices.0.message.content", json!("hello from openai"));
 
     let usage = app::services::storage::usage::totals().await.unwrap();
     assert_eq!(usage["requests"], json!(1));
@@ -160,14 +162,17 @@ async fn openai_chat_streaming(app: Application) {
 
     let response = app
         .post("/api/v1/chat/completions")
-        .header("authorization", &format!("Bearer {key}"))
+        .header("authorization", format!("Bearer {key}"))
         .json(json!({
             "model": "openai/gpt-4o-mini",
             "stream": true,
             "messages": [{ "role": "user", "content": "hi" }],
         }))
         .await;
-    response.assert_ok().assert_see("hello from openai").assert_see("[DONE]");
+    response
+        .assert_ok()
+        .assert_see("hello from openai")
+        .assert_see("[DONE]");
 }
 
 #[laravel::test]
@@ -200,7 +205,7 @@ async fn gemini_upstream_translates_to_openai(app: Application) {
 
     let response = app
         .post("/api/v1/chat/completions")
-        .header("authorization", &format!("Bearer {key}"))
+        .header("authorization", format!("Bearer {key}"))
         .json(json!({
             "model": "gemini/gemini-2.0-flash",
             "messages": [{ "role": "user", "content": "hi" }],
@@ -234,7 +239,7 @@ async fn combo_resolves_members_in_order(app: Application) {
 
     let response = app
         .post("/api/v1/chat/completions")
-        .header("authorization", &format!("Bearer {key}"))
+        .header("authorization", format!("Bearer {key}"))
         .json(json!({
             "model": "fast-combo",
             "messages": [{ "role": "user", "content": "hi" }],
@@ -253,7 +258,7 @@ async fn embeddings_passthrough_uses_provider_connection(app: Application) {
 
     let response = app
         .post("/api/v1/embeddings")
-        .header("authorization", &format!("Bearer {key}"))
+        .header("authorization", format!("Bearer {key}"))
         .json(json!({ "model": "openai/text-embedding-3-small", "input": "hello" }))
         .await;
     response

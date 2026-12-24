@@ -15,10 +15,10 @@ static SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 
 fn secret() -> &'static [u8] {
     SECRET.get_or_init(|| {
-        if let Ok(secret) = std::env::var("JWT_SECRET") {
-            if !secret.trim().is_empty() {
-                return secret.into_bytes();
-            }
+        if let Ok(secret) = std::env::var("JWT_SECRET")
+            && !secret.trim().is_empty()
+        {
+            return secret.into_bytes();
         }
         let dir = crate::services::storage::data_dir();
         let file = dir.join("jwt-secret");
@@ -28,8 +28,7 @@ fn secret() -> &'static [u8] {
                 return trimmed.as_bytes().to_vec();
             }
         }
-        let generated = uuid::Uuid::new_v4().simple().to_string()
-            + &uuid::Uuid::new_v4().simple().to_string();
+        let generated = uuid::Uuid::new_v4().simple().to_string() + &uuid::Uuid::new_v4().simple().to_string();
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(&file, &generated);
         generated.into_bytes()
@@ -41,9 +40,7 @@ fn b64(data: &[u8]) -> String {
 }
 
 fn decode_b64(data: &str) -> Option<Vec<u8>> {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(data)
-        .ok()
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(data).ok()
 }
 
 fn sign(data: &[u8]) -> String {
@@ -64,10 +61,7 @@ pub fn create_token(claims: &serde_json::Value) -> String {
     payload.insert("authenticated".into(), serde_json::Value::Bool(true));
     payload.insert("userId".into(), serde_json::Value::String("dashboard".into()));
     payload.insert("iat".into(), serde_json::Value::from(now_secs()));
-    payload.insert(
-        "exp".into(),
-        serde_json::Value::from(now_secs() + SESSION_MAX_AGE_SEC),
-    );
+    payload.insert("exp".into(), serde_json::Value::from(now_secs() + SESSION_MAX_AGE_SEC));
     if let Some(object) = claims.as_object() {
         for (key, value) in object {
             payload.insert(key.clone(), value.clone());
@@ -120,10 +114,10 @@ pub fn token_from_cookie_header(cookie: Option<&str>) -> Option<String> {
     let header = cookie?;
     for part in header.split(';') {
         let trimmed = part.trim();
-        if let Some(value) = trimmed.strip_prefix("auth_token=") {
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
+        if let Some(value) = trimmed.strip_prefix("auth_token=")
+            && !value.is_empty()
+        {
+            return Some(value.to_string());
         }
     }
     None
@@ -135,9 +129,7 @@ pub fn session_from_cookie_header(cookie: Option<&str>) -> Option<serde_json::Va
 }
 
 pub fn cookie_header(token: &str) -> String {
-    format!(
-        "auth_token={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={SESSION_MAX_AGE_SEC}"
-    )
+    format!("auth_token={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={SESSION_MAX_AGE_SEC}")
 }
 
 pub fn clear_cookie_header() -> String {
@@ -150,18 +142,15 @@ pub async fn password_matches(password: &str) -> bool {
     if password.is_empty() {
         return false;
     }
-    if let Ok(Some(hash)) = settings::password_hash().await {
-        if !hash.is_empty() {
-            return laravel::hash::check(password, &hash).await;
-        }
+    if let Ok(Some(hash)) = settings::password_hash().await
+        && !hash.is_empty()
+    {
+        return laravel::hash::check(password, &hash).await;
     }
     let initial = std::env::var("INITIAL_PASSWORD").unwrap_or_else(|_| DEFAULT_PASSWORD.to_string());
     password == initial
 }
 
 pub fn dashboard_enabled() -> bool {
-    !matches!(
-        std::env::var("REQUIRE_LOGIN").as_deref(),
-        Ok("false") | Ok("0")
-    )
+    !matches!(std::env::var("REQUIRE_LOGIN").as_deref(), Ok("false") | Ok("0"))
 }
