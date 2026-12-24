@@ -12,14 +12,16 @@
 # manifest is absent — `filter_dependabot_template` in ops/sync_hooks.rs. A lane
 # that becomes applicable later is added by the next sync on its own.
 #
-# This app's backend is Rust, so Cargo updates are required. npm is still
-# intentional: the Inertia/React frontend is built from the root package
-# manifest, and the release workflow runs `npm ci` and `npm run build`. The Rust
-# rewrite removed the Node backend, not the frontend toolchain.
+# WHY THE NON-npm LANES EXIST AT ALL. This template used to declare only `npm` at
+# `/`. Repos whose vulnerable manifest is `composer.lock`, `Cargo.lock` or
+# `pom.xml` therefore got NO Dependabot PRs at all — the security alerts were
+# raised on GitHub's side and never actioned, because nothing was watching the
+# manifest. The lanes below are the fix: they are what makes a security advisory
+# on those ecosystems turn into a PR.
 #
-# The open-pull-requests limit applies per ecosystem, not per repo, so keep
-# package lanes low enough that a burst of routine bumps does not overwhelm the
-# PR queue.
+# `open-pull-requests-limit: 3` PER LANE, not per repo. Six lanes at the old 5
+# would be 30 open PRs on a quiet week; the auto-merge workflow drains them, but
+# a lane that is only ever used for version bumps should not drown the queue.
 version: 2
 updates:
   - package-ecosystem: "npm"
@@ -39,7 +41,8 @@ updates:
       development:
         dependency-type: "development"
 
-  # Rust backend dependencies.
+  # Rust services. `zip` and `glib` advisories on scraper and zeavis-edu were
+  # open for the same reason as the composer one.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
