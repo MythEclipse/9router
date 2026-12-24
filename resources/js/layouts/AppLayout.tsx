@@ -41,12 +41,33 @@ const nav = [
     { href: '/settings/history', label: 'Settings History' },
 ];
 
+const LOCALE_LABELS: Record<'en' | 'id', Record<string, string>> = {
+    en: {
+        Changelog: 'Changelog',
+        Logout: 'Logout',
+        Close: 'Close',
+        Dark: 'Dark',
+        Light: 'Light',
+        Loading: 'Loading…',
+    },
+    id: {
+        Changelog: 'Catatan Rilis',
+        Logout: 'Keluar',
+        Close: 'Tutup',
+        Dark: 'Gelap',
+        Light: 'Terang',
+        Loading: 'Memuat…',
+    },
+};
+
 export default function AppLayout({ title, children }: { title: string; children: ReactNode }) {
     const [checked, setChecked] = useState(false);
     const [dark, setDark] = useState(false);
+    const [locale, setLocale] = useState<'en' | 'id'>('en');
     const [changelogOpen, setChangelogOpen] = useState(false);
     const [changelogText, setChangelogText] = useState<string | null>(null);
     const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+    const t = LOCALE_LABELS[locale];
 
     useEffect(() => {
         const stored = localStorage.getItem('9router-theme');
@@ -55,7 +76,18 @@ export default function AppLayout({ title, children }: { title: string; children
             (stored === null && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
         setDark(prefersDark);
         document.documentElement.classList.toggle('dark', prefersDark);
+
+        const storedLocale = localStorage.getItem('9router-locale');
+        if (storedLocale === 'id' || storedLocale === 'en') {
+            setLocale(storedLocale);
+        }
     }, []);
+
+    function toggleLocale() {
+        const next: 'en' | 'id' = locale === 'en' ? 'id' : 'en';
+        setLocale(next);
+        localStorage.setItem('9router-locale', next);
+    }
 
     function toggleTheme() {
         const next = !dark;
@@ -96,7 +128,7 @@ export default function AppLayout({ title, children }: { title: string; children
     }
 
     if (!checked) {
-        return <div className="p-8 text-sm text-zinc-500">Loading…</div>;
+        return <div className="p-8 text-sm text-zinc-500">{t.Loading}</div>;
     }
 
     return (
@@ -104,16 +136,26 @@ export default function AppLayout({ title, children }: { title: string; children
             <Head title={`${title} · 9router`} />
             <div className="flex min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
                 <aside className="flex w-56 shrink-0 flex-col border-r border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-                    <div className="mb-6 flex items-center justify-between">
+                    <div className="mb-6 flex items-center justify-between gap-1">
                         <span className="text-lg font-semibold">9router</span>
-                        <button
-                            type="button"
-                            onClick={toggleTheme}
-                            title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-                            className="rounded border border-zinc-200 px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                        >
-                            {dark ? 'Light' : 'Dark'}
-                        </button>
+                        <div className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={toggleLocale}
+                                title="Switch language (EN/ID)"
+                                className="rounded border border-zinc-200 px-1.5 py-1 text-[11px] uppercase text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            >
+                                {locale}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={toggleTheme}
+                                title={dark ? t.Light : t.Dark}
+                                className="rounded border border-zinc-200 px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            >
+                                {dark ? t.Light : t.Dark}
+                            </button>
+                        </div>
                     </div>
                     <nav className="flex max-h-[70vh] flex-1 flex-col gap-1 overflow-y-auto pr-1">
                         {nav.map((item) => {
@@ -139,14 +181,14 @@ export default function AppLayout({ title, children }: { title: string; children
                             onClick={openChangelog}
                             className="w-full rounded px-3 py-2 text-left text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
                         >
-                            Changelog
+                            {t.Changelog}
                         </button>
                         <button
                             type="button"
                             onClick={logout}
                             className="w-full rounded px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
                         >
-                            Logout
+                            {t.Logout}
                         </button>
                     </div>
                 </aside>
@@ -165,17 +207,17 @@ export default function AppLayout({ title, children }: { title: string; children
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
-                            <h2 className="text-base font-semibold">Changelog</h2>
+                            <h2 className="text-base font-semibold">{t.Changelog}</h2>
                             <button
                                 type="button"
                                 onClick={() => setChangelogOpen(false)}
                                 className="rounded px-2 py-1 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                             >
-                                Close
+                                {t.Close}
                             </button>
                         </div>
                         <pre className="overflow-auto whitespace-pre-wrap p-5 font-mono text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
-                            {changelogText ?? 'Loading…'}
+                            {changelogText ?? t.Loading}
                         </pre>
                     </div>
                 </div>

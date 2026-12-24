@@ -241,3 +241,44 @@ pub async fn mitm_status(console: &mut Console) -> laravel::Result<()> {
     ));
     Ok(())
 }
+
+/// Enable MITM proxy mode (optionally setting the listening port).
+#[command("proxy:enable")]
+pub async fn proxy_enable(
+    /// Port for the MITM proxy listener.
+    #[arg(long)]
+    port: Option<u16>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let mut patch = json!({ "enabled": true });
+    if let Some(port) = port {
+        patch["port"] = json!(port);
+    }
+    let state = crate::services::mitm::update(&patch).await?;
+    console.line(format!(
+        "proxy enabled on port {}",
+        state["port"].as_u64().unwrap_or(8080)
+    ));
+    Ok(())
+}
+
+/// Disable MITM proxy mode.
+#[command("proxy:disable")]
+pub async fn proxy_disable(console: &mut Console) -> laravel::Result<()> {
+    crate::services::mitm::update(&json!({ "enabled": false })).await?;
+    console.line("proxy disabled");
+    Ok(())
+}
+
+/// Show current proxy mode status.
+#[command("proxy:status")]
+pub async fn proxy_status(console: &mut Console) -> laravel::Result<()> {
+    let status = crate::services::mitm::status().await?;
+    console.line(format!(
+        "enabled={} running={} port={}",
+        status["enabled"],
+        status["running"].as_bool().unwrap_or(false),
+        status["port"]
+    ));
+    Ok(())
+}

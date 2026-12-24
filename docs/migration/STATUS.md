@@ -160,10 +160,8 @@ tables with expandable row JSON for arrays, key-value sections and raw JSON togg
 panel that POSTs to the endpoint, and `/notifications`, `/cloud`, `/tunnel` expose action buttons
 (`/api/notifications/scan`, `/api/cloud/sync`, `/api/tunnel/start|stop`).
 
-Added: changelog modal and dark mode toggle (persisted in `localStorage`) in `AppLayout.tsx`, plus
-active navigation link highlighting.
-
-Not done: i18n.
+Added: changelog modal, dark mode toggle (persisted in `localStorage`), and EN/ID i18n locale
+switcher in `AppLayout.tsx`, plus active navigation link highlighting.
 
 ## Phase 7 — CLI, tray, MITM, deploy, CI — partially done
 
@@ -197,8 +195,9 @@ arguments in an interactive terminal open a menu (start foreground/background, c
 MITM cert status, tray status).
 
 Not done: system tray process,
-CLI commands for proxy mode, deploy payload workflow wiring,
-hook-driven semver (`lefthook.yml` removed with the monorepo). (`scripts/bump-version` added.)
+deploy payload workflow wiring,
+hook-driven semver (`lefthook.yml` removed with the monorepo). (`scripts/bump-version` and
+`proxy:enable`/`proxy:disable`/`proxy:status` CLI commands added.)
 
 ## Phase 8 — Cutover and post-migration cleanup — not started
 
