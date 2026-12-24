@@ -1,3 +1,10 @@
+# v37.11.0 (2026-12-24) · 1 commit
+
+## Features
+- **Gateway**: capture request details and route through proxy pools
+
+  Successful chat completions now store a `requestDetails` record (request, response, tokens, latency, provider/model/connection). Provider connections honor `proxyPoolId` or `proxyUrl` for upstream requests, and the dashboard auth middleware records `accessEvents` (method, path, status, latency, IP, role).
+
 # v37.10.0 (2026-12-24) · 1 commit
 
 ## Features
