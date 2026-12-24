@@ -66,6 +66,54 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     log "deploy requested"
     exec bash "$DEPLOY_SCRIPT"
     ;;
+  release)
+    log "release deploy requested"
+    exec bash -c '
+      set -euo pipefail
+      APP=/opt/9router
+      RELEASES=$APP/releases
+      CURRENT=$APP/current
+      DATA_DIR=/var/lib/9router
+      SERVICE_USER=9router
+      PORT=2028
+      DOWNLOAD_URL="https://github.com/MythEclipse/9router/releases/download/latest/9router-linux-amd64.tar.gz"
+      TMP=/tmp/9router-linux-amd64.tar.gz
+
+      curl -fsSL -o "$TMP" "$DOWNLOAD_URL"
+      SHA=$(tar -xzOf "$TMP" ./.deploy-sha 2>/dev/null | tr -d "\r\n" || echo latest)
+      RELEASE=$RELEASES/$SHA
+      mkdir -p "$RELEASES" "$DATA_DIR"
+      rm -rf "$RELEASE"
+      mkdir -p "$RELEASE"
+      tar -xzf "$TMP" -C "$RELEASE" --exclude=.deploy-sha
+      chmod +x "$RELEASE/9router"
+      mkdir -p "$RELEASE/storage"
+      ln -sfn "$DATA_DIR" "$RELEASE/storage/app"
+      chown -R "$SERVICE_USER:$SERVICE_USER" "$RELEASE"
+      rm -f "$TMP"
+
+      if [ -f "$RELEASE/deploy/imrnes/9router.service" ]; then
+        install -m 0644 "$RELEASE/deploy/imrnes/9router.service" /etc/systemd/system/9router.service
+        systemctl daemon-reload
+      fi
+
+      ln -sfn "$RELEASE" "$CURRENT"
+      ( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" migrate --force )
+      chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"
+      systemctl restart 9router
+      for attempt in $(seq 1 30); do
+        health=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "http://127.0.0.1:$PORT/api/health" || echo 000)
+        auth=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "http://127.0.0.1:$PORT/api/auth/status" || echo 000)
+        if [ "$health" = "200" ] && [ "$auth" = "200" ]; then
+          echo "healthy: sha=$SHA /api/health=$health /api/auth/status=$auth"
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "health check failed" >&2
+      exit 1
+    '
+    ;;
   "")
     echo "this key is restricted to the deploy allowlist" >&2
     exit 1

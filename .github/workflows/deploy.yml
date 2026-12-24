@@ -108,13 +108,13 @@ jobs:
                   chmod 600 ~/.ssh/orange_key
                   ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
                   ssh -i ~/.ssh/orange_key "$VPS_USER@$VPS_HOST" \
-                      "DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$SHA' bash -s" <<'EOF'
+                      "DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$SHA' sudo -n bash -s" <<'EOF'
                   set -euo pipefail
                   APP=/opt/9router
                   RELEASES=$APP/releases
                   CURRENT=$APP/current
                   DATA_DIR=/var/lib/9router
-                  TMP=/tmp/9router-linux-amd64.tar.gz
+                  TMP=$APP/9router-linux-amd64.tar.gz
                   RELEASE=$RELEASES/$SHA
 
                   curl -fsSL -o "$TMP" "$DOWNLOAD_URL"
@@ -123,8 +123,14 @@ jobs:
                   mkdir -p "$RELEASE"
                   tar -xzf "$TMP" -C "$RELEASE" --exclude=.deploy-sha
                   chmod +x "$RELEASE/9router"
+                  mkdir -p "$RELEASE/storage"
+                  ln -sfn "$DATA_DIR" "$RELEASE/storage/app"
                   rm -f "$TMP"
 
+                  if [ -d "$CURRENT" ] && [ ! -L "$CURRENT" ]; then
+                      rm -rf "$APP/current.bak-bun"
+                      mv "$CURRENT" "$APP/current.bak-bun"
+                  fi
                   ln -sfn "$RELEASE" "$CURRENT"
                   if [ -f "$CURRENT/deploy/orange/launcher.sh" ]; then
                       install -m 0755 "$CURRENT/deploy/orange/launcher.sh" "$APP/bin/9router"
@@ -132,8 +138,8 @@ jobs:
 
                   cd "$CURRENT"
                   ./9router migrate --force
-                  if [ -d "$DATA_DIR/db" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
-                      ./9router legacy:import "$DATA_DIR"
+                  if [ -f "$DATA_DIR/db/data.sqlite" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
+                      ./9router legacy:import "$DATA_DIR/db/data.sqlite"
                       touch "$DATA_DIR/.legacy-imported"
                   fi
 
@@ -159,61 +165,4 @@ jobs:
                   printf '%s\n' "$IMRNES_SSH_KEY" > ~/.ssh/imrnes_key
                   chmod 600 ~/.ssh/imrnes_key
                   ssh-keyscan -H "$IMRNES_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" \
-                      "DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$SHA' bash -s" <<'EOF'
-                  set -euo pipefail
-                  APP=/opt/9router
-                  RELEASES=$APP/releases
-                  CURRENT=$APP/current
-                  DATA_DIR=/var/lib/9router
-                  SERVICE_USER=9router
-                  PORT=2028
-                  TMP=/tmp/9router-linux-amd64.tar.gz
-                  RELEASE=$RELEASES/$SHA
-
-                  curl -fsSL -o "$TMP" "$DOWNLOAD_URL"
-                  mkdir -p "$RELEASES" "$DATA_DIR"
-                  rm -rf "$RELEASE"
-                  mkdir -p "$RELEASE"
-                  tar -xzf "$TMP" -C "$RELEASE" --exclude=.deploy-sha
-                  chmod +x "$RELEASE/9router"
-                  chown -R "$SERVICE_USER:$SERVICE_USER" "$RELEASE"
-                  rm -f "$TMP"
-
-                  if [ -f "$APP/.env" ]; then
-                      grep -q '^SERVER_HOST=' "$APP/.env" || echo "SERVER_HOST=127.0.0.1" >> "$APP/.env"
-                      grep -q '^APP_ENV=' "$APP/.env" || echo "APP_ENV=production" >> "$APP/.env"
-                      grep -q '^APP_KEY=' "$APP/.env" || echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$APP/.env"
-                      grep -q '^DB_CONNECTION=' "$APP/.env" || echo "DB_CONNECTION=sqlite" >> "$APP/.env"
-                      grep -q '^DATABASE_URL=' "$APP/.env" || echo "DATABASE_URL=sqlite://$DATA_DIR/9router.sqlite?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000" >> "$APP/.env"
-                      chown "$SERVICE_USER:$SERVICE_USER" "$APP/.env"
-                      chmod 600 "$APP/.env"
-                  fi
-
-                  if [ -f "$RELEASE/deploy/imrnes/9router.service" ]; then
-                      install -m 0644 "$RELEASE/deploy/imrnes/9router.service" /etc/systemd/system/9router.service
-                      systemctl daemon-reload
-                      systemctl enable 9router >/dev/null 2>&1 || true
-                  fi
-
-                  ln -sfn "$RELEASE" "$CURRENT"
-                  ( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" migrate --force )
-                  if [ -d "$DATA_DIR/db" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
-                      ( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" legacy:import "$DATA_DIR" )
-                      touch "$DATA_DIR/.legacy-imported"
-                  fi
-                  chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"
-
-                  systemctl restart 9router
-                  for attempt in $(seq 1 30); do
-                      health=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/api/health" || echo 000)
-                      auth=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/api/auth/status" || echo 000)
-                      if [ "$health" = "200" ] && [ "$auth" = "200" ]; then
-                          echo "healthy: /api/health=$health /api/auth/status=$auth"
-                          exit 0
-                      fi
-                      sleep 2
-                  done
-                  echo "health check failed" >&2
-                  exit 1
-                  EOF
+                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" release

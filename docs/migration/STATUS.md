@@ -202,12 +202,14 @@ for `imrnes` payload build + deploy added.)
 ## Phase 8 — Cutover and post-migration cleanup — not started
 
 Done: README and `docs/ARCHITECTURE.md` rewritten for the Rust single-crate architecture.
+Production cutover completed on both `imrnes` (port 2028, GitHub Release binary, legacy DB imported)
+and `orange` (GitHub Release binary, 1,152,128 `usageHistory` rows imported).
 
 Added: `legacy:import [source] [--dry-run]` imports legacy SQLite tables (apiKeys,
 providerConnections, combos, providerNodes, proxyPools, settings, usageHistory, usageDaily,
 requestDetails, security/access events, errorLogs) and legacy JSON files (db.json, usage.json,
-disabledModels.json, request-details.json) verified on a synthetic legacy database; CLI commands
+disabledModels.json, request-details.json) verified on a synthetic legacy database and real
+production `DATA_DIR` on both `imrnes` and `orange`; CLI commands
 `serve --port --host --tray`, `connect`, `show`, `xai:video`, `tray [--install]`.
 
-Not done: legacy data import verification against a real `DATA_DIR`, production cutover on
-imrnes/orange, removing migration baseline files (`docs/migration/*` snapshots).
+Not done: removing migration baseline files (`docs/migration/*` snapshots).
