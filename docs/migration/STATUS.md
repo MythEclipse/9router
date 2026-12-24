@@ -143,8 +143,18 @@ Linux autostart entry via `GET /api/config/tray`, `POST /api/config/tray/install
 `*_OAUTH_*` env var names (via new `admin::oauth_status_for`), filters by search/configured, and
 imports tokens through `POST /api/oauth/{provider}/import`.
 
-Not done: rich forms/detail views for the resource pages (read-only JSON views), changelog modal,
-i18n, dark mode polish.
+Added: every remaining resource route (`/endpoints`, `/cli-tools`, `/translator`, `/media-providers`,
+`/plugins`, `/mcp`, `/memory`, `/notifications`, `/cloud`, `/tunnel`, `/headroom`, `/pxpipe`,
+`/models`, `/pricing`, `/proxy-pools`, `/provider-nodes`, `/dashboard-jobs`, `/queue`, `/backup`,
+`/skills`, `/settings/history`, `/tags`) now renders the shared `Resource` page with data loaded
+server-side by `data_page!` in `dashboard.rs` (calling the same handler the API route uses, no
+client fetch on first paint). `Resource.tsx` renders scalar summary cards, searchable/sortable
+tables with expandable row JSON for arrays, key-value sections and raw JSON toggle; config pages
+(`/media-providers`, `/plugins`, `/mcp`, `/headroom`, `/pxpipe`, `/skills`) expose an Edit JSON
+panel that POSTs to the endpoint, and `/notifications`, `/cloud`, `/tunnel` expose action buttons
+(`/api/notifications/scan`, `/api/cloud/sync`, `/api/tunnel/start|stop`).
+
+Not done: changelog modal, i18n, dark mode polish.
 
 ## Phase 7 — CLI, tray, MITM, deploy, CI — partially done
 

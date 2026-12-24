@@ -94,7 +94,7 @@ pub async fn compact_responses(request: Request) -> laravel::Result<Response> {
 }
 
 /// `GET /api/v1/models/info` — detailed model catalogue with pricing and capabilities.
-pub async fn models_info() -> Json<Value> {
+pub async fn models_info() -> laravel::Result<Json<Value>> {
     let mut out = Vec::new();
     for entry in providers::all() {
         let alias = providers::alias_of(entry);
@@ -129,7 +129,7 @@ pub async fn models_info() -> Json<Value> {
             }));
         }
     }
-    Json(json!({ "object": "list", "data": out }))
+    Ok(Json(json!({ "object": "list", "data": out })))
 }
 
 /// `GET /api/v1/audio/voices` — available TTS voices.
@@ -329,8 +329,8 @@ pub async fn destroy_batch(Params(id): Params<String>) -> laravel::Result<Respon
 }
 
 /// `GET /api/v1` — API root metadata.
-pub async fn root() -> Json<Value> {
-    Json(json!({
+pub async fn root() -> laravel::Result<Json<Value>> {
+    Ok(Json(json!({
         "object": "api",
         "service": "9router",
         "version": env!("CARGO_PKG_VERSION"),
@@ -340,7 +340,7 @@ pub async fn root() -> Json<Value> {
             "/v1/audio/transcriptions", "/v1/audio/voices", "/v1/files", "/v1/batches",
             "/v1beta/models",
         ],
-    }))
+    })))
 }
 
 /// `POST /api/v1/search` — web search passthrough via an OpenAI-compatible provider model.

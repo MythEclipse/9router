@@ -210,7 +210,7 @@ pub async fn catalog_sync() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/pricing` — per-model pricing from the registry.
-pub async fn pricing() -> Json<Value> {
+pub async fn pricing() -> laravel::Result<Json<Value>> {
     let mut models = Map::new();
     for entry in providers::all() {
         let alias = providers::alias_of(entry);
@@ -223,7 +223,7 @@ pub async fn pricing() -> Json<Value> {
             models.insert(key, price);
         }
     }
-    Json(json!({ "pricing": models }))
+    Ok(Json(json!({ "pricing": models })))
 }
 
 /// `GET /api/model-editor` — stored model editor configuration.
