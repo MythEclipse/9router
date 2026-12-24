@@ -1,3 +1,10 @@
+# v37.9.0 (2026-12-24) · 1 commit
+
+## Features
+- **CLI**: add launcher commands and legacy data import
+
+  New commands: `serve --port --host --tray`, `connect [tool]`, `show [key]`, `xai:video`, `tray [--install]` (writes Linux autostart entry), and `legacy:import [source] [--dry-run]` which copies legacy SQLite tables (apiKeys, providerConnections, combos, providerNodes, proxyPools, settings, usageHistory, usageDaily, requestDetails, security/access events, errorLogs) and legacy JSON files (db.json, usage.json, disabledModels.json, request-details.json) into the new database.
+
 # v37.8.0 (2026-12-24) · 1 commit
 
 ## Features
