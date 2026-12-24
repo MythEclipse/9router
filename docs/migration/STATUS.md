@@ -123,9 +123,12 @@ against real `DATA_DIR`.
 ## Phase 6 — Dashboard (Inertia + React) — partially done
 
 Done: `AppLayout` + `Login`, `Dashboard`, `Providers`, `Combos`, `Keys`, `Usage`, `Settings`,
-`Logs` pages wired to `/`, `/login`, `/providers`, `/combos`, `/keys`, `/usage`, `/settings`,
-`/logs`; `Logs` fetches `usage::recent(200)` server-side and offers client-side search, status and
-provider filters plus an expandable request detail row.
+`Logs`, `Analytics`, `Errors` pages wired to `/`, `/login`, `/providers`, `/combos`, `/keys`,
+`/usage`, `/settings`, `/logs`, `/analytics`, `/errors`; `Logs` fetches `usage::recent(200)`
+server-side and offers client-side search, status and provider filters plus an expandable request
+detail row; `Analytics` uses shared `usage::stats_payload()` (totals + byProvider + byModel
+breakdowns with sortable tables and request-share bars); `Errors` lists non-success usage rows
+with status counts, text filter and expandable details.
 
 Not done: rich forms/detail views for the resource pages (read-only JSON views), changelog modal,
 i18n, dark mode polish.

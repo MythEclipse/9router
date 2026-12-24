@@ -56,8 +56,8 @@ fn summarize(entries: &[&Value]) -> Value {
     json!({ "requests": requests, "tokens": total_tokens, "cost": cost, "avgLatencyMs": avg_latency })
 }
 
-/// `GET /api/usage/stats` — totals plus per-provider and per-model breakdowns.
-pub async fn stats() -> laravel::Result<Json<Value>> {
+/// Aggregated usage payload shared by the API and the Analytics dashboard page.
+pub async fn stats_payload() -> laravel::Result<Value> {
     let entries = usage::recent(2000).await?;
     let by_provider: serde_json::Map<String, Value> = group_by(&entries, "provider")
         .into_iter()
@@ -67,11 +67,16 @@ pub async fn stats() -> laravel::Result<Json<Value>> {
         .into_iter()
         .map(|(key, list)| (key, summarize(&list)))
         .collect();
-    Ok(Json(json!({
+    Ok(json!({
         "totals": usage::totals().await?,
         "byProvider": by_provider,
         "byModel": by_model,
-    })))
+    }))
+}
+
+/// `GET /api/usage/stats` — totals plus per-provider and per-model breakdowns.
+pub async fn stats() -> laravel::Result<Json<Value>> {
+    Ok(Json(stats_payload().await?))
 }
 
 /// `GET /api/usage/chart` — daily buckets.
