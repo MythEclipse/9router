@@ -3,8 +3,10 @@ use laravel::prelude::*;
 use crate::http::handlers::{dashboard, welcome};
 
 pub fn routes(route: &mut Router) {
-    route.get("/", dashboard::dashboard);
-    route.get("/login", dashboard::login);
+    route.get("/", dashboard::legacy_app);
+    route.get("/login", dashboard::legacy_app);
+    route.get("/dashboard", dashboard::legacy_app);
+    route.get("/dashboard/{*path}", dashboard::legacy_app);
     route.get("/providers", dashboard::providers_page);
     route.get("/combos", dashboard::combos_page);
     route.get("/keys", dashboard::keys_page);
@@ -42,26 +44,6 @@ pub fn routes(route: &mut Router) {
     route.get("/skills", dashboard::skills_page);
     route.get("/tags", dashboard::tags_page);
     route.get("/welcome", welcome::show);
-
-    // Pre-migration /dashboard/* URL aliases so old bookmarks and links keep working.
-    route.prefix("/dashboard").group(|route| {
-        route.get("/", dashboard::dashboard);
-        route.get("/endpoint", dashboard::endpoints_page);
-        route.get("/providers", dashboard::providers_page);
-        route.get("/combos", dashboard::combos_page);
-        route.get("/keys", dashboard::keys_page);
-        route.get("/usage", dashboard::usage_page);
-        route.get("/analytics", dashboard::analytics_page);
-        route.get("/logs", dashboard::logs_page);
-        route.get("/console-log", dashboard::logs_page);
-        route.get("/error-log", dashboard::errors_page);
-        route.get("/cli-tools", dashboard::cli_tools_page);
-        route.get("/translator", dashboard::translator_page);
-        route.get("/proxy-pools", dashboard::proxy_pools_page);
-        route.get("/settings", dashboard::settings_page);
-        route.get("/oauth", dashboard::oauth_page);
-        route.get("/mitm", dashboard::mitm_page);
-    });
 
     route.fallback(async || laravel::abort(404));
 }

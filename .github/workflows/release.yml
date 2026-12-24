@@ -41,7 +41,7 @@ jobs:
                   bin: 9router
                   target: ${{ matrix.target }}
                   archive: ${{ matrix.archive }}
-                  include: resources/views,public/build,public/favicon.ico,database/migrations
+                  include: resources/views,public,database/migrations
                   token: ${{ secrets.GITHUB_TOKEN }}
 
     publish-npm:

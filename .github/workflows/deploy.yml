@@ -56,8 +56,7 @@ jobs:
                   cp target/release/9router payload/9router
                   chmod +x payload/9router
                   cp -r resources/views payload/resources/
-                  cp -r public/build payload/public/
-                  [ -f public/favicon.ico ] && cp public/favicon.ico payload/public/ || true
+                  cp -r public payload/
                   cp -r database/migrations payload/database/
                   cp deploy/imrnes/9router.service payload/deploy/imrnes/
                   cp deploy/orange/launcher.sh payload/deploy/orange/

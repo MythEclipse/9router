@@ -4,6 +4,17 @@ use laravel::prelude::Json;
 use crate::services::gateway::providers;
 use crate::services::storage::{api_keys, combos, providers as provider_store, usage};
 
+pub async fn legacy_app() -> Page {
+    let data_dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "storage/app".to_string());
+    let path = std::path::Path::new(&data_dir).join("machine-id");
+    let machine_id = std::fs::read_to_string(&path)
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "local".to_string());
+    inertia::render("LegacyApp", props! { machineId => machine_id })
+}
+
 pub async fn login() -> Page {
     inertia::render("Login", props! { appName => "9router" })
 }

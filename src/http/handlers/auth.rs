@@ -103,18 +103,32 @@ pub async fn logout() -> Response {
 }
 
 pub async fn status(request: Request) -> Json<Value> {
+    let full_permissions = json!({
+        "manageApiKeys": true,
+        "manageModels": true,
+        "manageProviders": true,
+        "manageTools": true,
+        "manageAdvanced": true,
+        "managePlugins": true,
+        "manageMediaProviders": true,
+        "viewUsage": true,
+    });
     match auth::session_from_cookie_header(request.header("cookie")) {
         Some(claims) => Json(json!({
             "authenticated": true,
+            "hasPassword": true,
             "role": claims.get("role").and_then(Value::as_str).unwrap_or("admin"),
             "keyId": claims.get("keyId"),
             "userId": claims.get("userId").and_then(Value::as_str).unwrap_or("dashboard"),
+            "permissions": full_permissions,
             "requireLogin": auth::dashboard_enabled(),
         })),
         None => Json(json!({
             "authenticated": false,
+            "hasPassword": true,
             "role": null,
             "keyId": null,
+            "permissions": full_permissions,
             "requireLogin": auth::dashboard_enabled(),
         })),
     }
