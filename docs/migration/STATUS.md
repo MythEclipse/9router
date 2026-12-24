@@ -80,8 +80,11 @@ Added: API key enforcement in gateway authorize: active/expiry, IP whitelist, al
 allowed models (wildcards), token/request limits, daily cost limit, RPM/TPM sliding window from
 usage history, per-key system prompt injection, cost accounting reset by day.
 
-Not done: `/v1/models` kind filter, `/v1/videos/*`, `/v1/streams/*`, `/v1/code/sessions/*`,
-`/v1/systemone`, `/v1/api/chat`, provider-specific endpoints.
+Added: `/v1/models?kind=` filter, `/v1/videos/generations|edits|extensions` (tracked in
+`kv/videoJobs`), `/v1/videos/{id}`, `/v1/streams/{id}`, `/v1/code/sessions/{id}/worker/{worker}`,
+`/v1/systemone`, `/v1/api/chat`.
+
+Not done: provider-specific endpoints.
 
 ## Phase 5 — Management API parity — partially done
 
@@ -113,8 +116,8 @@ legacy import from `DATA_DIR` files.
 Done: `AppLayout` + `Login`, `Dashboard`, `Providers`, `Combos`, `Keys`, `Usage`, `Settings`
 pages wired to `/`, `/login`, `/providers`, `/combos`, `/keys`, `/usage`, `/settings`.
 
-Not done: remaining ~30 legacy pages (endpoint/provider detail pages, CLI tools/tray settings,
-MITM/cert page, request logs, security, backups UI, changelog modal, i18n, dark mode polish).
+Not done: rich forms/detail views for the resource pages (read-only JSON views), changelog modal,
+i18n, dark mode polish.
 
 ## Phase 7 — CLI, tray, MITM, deploy, CI — partially done
 

@@ -1467,6 +1467,15 @@ pub fn shared_client() -> Arc<reqwest::Client> {
 /// generation, audio speech, ...). The model prefix selects the provider exactly like
 /// `/v1/chat/completions`.
 pub async fn passthrough(request: Request, suffix: &str) -> laravel::Result<Response> {
+    passthrough_inner(request, suffix, false).await
+}
+
+/// Like [`passthrough`], but records successful video job responses under `kv/videoJobs`.
+pub async fn passthrough_tracked(request: Request, suffix: &str) -> laravel::Result<Response> {
+    passthrough_inner(request, suffix, true).await
+}
+
+async fn passthrough_inner(request: Request, suffix: &str, track_video: bool) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let _key_record = match authorize(&request).await {
         Ok(record) => record,
@@ -1512,6 +1521,9 @@ pub async fn passthrough(request: Request, suffix: &str) -> laravel::Result<Resp
         {
             Ok(response) if response.status().is_success() => {
                 let json_body: Value = response.json().await.unwrap_or_else(|_| json!({}));
+                if track_video && let Some(id) = json_body.get("id").and_then(Value::as_str) {
+                    let _ = crate::services::storage::kv::put("videoJobs", id, &json_body).await;
+                }
                 return Ok(Response::new(Json(json_body)));
             }
             Ok(response) => {

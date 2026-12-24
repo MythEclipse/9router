@@ -44,6 +44,14 @@ pub fn routes(route: &mut Router) {
     route.delete("/v1/batches/{id}", v1_compat::destroy_batch);
     route.post("/v1/search", v1_compat::search);
     route.post("/v1/web/fetch", v1_compat::web_fetch);
+    route.post("/v1/videos/generations", v1_compat::video_generations);
+    route.post("/v1/videos/edits", v1_compat::video_edits);
+    route.post("/v1/videos/extensions", v1_compat::video_extensions);
+    route.get("/v1/videos/{id}", v1_compat::video_show);
+    route.get("/v1/streams/{id}", v1_compat::stream_show);
+    route.post("/v1/code/sessions/{id}/worker/{worker}", v1_compat::code_session_worker);
+    route.post("/v1/systemone", v1_compat::systemone);
+    route.post("/v1/api/chat", v1_compat::api_chat);
     route.get("/v1beta/models", v1_compat::v1beta_models);
     route.post("/v1beta/models/{model}", v1_compat::v1beta_model);
 
