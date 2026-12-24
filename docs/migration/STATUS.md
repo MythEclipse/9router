@@ -55,15 +55,16 @@ Done:
 - Tests: `tests/gateway.rs` (mock upstream: OpenAI passthrough, streaming, Claude round trip,
   Gemini translation, embeddings passthrough, invalid key, combo resolution, model listing).
 
+Added: request details captured in the gateway success path, connection proxy pools in the request
+path (`proxyPoolId`/`proxyUrl`), dashboard access-event recording middleware.
+
 Not done:
 - Per-provider executors beyond format-level defaults (54 legacy executors: OAuth refresh,
   Cursor/Kiro/Antigravity/Vertex/CommandCode/Ollama-specific quirks, provider-specific headers,
   model mapping tables).
 - Full translator matrix (12 request × 10 response pairs; tool-call streaming edge cases,
   Responses API streaming, image/audio formats).
-- Token refresh/OAuth flows, proxy pools in request path, quota/RPM/TPM enforcement,
-  daily cost limits, IP whitelist, endpoint permissions, RTK compression, request details capture
-  in the gateway path, retry/fallback policy details.
+- Token refresh/OAuth flows, RTK compression, retry/fallback policy details.
 
 ## Phase 4 — /v1 and /v1beta HTTP surface — partially done
 
@@ -108,8 +109,7 @@ media-providers list/update, dashboard-jobs list/create, queue status.
 
 Not done: interactive OAuth flows (authorize/callback/exchange/poll), proxy pool test on upstream
 providers, cli-tools writing to real home-dir config files, cloud sync to an actual remote,
-tunnel process control (state only), access event recording middleware,
-legacy import from `DATA_DIR` files.
+tunnel process control (state only), legacy import verification against real `DATA_DIR`.
 
 ## Phase 6 — Dashboard (Inertia + React) — partially done
 

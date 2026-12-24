@@ -235,3 +235,31 @@ async fn video_stream_code_session_and_api_chat_endpoints(app: Application) {
     let models = app.get("/api/v1/models?kind=llm").await;
     models.assert_ok().assert_see("openai/gpt-4o-mini");
 }
+
+#[laravel::test]
+async fn gateway_records_request_details_and_access_events(app: Application) {
+    let base = start_mock().await;
+    seed_openai(&base).await;
+    let created = app::services::storage::api_keys::create(&json!({ "name": "details" }))
+        .await
+        .unwrap();
+    let auth = format!("Bearer {}", created["key"].as_str().unwrap());
+    app.post("/api/v1/chat/completions")
+        .header("authorization", &auth)
+        .json(json!({ "model": "openai/gpt-4o-mini", "messages": [{ "role": "user", "content": "hi" }] }))
+        .await
+        .assert_ok();
+
+    let session = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
+    session.assert_ok();
+    app.get("/api/request-details")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_see("openai/gpt-4o-mini");
+    app.get("/api/access-events")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_see("/api/request-details");
+}
