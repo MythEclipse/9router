@@ -158,36 +158,11 @@ pub async fn tray(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let platform = std::env::consts::OS;
-    let autostart = if cfg!(target_os = "macos") {
-        std::env::var("HOME")
-            .map(|home| format!("{home}/Library/LaunchAgents/com.9router.app.plist"))
-            .unwrap_or_default()
-    } else if cfg!(target_os = "windows") {
-        std::env::var("APPDATA")
-            .map(|dir| format!("{dir}\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\9router.lnk"))
-            .unwrap_or_default()
-    } else {
-        std::env::var("HOME")
-            .map(|home| format!("{home}/.config/autostart/9router.desktop"))
-            .unwrap_or_default()
-    };
+    let autostart = crate::services::tray::autostart_path();
     if install {
-        let exe = std::env::current_exe()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|_| "9router".into());
-        if cfg!(target_os = "linux") && !autostart.is_empty() {
-            if let Some(parent) = std::path::Path::new(&autostart).parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let entry = format!(
-                "[Desktop Entry]\nType=Application\nName=9router\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
-            );
-            match std::fs::write(&autostart, entry) {
-                Ok(()) => console.line(format!("Autostart entry written: {autostart}")),
-                Err(error) => console.line(format!("Failed to write autostart entry: {error}")),
-            }
-        } else {
-            console.line(format!("Autostart entry path for {platform}: {autostart}"));
+        match crate::services::tray::install() {
+            Ok(path) => console.line(format!("Autostart entry written: {path}")),
+            Err(error) => console.line(format!("Failed to write autostart entry: {error}")),
         }
     } else {
         let installed = !autostart.is_empty() && std::path::Path::new(&autostart).exists();

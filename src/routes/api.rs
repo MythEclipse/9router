@@ -207,6 +207,9 @@ pub fn routes(route: &mut Router) {
         route.post("/plugins", extras::plugins_update);
         route.get("/mcp", extras::mcp_show);
         route.post("/mcp", extras::mcp_update);
+        route.get("/config/tray", crate::http::handlers::tray::show);
+        route.post("/config/tray/install", crate::http::handlers::tray::install);
+        route.post("/config/tray/uninstall", crate::http::handlers::tray::uninstall);
         route.get("/config/{group}", extras::config_show);
         route.post("/config/{group}", extras::config_update);
         route.get("/mitm", crate::http::handlers::mitm::status);
