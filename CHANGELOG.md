@@ -1,3 +1,10 @@
+# v37.14.0 (2026-12-24) · 1 commit
+
+## Features
+- **Gateway**: retry transient upstream errors once and stop on client errors
+
+  Upstream requests are retried once with 200ms backoff on 429, 5xx or transport errors before falling back to the next candidate; other 4xx responses are returned immediately without retry or fallback. Constants `MAX_UPSTREAM_RETRIES = 1` in `src/services/gateway/chat.rs`; test `tests/gateway_retry.rs` counts upstream attempts for 400 (1 attempt) and 500 (retry then stop).
+
 # v37.13.1 (2026-12-24) · 1 commit
 
 ## Chores
