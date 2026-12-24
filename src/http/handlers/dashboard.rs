@@ -69,6 +69,27 @@ pub async fn usage_page() -> laravel::Result<Page> {
     Ok(inertia::render("Usage", props! { totals, history }))
 }
 
+pub async fn analytics_page() -> laravel::Result<Page> {
+    let stats = crate::http::handlers::usage::stats_payload().await?;
+    Ok(inertia::render(
+        "Analytics",
+        props! {
+            totals => stats["totals"].clone(),
+            byProvider => stats["byProvider"].clone(),
+            byModel => stats["byModel"].clone(),
+        },
+    ))
+}
+
+pub async fn errors_page() -> laravel::Result<Page> {
+    let errors: Vec<_> = usage::recent(1000)
+        .await?
+        .into_iter()
+        .filter(|entry| entry.get("status").and_then(|v| v.as_str()) != Some("success"))
+        .collect();
+    Ok(inertia::render("Errors", props! { errors }))
+}
+
 pub async fn logs_page() -> laravel::Result<Page> {
     let logs = usage::recent(200).await?;
     Ok(inertia::render("Logs", props! { logs }))
@@ -97,8 +118,6 @@ macro_rules! resource_page {
 }
 
 resource_page!(
-    analytics_page => ("Analytics", "/api/usage/stats"),
-    errors_page => ("Errors", "/api/usage/errors"),
     security_page => ("Security", "/api/security/events"),
     access_events_page => ("Access Events", "/api/access-events"),
     endpoints_page => ("Endpoints", "/api/v1"),
