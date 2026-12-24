@@ -169,7 +169,7 @@ pub async fn tunnel_stop() -> laravel::Result<Json<Value>> {
 }
 
 /// Generic settings-backed config groups (headroom, pxpipe, plugins, mcp).
-async fn config_show_for(group: &str) -> laravel::Result<Json<Value>> {
+pub async fn config_show_for(group: &str) -> laravel::Result<Json<Value>> {
     if group == "mitm" {
         let status = crate::services::mitm::status().await?;
         return Ok(Json(json!({ "group": group, "value": status })));
@@ -249,15 +249,15 @@ pub async fn memory_destroy(Params(id): Params<String>) -> laravel::Result<Json<
 }
 
 /// `GET /api/translator/status` — supported client/upstream formats and registry stats.
-pub async fn translator_status() -> Json<Value> {
+pub async fn translator_status() -> laravel::Result<Json<Value>> {
     let entries = providers::all();
     let model_count: usize = entries.iter().map(|entry| providers::models(entry).len()).sum();
-    Json(json!({
+    Ok(Json(json!({
         "clientFormats": ["openai", "claude", "responses", "gemini"],
         "upstreamFormats": ["openai", "claude", "gemini"],
         "providers": entries.len(),
         "models": model_count,
-    }))
+    })))
 }
 
 /// `POST /api/translator/test` — round-trip a request/response through the translator.

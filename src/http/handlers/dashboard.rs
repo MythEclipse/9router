@@ -1,4 +1,5 @@
 use laravel::inertia::{self, Page, props};
+use laravel::prelude::Json;
 
 use crate::services::gateway::providers;
 use crate::services::storage::{api_keys, combos, providers as provider_store, usage};
@@ -160,40 +161,51 @@ pub async fn settings_page() -> laravel::Result<Page> {
     Ok(inertia::render("Settings", props! { settings }))
 }
 
-macro_rules! resource_page {
-    ($($name:ident => ($title:expr, $endpoint:expr)),* $(,)?) => {
+macro_rules! data_page {
+    ($($name:ident => ($title:expr, $endpoint:expr, $editable:expr, $actions:expr, $loader:expr)),* $(,)?) => {
         $(
-            pub async fn $name() -> Page {
-                inertia::render(
+            pub async fn $name() -> laravel::Result<Page> {
+                let Json(data) = ($loader).await?;
+                Ok(inertia::render(
                     "Resource",
-                    props! { title => $title, endpoint => $endpoint },
-                )
+                    props! {
+                        title => $title,
+                        endpoint => $endpoint,
+                        editable => $editable,
+                        actions => $actions,
+                        data,
+                    },
+                ))
             }
         )*
     };
 }
 
-resource_page!(
-    endpoints_page => ("Endpoints", "/api/v1"),
-    cli_tools_page => ("CLI Tools", "/api/cli-tools"),
-    translator_page => ("Translator", "/api/translator/status"),
-    media_providers_page => ("Media Providers", "/api/media-providers"),
-    plugins_page => ("Plugins", "/api/plugins"),
-    mcp_page => ("MCP", "/api/mcp"),
-    memory_page => ("Memory", "/api/memory"),
-    notifications_page => ("Notifications", "/api/notifications"),
-    cloud_page => ("Cloud", "/api/cloud/status"),
-    tunnel_page => ("Tunnel", "/api/tunnel/status"),
-    headroom_page => ("Headroom", "/api/headroom"),
-    pxpipe_page => ("Pxpipe", "/api/pxpipe"),
-    models_page => ("Models", "/api/models/info"),
-    pricing_page => ("Pricing", "/api/pricing"),
-    proxy_pools_page => ("Proxy Pools", "/api/proxy-pools"),
-    provider_nodes_page => ("Provider Nodes", "/api/provider-nodes"),
-    dashboard_jobs_page => ("Dashboard Jobs", "/api/dashboard-jobs"),
-    queue_page => ("Queue", "/api/queue"),
-    backup_page => ("Backup", "/api/backup"),
-    skills_page => ("Skills", "/api/config/skills"),
-    settings_history_page => ("Settings History", "/api/settings/history"),
-    tags_page => ("Tags", "/api/tags"),
+fn action(label: &str, method: &str, url: &str) -> serde_json::Value {
+    serde_json::json!({ "label": label, "method": method, "url": url })
+}
+
+data_page!(
+    endpoints_page => ("Endpoints", "/api/v1", false, Vec::<serde_json::Value>::new(), crate::http::handlers::v1_compat::root()),
+    cli_tools_page => ("CLI Tools", "/api/cli-tools", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::cli_tools_index()),
+    translator_page => ("Translator", "/api/translator/status", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::translator_status()),
+    media_providers_page => ("Media Providers", "/api/media-providers", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::media_providers()),
+    plugins_page => ("Plugins", "/api/plugins", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::plugins_show()),
+    mcp_page => ("MCP", "/api/mcp", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::mcp_show()),
+    memory_page => ("Memory", "/api/memory", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::memory_index()),
+    notifications_page => ("Notifications", "/api/notifications", false, vec![action("Scan alerts", "POST", "/api/notifications/scan")], crate::http::handlers::admin::notifications_index()),
+    cloud_page => ("Cloud", "/api/cloud/status", false, vec![action("Sync now", "POST", "/api/cloud/sync")], crate::http::handlers::extras::cloud_status()),
+    tunnel_page => ("Tunnel", "/api/tunnel/status", false, vec![action("Start tunnel", "POST", "/api/tunnel/start"), action("Stop tunnel", "POST", "/api/tunnel/stop")], crate::http::handlers::extras::tunnel_status()),
+    headroom_page => ("Headroom", "/api/headroom", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::headroom_show()),
+    pxpipe_page => ("Pxpipe", "/api/pxpipe", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::pxpipe_show()),
+    models_page => ("Models", "/api/models/info", false, Vec::<serde_json::Value>::new(), crate::http::handlers::v1_compat::models_info()),
+    pricing_page => ("Pricing", "/api/pricing", false, Vec::<serde_json::Value>::new(), crate::http::handlers::models::pricing()),
+    proxy_pools_page => ("Proxy Pools", "/api/proxy-pools", false, Vec::<serde_json::Value>::new(), crate::http::handlers::proxy_pools::index()),
+    provider_nodes_page => ("Provider Nodes", "/api/provider-nodes", false, Vec::<serde_json::Value>::new(), crate::http::handlers::provider_nodes::index()),
+    dashboard_jobs_page => ("Dashboard Jobs", "/api/dashboard-jobs", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::dashboard_jobs_index()),
+    queue_page => ("Queue", "/api/queue", false, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::queue_status()),
+    backup_page => ("Backup", "/api/backup", false, Vec::<serde_json::Value>::new(), crate::http::handlers::observability::export_backup()),
+    skills_page => ("Skills", "/api/config/skills", true, Vec::<serde_json::Value>::new(), crate::http::handlers::extras::config_show_for("skills")),
+    settings_history_page => ("Settings History", "/api/settings/history", false, Vec::<serde_json::Value>::new(), crate::http::handlers::admin::settings_history()),
+    tags_page => ("Tags", "/api/tags", false, Vec::<serde_json::Value>::new(), crate::http::handlers::observability::tags()),
 );

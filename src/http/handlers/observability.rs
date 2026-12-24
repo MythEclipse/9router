@@ -53,7 +53,7 @@ pub async fn store_error_log(request: Request) -> laravel::Result<Response> {
     Ok(Response::new(Json(json!({ "ok": true }))).with_status(201))
 }
 
-pub async fn tags() -> Json<Value> {
+pub async fn tags() -> laravel::Result<Json<Value>> {
     let mut tags = std::collections::BTreeSet::new();
     for entry in providers::all() {
         if let Some(list) = entry.get("tags").and_then(Value::as_array) {
@@ -62,7 +62,7 @@ pub async fn tags() -> Json<Value> {
             }
         }
     }
-    Json(json!({ "tags": tags.into_iter().collect::<Vec<_>>() }))
+    Ok(Json(json!({ "tags": tags.into_iter().collect::<Vec<_>>() })))
 }
 
 pub async fn export_backup() -> laravel::Result<Json<Value>> {
