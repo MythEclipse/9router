@@ -1,16 +1,18 @@
 use laravel::db;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::now_iso;
 
 pub struct UsageEntry<'a> {
     pub provider: &'a str,
     pub model: &'a str,
+    pub requested_model: Option<&'a str>,
     pub connection_id: Option<&'a str>,
     pub api_key: Option<&'a str>,
     pub endpoint: &'a str,
     pub prompt_tokens: i64,
     pub completion_tokens: i64,
+    pub cached_tokens: i64,
     pub cost: f64,
     pub status: &'a str,
     pub request_id: &'a str,
@@ -25,12 +27,27 @@ pub async fn record(entry: &UsageEntry<'_>) -> laravel::Result<()> {
     let tokens = json!({
         "prompt": entry.prompt_tokens,
         "completion": entry.completion_tokens,
+        "cached": entry.cached_tokens,
     })
     .to_string();
-    let cached = if entry.cached { 1 } else { 0 };
+    let cached = if entry.cached || entry.cached_tokens > 0 { 1 } else { 0 };
+    let meta_owned = if let Some(req_model) = entry.requested_model {
+        let mut obj = entry
+            .meta
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| json!({}));
+        if let Some(map) = obj.as_object_mut() {
+            map.insert("requestedModel".into(), json!(req_model));
+        }
+        Some(obj.to_string())
+    } else {
+        entry.meta.map(str::to_string)
+    };
+    let meta = meta_owned.as_deref();
 
     db::query!(
-        "INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, latencyMs, ttftMs, cached) VALUES ({timestamp}, {entry.provider}, {entry.model}, {entry.connection_id}, {entry.api_key}, {entry.endpoint}, {entry.prompt_tokens}, {entry.completion_tokens}, {entry.cost}, {entry.status}, {tokens}, {entry.meta}, {entry.request_id}, {entry.latency_ms}, {entry.ttft_ms}, {cached})"
+        "INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, latencyMs, ttftMs, cached) VALUES ({timestamp}, {entry.provider}, {entry.model}, {entry.connection_id}, {entry.api_key}, {entry.endpoint}, {entry.prompt_tokens}, {entry.completion_tokens}, {entry.cost}, {entry.status}, {tokens}, {meta}, {entry.request_id}, {entry.latency_ms}, {entry.ttft_ms}, {cached})"
     )
     .insert()
     .await?;
@@ -57,26 +74,53 @@ pub async fn recent(limit: i64) -> laravel::Result<Vec<serde_json::Value>> {
         let completion_tokens: i64 = row.try_get::<Option<i64>>("completionTokens")?.unwrap_or(0);
         let cost: f64 = row.try_get::<Option<f64>>("cost")?.unwrap_or(0.0);
         let status: Option<String> = row.try_get::<Option<String>>("status")?;
+        let tokens_raw: Option<String> = row.try_get::<Option<String>>("tokens")?;
+        let meta_raw: Option<String> = row.try_get::<Option<String>>("meta")?;
         let request_id: Option<String> = row.try_get::<Option<String>>("requestId")?;
         let latency_ms: Option<i64> = row.try_get::<Option<i64>>("latencyMs")?;
         let ttft_ms: Option<i64> = row.try_get::<Option<i64>>("ttftMs")?;
         let cached: i64 = row.try_get::<Option<i64>>("cached")?.unwrap_or(0);
+
+        let tokens_json = tokens_raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+        let cached_tokens = tokens_json
+            .as_ref()
+            .and_then(|t| {
+                t.get("cached")
+                    .or_else(|| t.get("cached_tokens"))
+                    .or_else(|| t.get("cache_read_input_tokens"))
+                    .and_then(Value::as_i64)
+            })
+            .unwrap_or(0);
+        let meta_json = meta_raw.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok());
+        let requested_model = meta_json
+            .as_ref()
+            .and_then(|m| {
+                m.get("requestedModel")
+                    .or_else(|| m.get("combo"))
+                    .and_then(Value::as_str)
+            })
+            .map(str::to_string);
+
         out.push(json!({
             "id": id,
             "timestamp": timestamp,
             "provider": provider,
             "model": model,
+            "requestedModel": requested_model,
             "connectionId": connection_id,
             "apiKey": api_key,
             "endpoint": endpoint,
             "promptTokens": prompt_tokens,
             "completionTokens": completion_tokens,
+            "cachedTokens": cached_tokens,
             "cost": cost,
             "status": status,
             "requestId": request_id,
             "latencyMs": latency_ms,
             "ttftMs": ttft_ms,
-            "cached": cached != 0,
+            "cached": cached != 0 || cached_tokens > 0,
         }));
     }
     Ok(out)

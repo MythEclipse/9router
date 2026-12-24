@@ -39,7 +39,19 @@ fn group_by<'a>(entries: &'a [Value], field: &str) -> std::collections::BTreeMap
 
 fn summarize(entries: &[&Value]) -> Value {
     let requests = entries.len() as i64;
-    let total_tokens: i64 = entries.iter().map(|e| tokens(e)).sum();
+    let prompt_tokens: i64 = entries
+        .iter()
+        .filter_map(|e| e.get("promptTokens").and_then(Value::as_i64))
+        .sum();
+    let completion_tokens: i64 = entries
+        .iter()
+        .filter_map(|e| e.get("completionTokens").and_then(Value::as_i64))
+        .sum();
+    let cached_tokens: i64 = entries
+        .iter()
+        .filter_map(|e| e.get("cachedTokens").and_then(Value::as_i64))
+        .sum();
+    let total_tokens = prompt_tokens + completion_tokens;
     let cost: f64 = entries
         .iter()
         .filter_map(|e| e.get("cost").and_then(Value::as_f64))
@@ -53,7 +65,16 @@ fn summarize(entries: &[&Value]) -> Value {
     } else {
         latencies.iter().sum::<i64>() / latencies.len() as i64
     };
-    json!({ "requests": requests, "tokens": total_tokens, "cost": cost, "avgLatencyMs": avg_latency })
+    json!({
+        "requests": requests,
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "cachedTokens": cached_tokens,
+        "tokens": total_tokens,
+        "totalTokens": total_tokens,
+        "cost": cost,
+        "avgLatencyMs": avg_latency,
+    })
 }
 
 /// Aggregated usage payload shared by the API and the Analytics dashboard page.
@@ -68,12 +89,21 @@ pub async fn stats_payload() -> laravel::Result<Value> {
         .map(|(key, list)| (key, summarize(&list)))
         .collect();
     let totals = usage::totals().await?;
+    let total_prompt = totals.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
+    let total_completion = totals.get("completionTokens").and_then(Value::as_i64).unwrap_or(0);
+    let total_cached: i64 = entries
+        .iter()
+        .filter_map(|e| e.get("cachedTokens").and_then(Value::as_i64))
+        .sum();
     let recent_requests: Vec<Value> = entries.iter().take(50).cloned().collect();
     Ok(json!({
         "totals": totals,
         "totalRequests": totals.get("requests").and_then(Value::as_i64).unwrap_or(0),
-        "totalInputTokens": totals.get("promptTokens").and_then(Value::as_i64).unwrap_or(0),
-        "totalOutputTokens": totals.get("completionTokens").and_then(Value::as_i64).unwrap_or(0),
+        "totalPromptTokens": total_prompt,
+        "totalInputTokens": total_prompt,
+        "totalOutputTokens": total_completion,
+        "totalCachedTokens": total_cached,
+        "totalTokens": total_prompt + total_completion,
         "totalCost": totals.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
         "byProvider": by_provider,
         "byModel": by_model,

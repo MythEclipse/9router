@@ -932,6 +932,20 @@ fn usage_from_openai(openai: &Value) -> (i64, i64) {
     (prompt, completion)
 }
 
+fn cached_tokens_from_openai(openai: &Value) -> i64 {
+    let Some(usage) = openai.get("usage") else {
+        return 0;
+    };
+    usage
+        .get("prompt_tokens_details")
+        .and_then(|d| d.get("cached_tokens"))
+        .or_else(|| usage.get("prompt_cache_hit_tokens"))
+        .or_else(|| usage.get("cache_read_input_tokens"))
+        .or_else(|| usage.get("cached_tokens"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
 fn extract_api_key(request: &Request) -> Option<String> {
     if let Some(auth) = request.header("authorization")
         && let Some(token) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))
@@ -1356,6 +1370,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     upstream: upstream.format,
                     client,
                     model: model_name.clone(),
+                    requested_model: model_str.clone(),
                     provider: target.provider_alias.clone(),
                     connection_id: upstream.connection_id.clone(),
                     api_key_id: api_key_id.clone(),
@@ -1454,11 +1469,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     let _ = usage::record(&usage::UsageEntry {
                         provider: &transform.provider,
                         model: &transform.model,
+                        requested_model: Some(&transform.requested_model),
                         connection_id: transform.connection_id.as_deref(),
                         api_key: transform.api_key_id.as_deref(),
                         endpoint: &transform.endpoint,
                         prompt_tokens: usage_prompt,
                         completion_tokens: usage_completion,
+                        cached_tokens: 0,
                         cost: 0.0,
                         status: "success",
                         request_id: &state.request_id,
@@ -1616,6 +1633,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 continue;
             }
             let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
+            let cached_tokens = cached_tokens_from_openai(&openai_equivalent);
             let request_id = uuid::Uuid::new_v4().to_string();
             let latency_ms = started.elapsed().as_millis() as i64;
             crate::services::console_log::push(format!(
@@ -1625,17 +1643,19 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let _ = usage::record(&usage::UsageEntry {
                 provider: &target.provider_alias,
                 model: &model_name,
+                requested_model: Some(&model_str),
                 connection_id: upstream.connection_id.as_deref(),
                 api_key: api_key_id.as_deref(),
                 endpoint: &endpoint,
                 prompt_tokens,
                 completion_tokens,
+                cached_tokens,
                 cost: 0.0,
                 status: "success",
                 request_id: &request_id,
                 latency_ms: Some(latency_ms),
                 ttft_ms: None,
-                cached: false,
+                cached: cached_tokens > 0,
                 meta: None,
             })
             .await;
@@ -1694,6 +1714,7 @@ struct StreamContext {
     upstream: UpstreamFormat,
     client: ClientFormat,
     model: String,
+    requested_model: String,
     provider: String,
     connection_id: Option<String>,
     api_key_id: Option<String>,
