@@ -1,5 +1,0 @@
-node_modules/
-package-lock.json
-.vite/
-coverage/
-vitest-results.json
