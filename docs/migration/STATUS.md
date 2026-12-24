@@ -153,8 +153,14 @@ TLS interception using per-host CA-signed certificates, injects `injectHeaders` 
 optionally accepts invalid upstream certs (`acceptInvalidUpstreamCerts`), and reports `running` in
 `GET /api/mitm`.
 
+Added: CLI launcher (`src/launcher.rs`, intercepted from `main.rs` before the framework):
+`--port`, `--host`, `--tray`, `--background`, `--launcher` flags; `--background` spawns
+`serve` detached with output appended to `storage/logs/server.log` and prints pid/URL; no
+arguments in an interactive terminal open a menu (start foreground/background, connect info,
+MITM cert status, tray status).
+
 Not done: system tray process,
-CLI commands for proxy mode, interactive launcher menu, deploy payload workflow wiring,
+CLI commands for proxy mode, deploy payload workflow wiring,
 hook-driven semver (`lefthook.yml` removed with the monorepo), `scripts/bump-version`.
 
 ## Phase 8 — Cutover and post-migration cleanup — not started

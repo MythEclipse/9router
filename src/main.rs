@@ -22,5 +22,8 @@ fn main() -> ExitCode {
     default_env("SERVER_PORT", "20128");
     default_env("SERVER_HOST", "0.0.0.0");
     default_env("APP_NAME", "9router");
+    if let Some(code) = app::launcher::run() {
+        return code;
+    }
     app::configure().run()
 }
