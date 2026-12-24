@@ -3,7 +3,7 @@
 ## Features
 - **OAuth**: add interactive OAuth authorize, callback, poll and refresh flows
 
-  `GET /api/oauth/{provider}` reports flow configuration from `<PROVIDER>_OAUTH_CLIENT_ID`, `CLIENT_SECRET`, `AUTHORIZE_URL` and `TOKEN_URL` (or body overrides). `POST /api/oauth/{provider}/authorize|start|login` stores state in `kv/oauthStates` and returns an authorize URL; `callback|exchange` swaps the code at the token endpoint and creates an oauth provider connection; `poll|status` reports state status; `refresh` renews access/refresh tokens and expiry for a stored connection.
+  `GET /api/oauth/{provider}` reports flow configuration from `<PROVIDER>_OAUTH_CLIENT_ID`, `CLIENT_SECRET`, `AUTHORIZE_URL` and `TOKEN_URL` (or body overrides). `POST /api/oauth/{provider}/authorize|start|login` stores state in `kv/oauthStates` and returns an authorize URL (with optional `scopes` and `redirectUri`); `callback|exchange` swaps the code at the token endpoint and creates an oauth provider connection (tokens omitted from the response); `poll|status` reports `pending`/`unknown`; `refresh` renews access/refresh tokens and expiry for a stored connection. Covered by `tests/oauth_flow.rs` using a mock token server.
 
 # v37.11.0 (2026-12-24) · 1 commit
 
