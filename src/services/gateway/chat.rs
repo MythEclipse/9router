@@ -22,12 +22,16 @@ enum UpstreamFormat {
     OpenAi,
     Claude,
     Gemini,
+    Vertex,
+    Ollama,
 }
 
 struct Target {
     provider_alias: String,
     provider_entry: Option<&'static Value>,
     model_id: String,
+    /// Model id sent upstream (`upstreamModelId` when the registry declares one).
+    upstream_model: String,
 }
 
 struct UpstreamAuth {
@@ -89,6 +93,7 @@ fn resolve_single(model: &str) -> Vec<Target> {
                 provider_alias: providers::alias_of(entry).to_string(),
                 provider_entry: Some(entry),
                 model_id: rest.to_string(),
+                upstream_model: providers::upstream_model_id(entry, rest),
             }];
         }
         // Unknown provider prefix: may be a custom/compatible provider connection.
@@ -96,6 +101,7 @@ fn resolve_single(model: &str) -> Vec<Target> {
             provider_alias: alias.to_string(),
             provider_entry: None,
             model_id: rest.to_string(),
+            upstream_model: rest.to_string(),
         }];
     }
 
@@ -111,6 +117,7 @@ fn resolve_single(model: &str) -> Vec<Target> {
                 provider_alias: alias.to_string(),
                 provider_entry: Some(entry),
                 model_id: model.to_string(),
+                upstream_model: providers::upstream_model_id(entry, model),
             }];
         }
     }
@@ -242,7 +249,9 @@ fn apply_registry_headers(headers: &mut HeaderMap, entry: &Value) {
 fn format_from_entry(entry: &Value) -> UpstreamFormat {
     match providers::format(entry) {
         "claude" => UpstreamFormat::Claude,
-        "gemini" | "vertex" => UpstreamFormat::Gemini,
+        "gemini" => UpstreamFormat::Gemini,
+        "vertex" => UpstreamFormat::Vertex,
+        "ollama" => UpstreamFormat::Ollama,
         _ => UpstreamFormat::OpenAi,
     }
 }
@@ -278,7 +287,109 @@ fn normalize_base_url(base: &str, format: UpstreamFormat, model: &str) -> String
                 format!("{trimmed}/{model}:generateContent")
             }
         }
+        // Vertex's URL carries project/location and is assembled in `build_upstream`.
+        UpstreamFormat::Vertex => trimmed.to_string(),
+        UpstreamFormat::Ollama => {
+            if trimmed.ends_with("/api/chat") || trimmed.ends_with("/api/generate") {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}/api/chat")
+            }
+        }
     }
+}
+
+/// Build the Vertex AI `generateContent` URL from the connection's project/location
+/// (or `VERTEX_PROJECT_ID` / `VERTEX_LOCATION`, location defaulting to `global`).
+fn vertex_url(base: &str, connection: Option<&Value>, model: &str) -> String {
+    let data = connection.and_then(|c| c.get("providerSpecificData"));
+    let project = data
+        .and_then(|d| d.get("projectId"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| std::env::var("VERTEX_PROJECT_ID").ok())
+        .unwrap_or_default();
+    let location = data
+        .and_then(|d| d.get("location"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| std::env::var("VERTEX_LOCATION").ok())
+        .unwrap_or_else(|| "global".into());
+    let trimmed = base.trim_end_matches('/');
+    let host = if trimmed.is_empty() || trimmed == "https://aiplatform.googleapis.com" {
+        if location == "global" {
+            "https://aiplatform.googleapis.com".to_string()
+        } else {
+            format!("https://{location}-aiplatform.googleapis.com")
+        }
+    } else {
+        trimmed.to_string()
+    };
+    format!("{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:generateContent")
+}
+
+/// Convert an Ollama `/api/chat` response into an OpenAI chat completion.
+fn ollama_to_openai_response(body: &Value, model: &str) -> Value {
+    let content = body
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let prompt = body.get("prompt_eval_count").and_then(Value::as_i64).unwrap_or(0);
+    let completion = body.get("eval_count").and_then(Value::as_i64).unwrap_or(0);
+    let done = body.get("done").and_then(Value::as_bool).unwrap_or(true);
+    json!({
+        "id": format!("chatcmpl-{}", uuid::Uuid::new_v4().simple()),
+        "object": "chat.completion",
+        "created": chrono::Utc::now().timestamp(),
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "message": { "role": "assistant", "content": content },
+            "finish_reason": if done { json!("stop") } else { Value::Null },
+        }],
+        "usage": {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": prompt + completion,
+        },
+    })
+}
+
+fn transform_ollama_payload(
+    ctx: &StreamContext,
+    payload: &Value,
+    state: &mut SseState,
+    usage_prompt: &mut i64,
+    usage_completion: &mut i64,
+) -> Vec<String> {
+    let content = payload
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let done = payload.get("done").and_then(Value::as_bool).unwrap_or(false);
+    if let Some(prompt) = payload.get("prompt_eval_count").and_then(Value::as_i64) {
+        *usage_prompt = prompt;
+    }
+    if let Some(completion) = payload.get("eval_count").and_then(Value::as_i64) {
+        *usage_completion = completion;
+    }
+    if content.is_empty() && !done {
+        return Vec::new();
+    }
+    let openai = json!({
+        "choices": [{
+            "index": 0,
+            "delta": if content.is_empty() { json!({}) } else { json!({ "content": content }) },
+            "finish_reason": if done { json!("stop") } else { Value::Null },
+        }],
+        "usage": {
+            "prompt_tokens": *usage_prompt,
+            "completion_tokens": *usage_completion,
+        },
+    });
+    transform_openai_payload(ctx, &openai, state, usage_prompt, usage_completion)
 }
 
 fn oauth_env(provider_id: &str, suffix: &str) -> Option<String> {
@@ -390,8 +501,12 @@ async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
         .or_else(|| entry.and_then(providers::base_url))
         .unwrap_or("");
 
-    let mut url = normalize_base_url(base, format, &target.model_id);
-    if format == UpstreamFormat::Gemini && stream {
+    let mut url = if format == UpstreamFormat::Vertex {
+        vertex_url(base, connection.as_ref(), &target.upstream_model)
+    } else {
+        normalize_base_url(base, format, &target.upstream_model)
+    };
+    if (format == UpstreamFormat::Gemini || format == UpstreamFormat::Vertex) && stream {
         url = url.replace(":generateContent", ":streamGenerateContent");
         url.push_str(if url.contains('?') { "&alt=sse" } else { "?alt=sse" });
     }
@@ -453,7 +568,7 @@ fn build_upstream_body(
         ClientFormat::Gemini => translator::gemini_request_to_openai(body, &target.model_id),
     };
     if let Some(map) = internal.as_object_mut() {
-        map.insert("model".into(), json!(target.model_id));
+        map.insert("model".into(), json!(target.upstream_model));
         if stream {
             map.insert("stream".into(), json!(true));
         }
@@ -463,9 +578,9 @@ fn build_upstream_body(
         }
     }
     match format {
-        UpstreamFormat::OpenAi => internal,
-        UpstreamFormat::Claude => translator::openai_to_claude_request(&internal, &target.model_id),
-        UpstreamFormat::Gemini => translator::openai_to_gemini_request(&internal),
+        UpstreamFormat::OpenAi | UpstreamFormat::Ollama => internal,
+        UpstreamFormat::Claude => translator::openai_to_claude_request(&internal, &target.upstream_model),
+        UpstreamFormat::Gemini | UpstreamFormat::Vertex => translator::openai_to_gemini_request(&internal),
     }
 }
 
@@ -473,7 +588,8 @@ fn response_to_client(format: UpstreamFormat, client: ClientFormat, value: Value
     let openai = match format {
         UpstreamFormat::OpenAi => value,
         UpstreamFormat::Claude => translator::claude_to_openai_response(&value, model),
-        UpstreamFormat::Gemini => translator::gemini_to_openai_response(&value, model),
+        UpstreamFormat::Gemini | UpstreamFormat::Vertex => translator::gemini_to_openai_response(&value, model),
+        UpstreamFormat::Ollama => ollama_to_openai_response(&value, model),
     };
     match client {
         ClientFormat::OpenAi => openai,
@@ -907,7 +1023,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         let openai_equivalent = match upstream.format {
             UpstreamFormat::OpenAi => upstream_json.clone(),
             UpstreamFormat::Claude => translator::claude_to_openai_response(&upstream_json, &model_name),
-            UpstreamFormat::Gemini => translator::gemini_to_openai_response(&upstream_json, &model_name),
+            UpstreamFormat::Gemini | UpstreamFormat::Vertex => {
+                translator::gemini_to_openai_response(&upstream_json, &model_name)
+            }
+            UpstreamFormat::Ollama => ollama_to_openai_response(&upstream_json, &model_name),
         };
         let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
         let request_id = uuid::Uuid::new_v4().to_string();
@@ -1048,6 +1167,13 @@ fn transform_line(
     if line.is_empty() {
         return Vec::new();
     }
+    // Ollama streams NDJSON (one JSON object per line, no `data:` prefix).
+    if ctx.upstream == UpstreamFormat::Ollama {
+        return match serde_json::from_str::<Value>(line) {
+            Ok(payload) => transform_ollama_payload(ctx, &payload, state, usage_prompt, usage_completion),
+            Err(_) => Vec::new(),
+        };
+    }
     if let Some(rest) = line.strip_prefix("data:") {
         let data = rest.trim();
         if data == "[DONE]" {
@@ -1059,7 +1185,10 @@ fn transform_line(
         return match ctx.upstream {
             UpstreamFormat::OpenAi => transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion),
             UpstreamFormat::Claude => transform_claude_payload(ctx, &payload, state, usage_prompt, usage_completion),
-            UpstreamFormat::Gemini => transform_gemini_payload(ctx, &payload, state, usage_prompt, usage_completion),
+            UpstreamFormat::Gemini | UpstreamFormat::Vertex => {
+                transform_gemini_payload(ctx, &payload, state, usage_prompt, usage_completion)
+            }
+            UpstreamFormat::Ollama => transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion),
         };
     }
     if ctx.upstream == ctx_client_format(ctx) && !line.starts_with("event:") && !line.starts_with(':') {
@@ -1683,7 +1812,7 @@ async fn passthrough_inner(request: Request, suffix: &str, track_video: bool) ->
         };
         let mut forward = body.clone();
         if let Some(map) = forward.as_object_mut() {
-            map.insert("model".into(), json!(target.model_id));
+            map.insert("model".into(), json!(target.upstream_model));
         }
         let proxy_client = match upstream.proxy.as_deref().and_then(|url| reqwest::Proxy::all(url).ok()) {
             Some(proxy) => reqwest::Client::builder().proxy(proxy).build().unwrap_or_default(),
@@ -1767,4 +1896,76 @@ fn truncate_tool_text(text: &str, max: usize) -> String {
         .count()
         .saturating_sub(head.chars().count() + tail.chars().count());
     format!("{head}\n...[RTK truncated {omitted} chars]...\n{tail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertex_url_uses_global_and_regional_hosts() {
+        let global_conn = json!({
+            "providerSpecificData": {
+                "projectId": "my-proj",
+                "location": "global"
+            }
+        });
+        assert_eq!(
+            vertex_url("https://aiplatform.googleapis.com", Some(&global_conn), "gemini-2.5-pro"),
+            "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/publishers/google/models/gemini-2.5-pro:generateContent"
+        );
+
+        let regional_conn = json!({
+            "providerSpecificData": {
+                "projectId": "my-proj",
+                "location": "us-central1"
+            }
+        });
+        assert_eq!(
+            vertex_url("", Some(&regional_conn), "gemini-2.5-flash"),
+            "https://us-central1-aiplatform.googleapis.com/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent"
+        );
+    }
+
+    #[test]
+    fn ollama_url_and_response_conversion() {
+        assert_eq!(
+            normalize_base_url("http://127.0.0.1:11434/", UpstreamFormat::Ollama, "llama3"),
+            "http://127.0.0.1:11434/api/chat"
+        );
+        assert_eq!(
+            normalize_base_url("http://127.0.0.1:11434/api/chat", UpstreamFormat::Ollama, "llama3"),
+            "http://127.0.0.1:11434/api/chat"
+        );
+
+        let converted = ollama_to_openai_response(
+            &json!({
+                "message": { "role": "assistant", "content": "hello" },
+                "done": true,
+                "prompt_eval_count": 7,
+                "eval_count": 3
+            }),
+            "llama3",
+        );
+        assert_eq!(converted["object"], "chat.completion");
+        assert_eq!(converted["model"], "llama3");
+        assert_eq!(converted["choices"][0]["message"]["content"], "hello");
+        assert_eq!(converted["choices"][0]["finish_reason"], "stop");
+        assert_eq!(converted["usage"]["prompt_tokens"], 7);
+        assert_eq!(converted["usage"]["completion_tokens"], 3);
+        assert_eq!(converted["usage"]["total_tokens"], 10);
+    }
+
+    #[test]
+    fn upstream_model_id_prefers_override() {
+        let entry = json!({
+            "models": [
+                { "id": "alias-a", "upstreamModelId": "real-model-a" },
+                { "id": "alias-b" }
+            ]
+        });
+        assert_eq!(providers::upstream_model_id(&entry, "alias-a"), "real-model-a");
+        assert_eq!(providers::upstream_model_id(&entry, "alias-b"), "alias-b");
+        assert_eq!(providers::upstream_model_id(&entry, "unknown"), "unknown");
+    }
 }

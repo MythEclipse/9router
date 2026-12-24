@@ -144,3 +144,14 @@ pub fn has_model(alias_or_id: &str, model_id: &str) -> bool {
         .iter()
         .any(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
 }
+
+/// The model id the upstream expects for a registry model: `upstreamModelId` when the
+/// entry declares one, otherwise the id the client asked for.
+pub fn upstream_model_id(entry: &Value, model_id: &str) -> String {
+    models(entry)
+        .iter()
+        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
+        .and_then(|model| model.get("upstreamModelId").and_then(Value::as_str))
+        .unwrap_or(model_id)
+        .to_string()
+}
