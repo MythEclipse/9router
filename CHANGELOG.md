@@ -3,7 +3,7 @@
 ## Features
 - **Launcher**: CLI launcher flags and interactive menu
 
-  New `src/launcher.rs` (wired from `src/main.rs` before `app::configure().run()`) handles `--port`, `--host`, `--tray`, `--background` and `--launcher` by spawning `serve` with those options; `--background` detaches the child with stdout/stderr appended to `storage/logs/server.log` and prints the pid and URL. Running with no arguments in a TTY opens an interactive menu (foreground/background server, `connect`, `mitm:status`, `tray`). Unit tests in the module cover flag parsing, empty-args menu and pass-through of framework commands. Files: `src/launcher.rs`, `src/lib.rs`, `src/main.rs`, `docs/migration/STATUS.md`.
+  New `src/launcher.rs` (wired from `src/main.rs` before `app::configure().run()`) handles `--port`, `--host`, `--tray`, `--background` and `--launcher` by spawning `serve` with those options; `--background` detaches the child with stdout/stderr appended to `storage/logs/server.log` and prints the pid and URL. Running with no arguments in a TTY opens an interactive menu (foreground/background server, `connect`, `mitm:status`, `tray`). The `parse` function returns an `Action` (`Menu`, `Serve { port, host, tray, background }`, or `PassThrough` for any other command such as `serve`/`migrate`); the menu loops until `0`/`q`/`quit` and runs choices as child processes, while non-TTY invocations fall through to the framework's default server start. Unit tests cover flag parsing, empty-args menu and pass-through of framework commands. Files: `src/launcher.rs` (251 lines), `src/lib.rs`, `src/main.rs`, `docs/migration/STATUS.md`.
 
 # v37.17.0 (2026-12-24) · 1 commit
 
