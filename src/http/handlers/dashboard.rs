@@ -69,6 +69,11 @@ pub async fn usage_page() -> laravel::Result<Page> {
     Ok(inertia::render("Usage", props! { totals, history }))
 }
 
+pub async fn mitm_page() -> laravel::Result<Page> {
+    let status = crate::services::mitm::status().await?;
+    Ok(inertia::render("Mitm", props! { status }))
+}
+
 pub async fn analytics_page() -> laravel::Result<Page> {
     let stats = crate::http::handlers::usage::stats_payload().await?;
     Ok(inertia::render(
@@ -142,7 +147,6 @@ resource_page!(
     backup_page => ("Backup", "/api/backup"),
     diagnostics_page => ("Diagnostics", "/api/usage/latency"),
     tray_page => ("Tray", "/api/config/tray"),
-    mitm_page => ("MITM", "/api/config/mitm"),
     skills_page => ("Skills", "/api/config/skills"),
     settings_history_page => ("Settings History", "/api/settings/history"),
     tags_page => ("Tags", "/api/tags"),
