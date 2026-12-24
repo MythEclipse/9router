@@ -1,3 +1,10 @@
+# v37.21.0 (2026-12-24) · 1 commit
+
+## Features
+- **Dashboard**: rich MITM page
+
+  `/mitm` renders a dedicated `Mitm` Inertia page from `mitm::status()` instead of the generic `Resource` viewer: proxy settings form (`enabled`, `port` → `POST /api/mitm`), running state and proxy URL, root CA details (subject, expiry, SHA-256 fingerprint), generate/delete CA, PEM download link and host certificate generation (`POST /api/mitm/cert/host`). Files: `src/http/handlers/dashboard.rs`, `resources/js/pages/Mitm.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+
 # v37.20.0 (2026-12-24) · 1 commit
 
 ## Features
