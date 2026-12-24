@@ -1,3 +1,10 @@
+# v37.24.0 (2026-12-24) · 1 commit
+
+## Features
+- **Tray**: tray status API and dashboard page
+
+  New `services::tray` module (autostart path per platform, status, Linux `.desktop` install/uninstall) shared by the `tray` console command and new `GET /api/config/tray`, `POST /api/config/tray/install`, `POST /api/config/tray/uninstall` endpoints (registered before the generic `/config/{group}` route). `/tray` now renders a `Tray` Inertia page showing platform, session tray mode (`TRAY_ENABLED`), autostart installed state and path, with install/remove buttons. Files: `src/services/tray.rs`, `src/http/handlers/tray.rs`, `src/routes/api.rs`, `src/console/router.rs`, `src/http/handlers/dashboard.rs`, `resources/js/pages/Tray.tsx`, `tests/tray.rs`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+
 # v37.23.0 (2026-12-24) · 1 commit
 
 ## Features
