@@ -1,0 +1,42 @@
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn dashboard_resource_pages_render(app: Application) {
+    let paths = [
+        "/analytics",
+        "/logs",
+        "/errors",
+        "/security",
+        "/access-events",
+        "/endpoints",
+        "/cli-tools",
+        "/translator",
+        "/media-providers",
+        "/plugins",
+        "/mcp",
+        "/memory",
+        "/oauth",
+        "/notifications",
+        "/cloud",
+        "/tunnel",
+        "/headroom",
+        "/pxpipe",
+        "/models",
+        "/pricing",
+        "/proxy-pools",
+        "/provider-nodes",
+        "/dashboard-jobs",
+        "/queue",
+        "/backup",
+        "/diagnostics",
+        "/tray",
+        "/mitm",
+        "/skills",
+        "/settings/history",
+        "/tags",
+    ];
+    for path in paths {
+        let response = app.get(path).await;
+        response.assert_ok().assert_see("Resource");
+    }
+}
