@@ -16,6 +16,47 @@ import Icon from "./Icon"
 const getPageInfo = (pathname) => {
 	if (!pathname) return { title: "", description: "", breadcrumbs: [] }
 
+	const standalonePages = {
+		"/security": { title: "Security", description: "Review security events", icon: "shield" },
+		"/access-events": { title: "Access Events", description: "Review dashboard access", icon: "history" },
+		"/diagnostics": {
+			title: "Diagnostics",
+			description: "Inspect latency and errors",
+			icon: "stethoscope",
+		},
+		"/oauth": { title: "OAuth", description: "Manage OAuth provider tokens", icon: "passkey" },
+		"/notifications": {
+			title: "Notifications",
+			description: "Manage notifications",
+			icon: "notifications",
+		},
+		"/cloud": { title: "Cloud", description: "Cloud synchronization status", icon: "cloud" },
+		"/tunnel": { title: "Tunnel", description: "Manage tunnel access", icon: "public" },
+		"/headroom": { title: "Headroom", description: "Manage Headroom", icon: "compress" },
+		"/pxpipe": { title: "Pxpipe", description: "Manage Pxpipe", icon: "image" },
+		"/tray": { title: "Tray", description: "Desktop tray and autostart", icon: "desktop_windows" },
+		"/pricing": { title: "Pricing", description: "View model pricing", icon: "sell" },
+		"/provider-nodes": {
+			title: "Provider Nodes",
+			description: "Inspect configured provider nodes",
+			icon: "account_tree",
+		},
+		"/dashboard-jobs": {
+			title: "Dashboard Jobs",
+			description: "Inspect scheduled dashboard jobs",
+			icon: "schedule",
+		},
+		"/queue": { title: "Queue", description: "Inspect queued work", icon: "queue" },
+		"/tags": { title: "Tags", description: "Manage tags", icon: "label" },
+		"/backup": { title: "Backup", description: "Export and restore data", icon: "backup" },
+		"/settings/history": {
+			title: "Settings History",
+			description: "Review settings changes",
+			icon: "manage_history",
+		},
+	}
+	if (standalonePages[pathname]) return { ...standalonePages[pathname], breadcrumbs: [] }
+
 	// Media provider detail: /dashboard/media-providers/[kind]/[id]
 	const mediaDetailMatch = pathname.match(/\/media-providers\/([^/]+)\/([^/]+)$/)
 	if (mediaDetailMatch) {

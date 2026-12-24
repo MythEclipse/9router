@@ -1067,3 +1067,779 @@ pub fn openai_models_to_gemini(data: &[Value]) -> Vec<Value> {
         })
         .collect()
 }
+
+const RESPONSES_API_ALLOWLIST: &[&str] = &[
+    "model",
+    "input",
+    "instructions",
+    "tools",
+    "tool_choice",
+    "stream",
+    "store",
+    "reasoning",
+    "service_tier",
+    "include",
+    "prompt_cache_key",
+    "client_metadata",
+    "text",
+    "parallel_tool_calls",
+];
+
+const CODEX_DEFAULT_INSTRUCTIONS: &str =
+    "You are Codex, based on GPT-5. You are running as a coding agent in the Codex CLI on a user's computer.";
+
+const ANTIGRAVITY_DEFAULT_SYSTEM: &str = "You are Antigravity Agent, a powerful agentic AI coding assistant designed by the Google engineering team.\n\
+You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.\n\
+The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.";
+
+/// OpenAI Chat Completions request -> OpenAI Responses API request (used by `codex` / `openai-responses`).
+pub fn openai_to_responses_request(body: &Value, target_model: &str, is_codex: bool) -> Value {
+    let mut out = if body.get("input").is_some() {
+        let mut cloned = body.clone();
+        if let Some(map) = cloned.as_object_mut() {
+            map.insert("model".into(), json!(target_model));
+            map.insert("stream".into(), json!(true));
+            map.insert("store".into(), json!(false));
+            map.remove("max_tokens");
+            map.remove("max_completion_tokens");
+        }
+        cloned
+    } else {
+        let mut input: Vec<Value> = Vec::new();
+        let mut instructions = String::new();
+        let mut has_instructions = false;
+
+        for msg in body
+            .get("messages")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            let role = msg.get("role").and_then(Value::as_str).unwrap_or("user");
+            match role {
+                "system" | "developer" => {
+                    let text = text_of_content(msg.get("content").unwrap_or(&Value::Null));
+                    if !has_instructions {
+                        instructions = text;
+                        has_instructions = true;
+                    } else if !text.is_empty() {
+                        input.push(json!({
+                            "type": "message",
+                            "role": "developer",
+                            "content": [{ "type": "input_text", "text": text }],
+                        }));
+                    }
+                }
+                "user" | "assistant" => {
+                    let content_type = if role == "user" { "input_text" } else { "output_text" };
+                    let content: Vec<Value> = match msg.get("content") {
+                        Some(Value::String(text)) => {
+                            if text.is_empty() {
+                                Vec::new()
+                            } else {
+                                vec![json!({ "type": content_type, "text": text })]
+                            }
+                        }
+                        Some(Value::Array(blocks)) => blocks
+                            .iter()
+                            .filter_map(|c| {
+                                let kind = c.get("type").and_then(Value::as_str).unwrap_or("");
+                                if kind == "text" || kind == "input_text" || kind == "output_text" {
+                                    Some(json!({
+                                        "type": content_type,
+                                        "text": c.get("text").and_then(Value::as_str).unwrap_or(""),
+                                    }))
+                                } else if kind == "image_url" {
+                                    let url = c
+                                        .get("image_url")
+                                        .and_then(|v| v.as_str().or_else(|| v.get("url").and_then(Value::as_str)))
+                                        .unwrap_or("");
+                                    let detail = c
+                                        .get("image_url")
+                                        .and_then(|v| v.get("detail"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("auto");
+                                    Some(json!({
+                                        "type": "input_image",
+                                        "image_url": url,
+                                        "detail": detail,
+                                    }))
+                                } else if kind == "input_image" {
+                                    Some(c.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    if !content.is_empty() {
+                        input.push(json!({
+                            "type": "message",
+                            "role": role,
+                            "content": content,
+                        }));
+                    }
+                    if role == "assistant"
+                        && let Some(tool_calls) = msg.get("tool_calls").and_then(Value::as_array)
+                    {
+                        for tc in tool_calls {
+                            let func = tc.get("function");
+                            let name = func.and_then(|f| f.get("name")).and_then(Value::as_str).unwrap_or("");
+                            if name.trim().is_empty() {
+                                continue;
+                            }
+                            let args = match func.and_then(|f| f.get("arguments")) {
+                                Some(Value::String(s)) => s.clone(),
+                                Some(v) => serde_json::to_string(v).unwrap_or_else(|_| "{}".to_string()),
+                                None => "{}".to_string(),
+                            };
+                            input.push(json!({
+                                "type": "function_call",
+                                "call_id": tc.get("id").and_then(Value::as_str).unwrap_or("call_0"),
+                                "name": name,
+                                "arguments": args,
+                            }));
+                        }
+                    }
+                }
+                "tool" => {
+                    let output = text_of_content(msg.get("content").unwrap_or(&Value::Null));
+                    input.push(json!({
+                        "type": "function_call_output",
+                        "call_id": msg.get("tool_call_id").and_then(Value::as_str).unwrap_or("call_0"),
+                        "output": output,
+                    }));
+                }
+                _ => {}
+            }
+        }
+
+        if is_codex && instructions.trim().is_empty() {
+            instructions = CODEX_DEFAULT_INSTRUCTIONS.to_string();
+        }
+
+        let mut map = Map::new();
+        map.insert("model".into(), json!(target_model));
+        map.insert("input".into(), Value::Array(input));
+        map.insert("stream".into(), json!(true));
+        map.insert("store".into(), json!(false));
+        if !instructions.is_empty() || is_codex {
+            map.insert("instructions".into(), json!(instructions));
+        }
+
+        if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+            let flat: Vec<Value> = tools
+                .iter()
+                .filter_map(|tool| {
+                    if tool.get("type").and_then(Value::as_str) == Some("function")
+                        && let Some(func) = tool.get("function")
+                    {
+                        let name = func.get("name").and_then(Value::as_str)?.trim();
+                        if name.is_empty() {
+                            return None;
+                        }
+                        let mut params = func
+                            .get("parameters")
+                            .cloned()
+                            .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+                        if let Some(pm) = params.as_object_mut()
+                            && pm.get("type").and_then(Value::as_str) == Some("object")
+                            && !pm.contains_key("properties")
+                        {
+                            pm.insert("properties".into(), json!({}));
+                        }
+                        let mut item = json!({
+                            "type": "function",
+                            "name": name,
+                            "description": func.get("description").and_then(Value::as_str).unwrap_or(""),
+                            "parameters": params,
+                        });
+                        if let Some(strict) = func.get("strict") {
+                            item["strict"] = strict.clone();
+                        }
+                        Some(item)
+                    } else {
+                        Some(tool.clone())
+                    }
+                })
+                .collect();
+            if !flat.is_empty() {
+                map.insert("tools".into(), Value::Array(flat));
+            }
+        }
+        if let Some(tc) = body.get("tool_choice") {
+            map.insert("tool_choice".into(), tc.clone());
+        }
+        if let Some(reasoning) = body.get("reasoning") {
+            map.insert("reasoning".into(), reasoning.clone());
+        } else if let Some(effort) = body.get("reasoning_effort").and_then(Value::as_str) {
+            map.insert("reasoning".into(), json!({ "effort": effort, "summary": "auto" }));
+        }
+        if let Some(rf) = body.get("response_format") {
+            match rf.get("type").and_then(Value::as_str) {
+                Some("json_object") => {
+                    map.insert("text".into(), json!({ "format": { "type": "json_object" } }));
+                }
+                Some("json_schema") => {
+                    if let Some(schema_obj) = rf.get("json_schema") {
+                        map.insert(
+                            "text".into(),
+                            json!({
+                                "format": {
+                                    "type": "json_schema",
+                                    "name": schema_obj.get("name").and_then(Value::as_str).unwrap_or("response"),
+                                    "schema": schema_obj.get("schema").cloned().unwrap_or_else(|| json!({})),
+                                    "strict": schema_obj.get("strict").cloned().unwrap_or(json!(true)),
+                                }
+                            }),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !is_codex {
+            if let Some(temp) = body.get("temperature") {
+                map.insert("temperature".into(), temp.clone());
+            }
+            if let Some(top_p) = body.get("top_p") {
+                map.insert("top_p".into(), top_p.clone());
+            }
+            if let Some(max_out) = body
+                .get("max_output_tokens")
+                .or_else(|| body.get("max_completion_tokens"))
+                .or_else(|| body.get("max_tokens"))
+            {
+                map.insert("max_output_tokens".into(), max_out.clone());
+            }
+        }
+        if let Some(st) = body.get("service_tier") {
+            map.insert("service_tier".into(), st.clone());
+        }
+        Value::Object(map)
+    };
+
+    if is_codex && let Some(map) = out.as_object_mut() {
+        map.retain(|k, _| RESPONSES_API_ALLOWLIST.contains(&k.as_str()));
+    }
+    out
+}
+
+/// Convert a non-streaming OpenAI Responses API JSON object into OpenAI chat completion format.
+pub fn responses_json_to_openai_response(body: &Value, model: &str) -> Value {
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    let mut tool_calls = Vec::new();
+    for item in body
+        .get("output")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+    {
+        match item.get("type").and_then(Value::as_str) {
+            Some("message") => {
+                for part in item
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                {
+                    if let Some(t) = part.get("text").and_then(Value::as_str) {
+                        text.push_str(t);
+                    }
+                }
+            }
+            Some("reasoning") => {
+                for s in item
+                    .get("summary")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                {
+                    if let Some(t) = s.get("text").and_then(Value::as_str) {
+                        reasoning.push_str(t);
+                    }
+                }
+            }
+            Some("function_call") => {
+                tool_calls.push(json!({
+                    "id": item.get("call_id").or_else(|| item.get("id")).and_then(Value::as_str).unwrap_or("call_0"),
+                    "type": "function",
+                    "function": {
+                        "name": item.get("name").and_then(Value::as_str).unwrap_or(""),
+                        "arguments": item.get("arguments").and_then(Value::as_str).unwrap_or("{}"),
+                    }
+                }));
+            }
+            _ => {}
+        }
+    }
+    let usage = body.get("usage").cloned().unwrap_or_else(|| json!({}));
+    let prompt_tokens = usage.get("input_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let completion_tokens = usage.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let mut message = Map::new();
+    message.insert("role".into(), json!("assistant"));
+    if text.is_empty() && !tool_calls.is_empty() {
+        message.insert("content".into(), Value::Null);
+    } else {
+        message.insert("content".into(), json!(text));
+    }
+    if !reasoning.is_empty() {
+        message.insert("reasoning_content".into(), json!(reasoning));
+    }
+    if !tool_calls.is_empty() {
+        message.insert("tool_calls".into(), Value::Array(tool_calls.clone()));
+    }
+    let finish_reason = if !tool_calls.is_empty() { "tool_calls" } else { "stop" };
+    json!({
+        "id": format!("chatcmpl-{}", body.get("id").and_then(Value::as_str).unwrap_or("resp")),
+        "object": "chat.completion",
+        "created": chrono::Utc::now().timestamp(),
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "message": Value::Object(message),
+            "finish_reason": finish_reason,
+        }],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+    })
+}
+
+#[derive(Default)]
+pub struct ResponsesStreamState {
+    pub tool_indices: std::collections::HashMap<String, usize>,
+    pub args_emitted: std::collections::HashSet<usize>,
+    pub next_tool_index: usize,
+    pub finish_sent: bool,
+    pub saw_tool_call: bool,
+}
+
+/// Convert one OpenAI Responses API SSE `data:` JSON payload into an OpenAI chunk `Value`.
+pub fn responses_sse_payload_to_openai_chunk(
+    payload: &Value,
+    model: &str,
+    state: &mut ResponsesStreamState,
+) -> Result<Option<Value>, String> {
+    let event_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
+    match event_type {
+        "response.output_text.delta" => {
+            let delta = payload.get("delta").and_then(Value::as_str).unwrap_or("");
+            if delta.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(json!({
+                "model": model,
+                "choices": [{ "index": 0, "delta": { "content": delta }, "finish_reason": null }],
+            })))
+        }
+        "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+            let delta = payload.get("delta").and_then(Value::as_str).unwrap_or("");
+            if delta.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(json!({
+                "model": model,
+                "choices": [{ "index": 0, "delta": { "reasoning_content": delta }, "finish_reason": null }],
+            })))
+        }
+        "response.output_item.added" => {
+            let Some(item) = payload.get("item") else {
+                return Ok(None);
+            };
+            let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+            if item_type != "function_call" && item_type != "custom_tool_call" {
+                return Ok(None);
+            }
+            let idx = state.next_tool_index;
+            state.next_tool_index += 1;
+            state.saw_tool_call = true;
+            if let Some(item_id) = item.get("id").and_then(Value::as_str) {
+                state.tool_indices.insert(item_id.to_string(), idx);
+            }
+            let call_id = item
+                .get("call_id")
+                .or_else(|| item.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("call_0");
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+            Ok(Some(json!({
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [{
+                            "index": idx,
+                            "id": call_id,
+                            "type": "function",
+                            "function": { "name": name, "arguments": "" }
+                        }]
+                    },
+                    "finish_reason": null,
+                }],
+            })))
+        }
+        "response.function_call_arguments.delta" | "response.custom_tool_call_input.delta" => {
+            let delta = payload.get("delta").and_then(Value::as_str).unwrap_or("");
+            if delta.is_empty() {
+                return Ok(None);
+            }
+            let idx = payload
+                .get("item_id")
+                .and_then(Value::as_str)
+                .and_then(|id| state.tool_indices.get(id).copied())
+                .unwrap_or_else(|| state.next_tool_index.saturating_sub(1));
+            state.args_emitted.insert(idx);
+            Ok(Some(json!({
+                "model": model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [{ "index": idx, "function": { "arguments": delta } }]
+                    },
+                    "finish_reason": null,
+                }],
+            })))
+        }
+        "response.output_item.done" => {
+            let Some(item) = payload.get("item") else {
+                return Ok(None);
+            };
+            let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+            if item_type != "function_call" && item_type != "custom_tool_call" {
+                return Ok(None);
+            }
+            let key = item
+                .get("id")
+                .or_else(|| payload.get("item_id"))
+                .and_then(Value::as_str);
+            let idx = key
+                .and_then(|id| state.tool_indices.get(id).copied())
+                .unwrap_or_else(|| state.next_tool_index.saturating_sub(1));
+            if let Some(full_args) = item.get("arguments").and_then(Value::as_str)
+                && !full_args.is_empty()
+                && !state.args_emitted.contains(&idx)
+            {
+                state.args_emitted.insert(idx);
+                return Ok(Some(json!({
+                    "model": model,
+                    "choices": [{
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{ "index": idx, "function": { "arguments": full_args } }]
+                        },
+                        "finish_reason": null,
+                    }],
+                })));
+            }
+            Ok(None)
+        }
+        "response.completed" | "response.done" => {
+            if state.finish_sent {
+                return Ok(None);
+            }
+            state.finish_sent = true;
+            let finish = if state.saw_tool_call { "tool_calls" } else { "stop" };
+            let mut chunk = json!({
+                "model": model,
+                "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }],
+            });
+            if let Some(u) = payload.get("response").and_then(|r| r.get("usage")) {
+                let prompt = u
+                    .get("input_tokens")
+                    .or_else(|| u.get("prompt_tokens"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let completion = u
+                    .get("output_tokens")
+                    .or_else(|| u.get("completion_tokens"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                chunk["usage"] = json!({
+                    "prompt_tokens": prompt,
+                    "completion_tokens": completion,
+                    "total_tokens": prompt + completion,
+                });
+            }
+            Ok(Some(chunk))
+        }
+        "error" | "response.failed" => {
+            let err_msg = payload
+                .get("error")
+                .or_else(|| payload.get("response").and_then(|r| r.get("error")))
+                .and_then(|e| e.get("message").and_then(Value::as_str).or_else(|| e.as_str()))
+                .unwrap_or("Responses API stream error");
+            Err(err_msg.to_string())
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Collect an OpenAI SSE or Responses API SSE stream into a single non-streaming OpenAI chat completion.
+pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_responses_sse: bool) -> Result<Value, String> {
+    let text = String::from_utf8_lossy(raw_bytes);
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut finish_reason: Option<String> = None;
+    let mut prompt_tokens = 0i64;
+    let mut completion_tokens = 0i64;
+    let mut tools: Vec<(String, String, String)> = Vec::new();
+    let mut resp_state = ResponsesStreamState::default();
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        let Some(rest) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = rest.trim();
+        if data.is_empty() || data == "[DONE]" {
+            continue;
+        }
+        let Ok(payload) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        if let Some(err) = payload.get("error") {
+            let msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| err.as_str())
+                .unwrap_or("Upstream SSE error");
+            return Err(msg.to_string());
+        }
+        let chunk = if is_responses_sse {
+            match responses_sse_payload_to_openai_chunk(&payload, model, &mut resp_state)? {
+                Some(c) => c,
+                None => continue,
+            }
+        } else {
+            payload
+        };
+
+        if let Some(u) = chunk.get("usage") {
+            if let Some(p) = u.get("prompt_tokens").and_then(Value::as_i64) {
+                prompt_tokens = p;
+            }
+            if let Some(c) = u.get("completion_tokens").and_then(Value::as_i64) {
+                completion_tokens = c;
+            }
+        }
+        if let Some(choice) = chunk.get("choices").and_then(Value::as_array).and_then(|a| a.first()) {
+            if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str) {
+                finish_reason = Some(fr.to_string());
+            }
+            if let Some(delta) = choice.get("delta") {
+                if let Some(c) = delta.get("content").and_then(Value::as_str) {
+                    content.push_str(c);
+                }
+                if let Some(r) = delta.get("reasoning_content").and_then(Value::as_str) {
+                    reasoning.push_str(r);
+                }
+                if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for tc in tcs {
+                        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        while tools.len() <= idx {
+                            tools.push((String::new(), String::new(), String::new()));
+                        }
+                        if let Some(id) = tc.get("id").and_then(Value::as_str)
+                            && !id.is_empty()
+                        {
+                            tools[idx].0 = id.to_string();
+                        }
+                        if let Some(func) = tc.get("function") {
+                            if let Some(name) = func.get("name").and_then(Value::as_str)
+                                && !name.is_empty()
+                            {
+                                tools[idx].1 = name.to_string();
+                            }
+                            if let Some(args) = func.get("arguments").and_then(Value::as_str) {
+                                tools[idx].2.push_str(args);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut message = Map::new();
+    message.insert("role".into(), json!("assistant"));
+    if content.is_empty() && !tools.is_empty() {
+        message.insert("content".into(), Value::Null);
+    } else {
+        message.insert("content".into(), json!(content));
+    }
+    if !reasoning.is_empty() {
+        message.insert("reasoning_content".into(), json!(reasoning));
+    }
+    if !tools.is_empty() {
+        let calls: Vec<Value> = tools
+            .into_iter()
+            .enumerate()
+            .map(|(i, (id, name, args))| {
+                json!({
+                    "id": if id.is_empty() { format!("call_{i}") } else { id },
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": if args.is_empty() { "{}" } else { &args },
+                    }
+                })
+            })
+            .collect();
+        message.insert("tool_calls".into(), Value::Array(calls));
+    }
+    let fr = finish_reason.unwrap_or_else(|| {
+        if message.contains_key("tool_calls") {
+            "tool_calls".to_string()
+        } else {
+            "stop".to_string()
+        }
+    });
+    Ok(json!({
+        "id": format!("chatcmpl-{}", uuid::Uuid::new_v4().simple()),
+        "object": "chat.completion",
+        "created": chrono::Utc::now().timestamp(),
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "message": Value::Object(message),
+            "finish_reason": fr,
+        }],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+    }))
+}
+
+/// OpenAI Chat Completions request -> Antigravity Cloud Code `v1internal` envelope.
+pub fn openai_to_antigravity_request(body: &Value, target_model: &str, connection: Option<&Value>) -> Value {
+    let mut gemini = openai_to_gemini_request(body);
+    let mut parts = gemini
+        .get("systemInstruction")
+        .and_then(|s| s.get("parts"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let has_ag = parts.iter().any(|p| {
+        p.get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.contains("You are Antigravity"))
+    });
+    if !has_ag {
+        parts.insert(0, json!({ "text": ANTIGRAVITY_DEFAULT_SYSTEM }));
+    }
+    gemini["systemInstruction"] = json!({ "role": "user", "parts": parts });
+
+    let session_seed = connection
+        .and_then(|c| c.get("id").or_else(|| c.get("email")).and_then(Value::as_str))
+        .unwrap_or("anonymous");
+    let project = connection
+        .and_then(|c| {
+            c.get("projectId").and_then(Value::as_str).or_else(|| {
+                c.get("providerSpecificData")
+                    .and_then(|d| d.get("projectId"))
+                    .and_then(Value::as_str)
+            })
+        })
+        .unwrap_or("rising-fact-p41fc");
+    let content_count = gemini.get("contents").and_then(Value::as_array).map_or(1, Vec::len);
+    let step = (content_count * 2).saturating_sub(1).max(1);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let request_id = format!(
+        "agent/{}/{now_ms}/{}/{step}",
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4()
+    );
+    gemini["sessionId"] = json!(format!("ag-{session_seed}"));
+
+    json!({
+        "project": project,
+        "model": target_model,
+        "userAgent": "antigravity",
+        "requestId": request_id,
+        "request": gemini,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openai_to_responses_codex_allowlist_and_tools() {
+        let body = json!({
+            "messages": [
+                { "role": "user", "content": "Hello" }
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "search",
+                    "description": "Search",
+                    "parameters": { "type": "object" }
+                }
+            }],
+            "temperature": 0.5,
+            "response_format": { "type": "json_object" }
+        });
+        let req = openai_to_responses_request(&body, "gpt-6-luna", true);
+        assert_eq!(req["model"], "gpt-6-luna");
+        assert_eq!(req["stream"], true);
+        assert_eq!(req["store"], false);
+        assert!(req.get("temperature").is_none());
+        assert!(req["instructions"].as_str().unwrap().contains("Codex"));
+        assert_eq!(req["tools"][0]["name"], "search");
+        assert!(req["tools"][0]["parameters"].get("properties").is_some());
+        assert_eq!(req["text"]["format"]["type"], "json_object");
+    }
+
+    #[test]
+    fn collect_responses_sse_stream() {
+        let raw = concat!(
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi \"}\n\n",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"there\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n",
+        );
+        let resp = collect_openai_sse_to_response(raw.as_bytes(), "cx/gpt-6-luna", true).unwrap();
+        assert_eq!(resp["choices"][0]["message"]["content"], "Hi there");
+        assert_eq!(resp["choices"][0]["finish_reason"], "stop");
+        assert_eq!(resp["usage"]["prompt_tokens"], 5);
+        assert_eq!(resp["usage"]["completion_tokens"], 2);
+    }
+
+    #[test]
+    fn collect_openai_sse_stream() {
+        let raw = concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"}}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let resp = collect_openai_sse_to_response(raw.as_bytes(), "cbai/deepseek-v4.1-flash", false).unwrap();
+        assert_eq!(resp["choices"][0]["message"]["content"], "OK");
+        assert_eq!(resp["usage"]["total_tokens"], 4);
+    }
+
+    #[test]
+    fn openai_to_antigravity_envelope_omits_request_type() {
+        let body = json!({
+            "messages": [{ "role": "user", "content": "Ping" }]
+        });
+        let conn = json!({ "id": "acc1", "projectId": "proj-123" });
+        let env = openai_to_antigravity_request(&body, "gemini-2.5-flash", Some(&conn));
+        assert_eq!(env["project"], "proj-123");
+        assert_eq!(env["userAgent"], "antigravity");
+        assert!(env.get("requestType").is_none());
+        assert!(
+            env["request"]["systemInstruction"]["parts"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("You are Antigravity")
+        );
+    }
+}

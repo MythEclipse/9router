@@ -1,13 +1,19 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::http::{Request, Response, Streamed};
 use laravel::prelude::*;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
+use crate::services::gateway::kiro;
+use crate::services::gateway::oauth_refresh;
 use crate::services::gateway::providers;
 use crate::services::gateway::translator;
-use crate::services::storage::{api_keys, combos, providers as provider_store, settings, usage};
+use crate::services::storage::{api_keys, combos, provider_nodes, providers as provider_store, settings, usage};
+
+static ROTATION_COUNTER: AtomicUsize = AtomicUsize::new(0);
+const MAX_ACCOUNTS_PER_TARGET: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ClientFormat {
@@ -17,14 +23,16 @@ pub enum ClientFormat {
     Gemini,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum UpstreamFormat {
     OpenAi,
     Claude,
     Gemini,
     Vertex,
+    Antigravity,
+    Kiro,
+    OpenAiResponses,
     Ollama,
-    Unsupported,
 }
 
 struct Target {
@@ -33,14 +41,23 @@ struct Target {
     model_id: String,
     /// Model id sent upstream (`upstreamModelId` when the registry declares one).
     upstream_model: String,
+    /// Custom `providerNodes` overrides when the alias is a user-defined node.
+    node_provider_id: Option<String>,
+    node_base_url: Option<String>,
+    node_format: Option<UpstreamFormat>,
+    node_headers: Option<Value>,
 }
 
 struct UpstreamAuth {
     headers: HeaderMap,
     url: String,
+    fallback_urls: Vec<String>,
     format: UpstreamFormat,
     connection_id: Option<String>,
+    connection: Option<Value>,
     proxy: Option<String>,
+    force_stream: bool,
+    provider_id: String,
 }
 
 fn strip_marker(model: &str) -> &str {
@@ -61,7 +78,7 @@ async fn resolve_candidates(model_str: &str) -> Vec<Target> {
                     .or_else(|| item.get("model").and_then(Value::as_str).map(str::to_string))
                     .or_else(|| item.get("id").and_then(Value::as_str).map(str::to_string));
                 if let Some(member) = member {
-                    let mut resolved = resolve_single(&member);
+                    let mut resolved = resolve_single(&member).await;
                     targets.append(&mut resolved);
                 }
             }
@@ -78,16 +95,16 @@ async fn resolve_candidates(model_str: &str) -> Vec<Target> {
             .and_then(|aliases| aliases.get(model))
             .and_then(Value::as_str)
     {
-        let resolved = resolve_single(mapped);
+        let resolved = resolve_single(mapped).await;
         if !resolved.is_empty() {
             return resolved;
         }
     }
 
-    resolve_single(model)
+    resolve_single(model).await
 }
 
-fn resolve_single(model: &str) -> Vec<Target> {
+async fn resolve_single(model: &str) -> Vec<Target> {
     if let Some((alias, rest)) = model.split_once('/') {
         if let Some(entry) = providers::find(alias) {
             return vec![Target {
@@ -95,6 +112,36 @@ fn resolve_single(model: &str) -> Vec<Target> {
                 provider_entry: Some(entry),
                 model_id: rest.to_string(),
                 upstream_model: providers::upstream_model_id(entry, rest),
+                node_provider_id: None,
+                node_base_url: None,
+                node_format: None,
+                node_headers: None,
+            }];
+        }
+        if let Ok(nodes) = provider_nodes::list().await
+            && let Some(node) = nodes.into_iter().find(|n| {
+                n.get("prefix").and_then(Value::as_str) == Some(alias)
+                    || n.get("id").and_then(Value::as_str) == Some(alias)
+            })
+        {
+            let node_type = node.get("type").and_then(Value::as_str).unwrap_or("");
+            let api_type = node.get("apiType").and_then(Value::as_str).unwrap_or("");
+            let node_format = if node_type == "anthropic-compatible" {
+                UpstreamFormat::Claude
+            } else if api_type == "responses" {
+                UpstreamFormat::OpenAiResponses
+            } else {
+                UpstreamFormat::OpenAi
+            };
+            return vec![Target {
+                provider_alias: alias.to_string(),
+                provider_entry: None,
+                model_id: rest.to_string(),
+                upstream_model: rest.to_string(),
+                node_provider_id: node.get("id").and_then(Value::as_str).map(str::to_string),
+                node_base_url: node.get("baseUrl").and_then(Value::as_str).map(str::to_string),
+                node_format: Some(node_format),
+                node_headers: node.get("customHeaders").cloned(),
             }];
         }
         // Unknown provider prefix: may be a custom/compatible provider connection.
@@ -103,11 +150,14 @@ fn resolve_single(model: &str) -> Vec<Target> {
             provider_entry: None,
             model_id: rest.to_string(),
             upstream_model: rest.to_string(),
+            node_provider_id: None,
+            node_base_url: None,
+            node_format: None,
+            node_headers: None,
         }];
     }
 
-    // Bare model id: find a registry provider that lists it, else treat the prefix as
-    // the provider alias when one exists with that id.
+    // Bare model id: find a registry provider that lists it.
     for entry in providers::all() {
         let alias = providers::alias_of(entry);
         if providers::models(entry)
@@ -119,18 +169,70 @@ fn resolve_single(model: &str) -> Vec<Target> {
                 provider_entry: Some(entry),
                 model_id: model.to_string(),
                 upstream_model: providers::upstream_model_id(entry, model),
+                node_provider_id: None,
+                node_base_url: None,
+                node_format: None,
+                node_headers: None,
             }];
         }
     }
     Vec::new()
 }
 
-async fn find_connection(provider_alias: &str, provider_id: &str) -> Option<Value> {
-    let mut connections = provider_store::list_by_provider(provider_id).await.ok()?;
-    if connections.is_empty() && provider_alias != provider_id {
-        connections = provider_store::list_by_provider(provider_alias).await.ok()?;
+fn is_connection_locked(conn: &Value, model_id: &str) -> bool {
+    let now = chrono::Utc::now();
+    let check_ts = |val: &Value| -> bool {
+        let parsed = if let Some(s) = val.as_str() {
+            chrono::DateTime::parse_from_rfc3339(s.trim())
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .ok()
+        } else if let Some(ms) = val.as_i64() {
+            let millis = if ms > 100_000_000_000 { ms } else { ms * 1000 };
+            chrono::DateTime::from_timestamp_millis(millis)
+        } else {
+            None
+        };
+        parsed.is_some_and(|at| at > now)
+    };
+    if let Some(rl) = conn.get("rateLimitedUntil")
+        && check_ts(rl)
+    {
+        return true;
     }
-    connections.into_iter().next()
+    let lock_key = format!("modelLock_{model_id}");
+    if let Some(ml) = conn.get(&lock_key)
+        && check_ts(ml)
+    {
+        return true;
+    }
+    false
+}
+
+async fn find_connections(provider_alias: &str, provider_id: &str, model_id: &str) -> Vec<Value> {
+    let mut connections = provider_store::list_by_provider(provider_id).await.unwrap_or_default();
+    if connections.is_empty() && provider_alias != provider_id {
+        connections = provider_store::list_by_provider(provider_alias)
+            .await
+            .unwrap_or_default();
+    }
+    if connections.len() <= 1 {
+        return connections;
+    }
+    let mut unlocked = Vec::new();
+    let mut locked = Vec::new();
+    for conn in connections {
+        if is_connection_locked(&conn, model_id) {
+            locked.push(conn);
+        } else {
+            unlocked.push(conn);
+        }
+    }
+    if !unlocked.is_empty() {
+        let start = ROTATION_COUNTER.fetch_add(1, Ordering::Relaxed) % unlocked.len();
+        unlocked.rotate_left(start);
+    }
+    unlocked.extend(locked);
+    unlocked
 }
 
 fn env_api_key(provider_id: &str) -> Option<String> {
@@ -170,18 +272,28 @@ fn connection_secret(connection: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-fn apply_auth(headers: &mut HeaderMap, entry: Option<&Value>, secret: &str, format: UpstreamFormat) {
+fn apply_auth(
+    headers: &mut HeaderMap,
+    entry: Option<&Value>,
+    secret: &str,
+    format: UpstreamFormat,
+    auth_type: Option<&str>,
+) {
     let transport = entry.and_then(|e| e.get("transport"));
     let auth = transport.and_then(|t| t.get("auth"));
 
     let mut applied = false;
     if let Some(auth) = auth {
-        let (node, key_kind) = if auth.get("apiKey").is_some() {
-            (auth.get("apiKey"), "apiKey")
+        let node = if auth_type == Some("oauth") {
+            auth.get("oauth").or_else(|| auth.get("apiKey")).or(Some(auth))
+        } else if auth_type == Some("apikey") {
+            auth.get("apiKey").or_else(|| auth.get("oauth")).or(Some(auth))
+        } else if auth.get("apiKey").is_some() {
+            auth.get("apiKey")
         } else if auth.get("oauth").is_some() {
-            (auth.get("oauth"), "oauth")
+            auth.get("oauth")
         } else {
-            (Some(auth), "")
+            Some(auth)
         };
         if let Some(node) = node {
             let header = node.get("header").and_then(Value::as_str);
@@ -200,7 +312,6 @@ fn apply_auth(headers: &mut HeaderMap, entry: Option<&Value>, secret: &str, form
                     applied = true;
                 }
             }
-            let _ = key_kind;
         }
     }
 
@@ -217,10 +328,16 @@ fn apply_auth(headers: &mut HeaderMap, entry: Option<&Value>, secret: &str, form
             HeaderValue::from_static("2023-06-01"),
         );
     }
-    if format == UpstreamFormat::Gemini {
+    if format == UpstreamFormat::Gemini && auth_type != Some("oauth") {
         headers.remove(reqwest::header::AUTHORIZATION);
         if let Ok(value) = HeaderValue::from_str(secret) {
             headers.insert(HeaderName::from_static("x-goog-api-key"), value);
+        }
+    }
+    if format == UpstreamFormat::Antigravity {
+        let bearer = format!("Bearer {secret}");
+        if let Ok(value) = HeaderValue::from_str(&bearer) {
+            headers.insert(reqwest::header::AUTHORIZATION, value);
         }
     }
 }
@@ -252,9 +369,10 @@ fn format_from_entry(entry: &Value) -> UpstreamFormat {
         "claude" => UpstreamFormat::Claude,
         "gemini" => UpstreamFormat::Gemini,
         "vertex" => UpstreamFormat::Vertex,
+        "antigravity" => UpstreamFormat::Antigravity,
+        "kiro" => UpstreamFormat::Kiro,
+        "openai-responses" => UpstreamFormat::OpenAiResponses,
         "ollama" => UpstreamFormat::Ollama,
-        "kiro" | "cursor" | "antigravity" | "commandcode" | "deepseek-web" | "gemini-web" | "kimi-web"
-        | "openai-responses" => UpstreamFormat::Unsupported,
         _ => UpstreamFormat::OpenAi,
     }
 }
@@ -316,8 +434,24 @@ fn normalize_base_url(base: &str, format: UpstreamFormat, model: &str) -> String
                 format!("{trimmed}/{model}:generateContent")
             }
         }
-        // Vertex's URL carries project/location and is assembled in `build_upstream`.
-        UpstreamFormat::Vertex | UpstreamFormat::Unsupported => trimmed.to_string(),
+        UpstreamFormat::OpenAiResponses => {
+            if trimmed.ends_with("/responses") {
+                trimmed.to_string()
+            } else if trimmed.ends_with("/v1") || trimmed.contains("/v1/") {
+                format!("{trimmed}/responses")
+            } else {
+                format!("{trimmed}/v1/responses")
+            }
+        }
+        UpstreamFormat::Antigravity => {
+            if trimmed.contains("/v1internal:") {
+                trimmed.to_string()
+            } else {
+                format!("{trimmed}/v1internal:generateContent")
+            }
+        }
+        // Vertex & Kiro URLs are assembled in `build_upstream_for_connection`.
+        UpstreamFormat::Vertex | UpstreamFormat::Kiro => trimmed.to_string(),
         UpstreamFormat::Ollama => {
             if trimmed.ends_with("/api/chat") || trimmed.ends_with("/api/generate") {
                 trimmed.to_string()
@@ -421,151 +555,109 @@ fn transform_ollama_payload(
     transform_openai_payload(ctx, &openai, state, usage_prompt, usage_completion)
 }
 
-fn oauth_env(provider_id: &str, suffix: &str) -> Option<String> {
-    let normalized: String = provider_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    std::env::var(format!("{normalized}_OAUTH_{suffix}"))
-        .ok()
-        .filter(|value| !value.trim().is_empty())
+fn apply_codebuddy_headers(headers: &mut HeaderMap, connection: Option<&Value>) {
+    let conv_id = uuid::Uuid::new_v4().to_string();
+    let req_id = uuid::Uuid::new_v4().simple().to_string();
+    let msg_id = uuid::Uuid::new_v4().simple().to_string();
+    let trace_id = uuid::Uuid::new_v4().simple().to_string();
+    let span_id = &uuid::Uuid::new_v4().simple().to_string()[..16];
+    let parent_id = &uuid::Uuid::new_v4().simple().to_string()[..16];
+
+    let set = |h: &mut HeaderMap, k: &'static str, v: &str| {
+        if let Ok(val) = HeaderValue::from_str(v) {
+            h.insert(HeaderName::from_static(k), val);
+        }
+    };
+    set(headers, "x-conversation-id", &conv_id);
+    set(headers, "x-conversation-request-id", &req_id);
+    set(headers, "x-root-request-id", &req_id);
+    set(headers, "x-conversation-message-id", &msg_id);
+    set(headers, "x-request-id", &msg_id);
+    set(headers, "traceparent", &format!("00-{trace_id}-{span_id}-01"));
+    set(headers, "b3", &format!("{trace_id}-{span_id}-1-{parent_id}"));
+    set(headers, "x-b3-traceid", &trace_id);
+    set(headers, "x-b3-spanid", span_id);
+    set(headers, "x-b3-parentspanid", parent_id);
+    set(headers, "x-b3-sampled", "1");
+    set(headers, "x-trace-id", &trace_id);
+    set(
+        headers,
+        "baggage",
+        &format!("codebuddy.session_id={conv_id},codebuddy.conversation_request_id={req_id}"),
+    );
+    let user_id = connection
+        .and_then(|c| c.get("providerSpecificData"))
+        .and_then(|d| d.get("userId").or_else(|| d.get("uid")))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    set(headers, "x-user-id", user_id);
 }
 
-/// Refresh an OAuth provider connection when it is expired (or `force` is set on 401).
-async fn refresh_oauth_connection(provider_id: &str, connection: &Value, force: bool) -> Option<Value> {
-    if connection.get("authType").and_then(Value::as_str) != Some("oauth") {
-        return None;
+fn prepare_codebuddy_body(body: &mut Value) {
+    let Some(map) = body.as_object_mut() else { return };
+    map.insert("stream".into(), json!(true));
+    map.entry("stream_options")
+        .or_insert_with(|| json!({ "include_usage": true }));
+    map.entry("temperature").or_insert_with(|| json!(1));
+    if !map.contains_key("max_tokens") && !map.contains_key("max_completion_tokens") {
+        map.insert("max_tokens".into(), json!(24000));
     }
-    let refresh_token = connection.get("refreshToken").and_then(Value::as_str)?;
-    if !force {
-        let expires_at = connection
-            .get("expiresAt")
-            .and_then(Value::as_str)
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok());
-        if let Some(expires) = expires_at
-            && expires.with_timezone(&chrono::Utc) > chrono::Utc::now() + chrono::Duration::seconds(60)
-        {
-            return None;
+    map.entry("cache_retention").or_insert_with(|| json!("long"));
+    map.remove("reasoning");
+
+    let mut has_leading_system = false;
+    let mut last_role = String::new();
+    if let Some(messages) = map.get_mut("messages").and_then(Value::as_array_mut) {
+        if let Some(first) = messages.first() {
+            has_leading_system = first.get("role").and_then(Value::as_str) == Some("system");
         }
-    }
-    let token_url = oauth_env(provider_id, "TOKEN_URL")?;
-    let client_id = oauth_env(provider_id, "CLIENT_ID")?;
-    let client_secret = oauth_env(provider_id, "CLIENT_SECRET").unwrap_or_default();
-    let response = reqwest::Client::new()
-        .post(&token_url)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-        ])
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let payload: Value = response.json().await.ok()?;
-    let access_token = payload.get("access_token").and_then(Value::as_str)?;
-    let mut update = json!({ "accessToken": access_token });
-    if let Some(map) = update.as_object_mut() {
-        if let Some(new_refresh) = payload.get("refresh_token").cloned() {
-            map.insert("refreshToken".into(), new_refresh);
+        for msg in messages.iter_mut() {
+            let role = msg.get("role").and_then(Value::as_str).unwrap_or("").to_string();
+            if role == "user"
+                && let Some(content) = msg.get("content").and_then(Value::as_str).map(str::to_string)
+            {
+                msg["content"] = json!([{ "type": "text", "text": content }]);
+            }
+            last_role = role;
         }
-        if let Some(secs) = payload.get("expires_in").and_then(Value::as_i64) {
-            map.insert(
-                "expiresAt".into(),
-                json!((chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()),
+        if !has_leading_system {
+            messages.insert(
+                0,
+                json!({ "role": "system", "content": "You are a helpful AI assistant." }),
             );
         }
     }
-    let connection_id = connection.get("id").and_then(Value::as_str)?;
-    crate::services::storage::providers::update(connection_id, &update)
-        .await
-        .ok()
-        .flatten()
+    let meta = json!({
+        "schemaVersion": 1,
+        "harnessVersion": "2.190.0",
+        "stepIndex": 0,
+        "contextWindowId": uuid::Uuid::new_v4().to_string(),
+        "agent": { "depth": 0 },
+    });
+    let mut extra_vars = json!({ "harnessMetadata": meta.to_string() });
+    if last_role == "user" {
+        extra_vars["initiator"] = json!("user");
+        extra_vars["interactionType"] = json!("prompt");
+    }
+    map.insert("extra_vars".into(), extra_vars);
 }
 
-async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
-    let entry = target.provider_entry;
-    let provider_id = entry
-        .map(providers::id_of)
-        .unwrap_or(target.provider_alias.as_str())
-        .to_string();
-    let mut connection = find_connection(&target.provider_alias, &provider_id).await;
-    if let Some(current) = &connection
-        && let Some(refreshed) = refresh_oauth_connection(&provider_id, current, false).await
-    {
-        connection = Some(refreshed);
-    }
-    let connection_id = connection
-        .as_ref()
-        .and_then(|c| c.get("id"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let secret = connection
-        .as_ref()
-        .and_then(connection_secret)
-        .or_else(|| env_api_key(&provider_id))?;
-
-    let format = entry.map(format_from_entry).unwrap_or(UpstreamFormat::OpenAi);
-    let base_override = connection
-        .as_ref()
-        .and_then(|c| {
-            c.get("baseUrl").and_then(Value::as_str).or_else(|| {
-                c.get("providerSpecificData")
-                    .and_then(|d| d.get("baseUrl"))
-                    .and_then(Value::as_str)
-            })
-        })
-        .map(str::to_string);
-    let base = base_override
-        .as_deref()
-        .or_else(|| entry.and_then(providers::base_url))
-        .unwrap_or("");
-
-    let mut url = if format == UpstreamFormat::Vertex {
-        vertex_url(base, connection.as_ref(), &target.upstream_model)
-    } else {
-        normalize_base_url(base, format, &target.upstream_model)
-    };
-    if (format == UpstreamFormat::Gemini || format == UpstreamFormat::Vertex) && stream {
-        url = url.replace(":generateContent", ":streamGenerateContent");
-        url.push_str(if url.contains('?') { "&alt=sse" } else { "?alt=sse" });
-    }
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        reqwest::header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    if let Some(entry) = entry {
-        apply_registry_headers(&mut headers, entry);
-    }
-    apply_auth(&mut headers, entry, &secret, format);
-
-    let mut proxy = connection
-        .as_ref()
+fn proxy_from_connection(connection: Option<&Value>) -> Option<String> {
+    connection
         .and_then(|c| c.get("proxyUrl").and_then(Value::as_str))
         .or_else(|| {
             connection
-                .as_ref()
                 .and_then(|c| c.get("providerSpecificData"))
                 .and_then(|d| d.get("proxyUrl"))
                 .and_then(Value::as_str)
         })
-        .map(str::to_string);
+        .map(str::to_string)
+}
+
+async fn resolve_proxy(connection: Option<&Value>) -> Option<String> {
+    let mut proxy = proxy_from_connection(connection);
     if proxy.is_none()
-        && let Some(pool_id) = connection
-            .as_ref()
-            .and_then(|c| c.get("proxyPoolId"))
-            .and_then(Value::as_str)
+        && let Some(pool_id) = connection.and_then(|c| c.get("proxyPoolId")).and_then(Value::as_str)
         && let Ok(Some(pool)) = crate::services::storage::proxy_pools::get(pool_id).await
     {
         proxy = pool
@@ -574,13 +666,189 @@ async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
             .and_then(Value::as_str)
             .map(str::to_string);
     }
+    proxy
+}
+
+async fn build_upstream_for_connection(
+    target: &Target,
+    initial_connection: Option<Value>,
+    client_stream: bool,
+) -> Option<UpstreamAuth> {
+    let entry = target.provider_entry;
+    let provider_id = target
+        .node_provider_id
+        .clone()
+        .or_else(|| entry.map(|e| providers::id_of(e).to_string()))
+        .unwrap_or_else(|| target.provider_alias.clone());
+    let format = target
+        .node_format
+        .or_else(|| entry.map(format_from_entry))
+        .unwrap_or(UpstreamFormat::OpenAi);
+    let force_stream = entry.is_some_and(providers::force_stream)
+        || matches!(format, UpstreamFormat::Kiro | UpstreamFormat::OpenAiResponses);
+    let upstream_stream = client_stream || force_stream;
+    let no_auth = entry.is_some_and(providers::no_auth);
+
+    let proxy = resolve_proxy(initial_connection.as_ref()).await;
+    let mut connection = initial_connection;
+    if let Some(current) = &connection
+        && let Some(refreshed) =
+            oauth_refresh::refresh_if_needed(&provider_id, entry, current, false, proxy.as_deref()).await
+    {
+        connection = Some(refreshed);
+    }
+
+    let connection_id = connection
+        .as_ref()
+        .and_then(|c| c.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let auth_type = connection
+        .as_ref()
+        .and_then(|c| c.get("authType"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let secret = connection
+        .as_ref()
+        .and_then(connection_secret)
+        .or_else(|| env_api_key(&provider_id))
+        .or_else(|| if no_auth { Some(String::new()) } else { None })?;
+
+    let base_override = target.node_base_url.clone().or_else(|| {
+        connection
+            .as_ref()
+            .and_then(|c| {
+                c.get("baseUrl").and_then(Value::as_str).or_else(|| {
+                    c.get("providerSpecificData")
+                        .and_then(|d| d.get("baseUrl"))
+                        .and_then(Value::as_str)
+                })
+            })
+            .map(str::to_string)
+    });
+    let base = base_override
+        .as_deref()
+        .or_else(|| entry.and_then(providers::base_url))
+        .unwrap_or("");
+
+    let (url, fallback_urls) = match format {
+        UpstreamFormat::Kiro => {
+            let dummy = json!({});
+            let mut urls = kiro::ordered_kiro_urls(connection.as_ref().unwrap_or(&dummy));
+            let first = urls.remove(0);
+            (first, urls)
+        }
+        UpstreamFormat::Vertex => {
+            let mut u = vertex_url(base, connection.as_ref(), &target.upstream_model);
+            if upstream_stream {
+                u = u.replace(":generateContent", ":streamGenerateContent");
+                u.push_str(if u.contains('?') { "&alt=sse" } else { "?alt=sse" });
+            }
+            (u, Vec::new())
+        }
+        UpstreamFormat::Antigravity => {
+            let trimmed = base.trim_end_matches('/');
+            let action = if upstream_stream {
+                "streamGenerateContent?alt=sse"
+            } else {
+                "generateContent"
+            };
+            (format!("{trimmed}/v1internal:{action}"), Vec::new())
+        }
+        UpstreamFormat::Gemini => {
+            let mut u = normalize_base_url(base, format, &target.upstream_model);
+            if upstream_stream {
+                u = u.replace(":generateContent", ":streamGenerateContent");
+                u.push_str(if u.contains('?') { "&alt=sse" } else { "?alt=sse" });
+            }
+            (u, Vec::new())
+        }
+        _ => (normalize_base_url(base, format, &target.upstream_model), Vec::new()),
+    };
+
+    let headers = if format == UpstreamFormat::Kiro {
+        let dummy = json!({});
+        kiro::build_kiro_headers(connection.as_ref().unwrap_or(&dummy), &secret, &url)
+    } else {
+        let mut h = HeaderMap::new();
+        h.insert(
+            reqwest::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        if let Some(entry) = entry {
+            apply_registry_headers(&mut h, entry);
+        }
+        if let Some(Value::Object(custom)) = &target.node_headers {
+            for (k, v) in custom {
+                if let (Some(vs), Ok(hn), Ok(hv)) = (
+                    v.as_str(),
+                    HeaderName::from_bytes(k.as_bytes()),
+                    v.as_str()
+                        .map(HeaderValue::from_str)
+                        .unwrap_or(Ok(HeaderValue::from_static(""))),
+                ) {
+                    h.insert(hn, hv);
+                    let _ = vs;
+                }
+            }
+        }
+        if !secret.is_empty() {
+            apply_auth(&mut h, entry, &secret, format, auth_type.as_deref());
+        }
+        if provider_id == "codebuddy-intl" || provider_id == "codebuddy-cn" {
+            apply_codebuddy_headers(&mut h, connection.as_ref());
+        }
+        if provider_id == "codex" {
+            let session_id = connection_id.as_deref().unwrap_or("default");
+            if let Ok(v) = HeaderValue::from_str(session_id) {
+                h.insert(HeaderName::from_static("session_id"), v);
+            }
+            if !h.contains_key("originator") {
+                h.insert(
+                    HeaderName::from_static("originator"),
+                    HeaderValue::from_static("codex_cli_rs"),
+                );
+            }
+            if let Some(acct) = connection.as_ref().and_then(|c| {
+                let psd = c.get("providerSpecificData")?;
+                psd.get("workspaceId")
+                    .or_else(|| psd.get("chatgptAccountId"))
+                    .or_else(|| psd.get("accountId"))
+                    .and_then(Value::as_str)
+            }) && !acct.is_empty()
+                && let Ok(v) = HeaderValue::from_str(acct)
+            {
+                h.insert(HeaderName::from_static("chatgpt-account-id"), v);
+            }
+        }
+        if format == UpstreamFormat::Antigravity && upstream_stream {
+            h.insert(reqwest::header::ACCEPT, HeaderValue::from_static("text/event-stream"));
+        }
+        h
+    };
+
     Some(UpstreamAuth {
         headers,
         url,
+        fallback_urls,
         format,
         connection_id,
+        connection,
         proxy,
+        force_stream,
+        provider_id,
     })
+}
+
+async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
+    let provider_id = target
+        .node_provider_id
+        .clone()
+        .or_else(|| target.provider_entry.map(|e| providers::id_of(e).to_string()))
+        .unwrap_or_else(|| target.provider_alias.clone());
+    let connections = find_connections(&target.provider_alias, &provider_id, &target.model_id).await;
+    let first = connections.into_iter().next();
+    build_upstream_for_connection(target, first, stream).await
 }
 
 fn build_upstream_body(
@@ -589,6 +857,8 @@ fn build_upstream_body(
     body: &Value,
     target: &Target,
     stream: bool,
+    connection: Option<&Value>,
+    provider_id: &str,
 ) -> Value {
     let mut internal = match client {
         ClientFormat::OpenAi => body.clone(),
@@ -607,7 +877,7 @@ fn build_upstream_body(
         }
     }
     match format {
-        UpstreamFormat::OpenAi | UpstreamFormat::Ollama | UpstreamFormat::Unsupported => {
+        UpstreamFormat::OpenAi | UpstreamFormat::Ollama => {
             if let Some(map) = internal.as_object_mut()
                 && target
                     .provider_entry
@@ -620,20 +890,27 @@ fn build_upstream_body(
                 map.remove("metadata");
                 map.remove("user");
             }
+            if provider_id == "codebuddy-intl" || provider_id == "codebuddy-cn" {
+                prepare_codebuddy_body(&mut internal);
+            }
             internal
         }
         UpstreamFormat::Claude => translator::openai_to_claude_request(&internal, &target.upstream_model),
         UpstreamFormat::Gemini | UpstreamFormat::Vertex => translator::openai_to_gemini_request(&internal),
+        UpstreamFormat::Antigravity => {
+            translator::openai_to_antigravity_request(&internal, &target.upstream_model, connection)
+        }
+        UpstreamFormat::Kiro => {
+            let dummy = json!({});
+            kiro::openai_to_kiro_request(&internal, &target.upstream_model, connection.unwrap_or(&dummy))
+        }
+        UpstreamFormat::OpenAiResponses => {
+            translator::openai_to_responses_request(&internal, &target.upstream_model, provider_id == "codex")
+        }
     }
 }
 
-fn response_to_client(format: UpstreamFormat, client: ClientFormat, value: Value, model: &str) -> Value {
-    let openai = match format {
-        UpstreamFormat::OpenAi | UpstreamFormat::Unsupported => value,
-        UpstreamFormat::Claude => translator::claude_to_openai_response(&value, model),
-        UpstreamFormat::Gemini | UpstreamFormat::Vertex => translator::gemini_to_openai_response(&value, model),
-        UpstreamFormat::Ollama => ollama_to_openai_response(&value, model),
-    };
+fn openai_to_client_response(client: ClientFormat, openai: Value, model: &str) -> Value {
     match client {
         ClientFormat::OpenAi => openai,
         ClientFormat::Claude => translator::openai_response_to_claude(&openai, model),
@@ -916,254 +1193,471 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
     let total_targets = targets.len();
     for (target_idx, target) in targets.into_iter().enumerate() {
         let has_more_targets = target_idx + 1 < total_targets;
-        if target.provider_entry.map(format_from_entry) == Some(UpstreamFormat::Unsupported) {
-            let reason = format!(
-                "Skipping unsupported upstream format for {}/{}",
-                target.provider_alias, target.model_id
+        let provider_id = target
+            .node_provider_id
+            .clone()
+            .or_else(|| target.provider_entry.map(|e| providers::id_of(e).to_string()))
+            .unwrap_or_else(|| target.provider_alias.clone());
+        let raw_connections = find_connections(&target.provider_alias, &provider_id, &target.model_id).await;
+        let candidate_connections: Vec<Option<Value>> = if raw_connections.is_empty() {
+            vec![None]
+        } else {
+            raw_connections
+                .into_iter()
+                .take(MAX_ACCOUNTS_PER_TARGET)
+                .map(Some)
+                .collect()
+        };
+        let total_accounts = candidate_connections.len();
+
+        for (acct_idx, conn_opt) in candidate_connections.into_iter().enumerate() {
+            let has_more_accounts = acct_idx + 1 < total_accounts;
+            let Some(mut upstream) = build_upstream_for_connection(&target, conn_opt, stream).await else {
+                last_error = Some(format!("No credentials for provider {}", target.provider_alias));
+                continue;
+            };
+            let upstream_stream = stream || upstream.force_stream;
+            let mut upstream_body = build_upstream_body(
+                upstream.format,
+                client,
+                &body,
+                &target,
+                upstream_stream,
+                upstream.connection.as_ref(),
+                &upstream.provider_id,
             );
-            crate::services::console_log::push(format!("[WARN] {reason}"));
-            last_error = Some(reason);
-            continue;
-        }
-        let Some(mut upstream) = build_upstream(&target, stream).await else {
-            last_error = Some(format!("No credentials for provider {}", target.provider_alias));
-            continue;
-        };
-        let mut upstream_body = build_upstream_body(upstream.format, client, &body, &target, stream);
-        let client_http = match upstream.proxy.as_deref().and_then(|url| reqwest::Proxy::all(url).ok()) {
-            Some(proxy) => reqwest::Client::builder().proxy(proxy).build().unwrap_or_default(),
-            None => reqwest::Client::new(),
-        };
-        let mut attempt = 0u8;
-        let response = loop {
-            let request_builder = client_http
-                .post(&upstream.url)
-                .headers(upstream.headers.clone())
-                .json(&upstream_body);
-            match request_builder.send().await {
-                Ok(response) => {
-                    let status = response.status();
-                    if status.as_u16() == 401 && attempt < MAX_UPSTREAM_RETRIES {
-                        let provider_id = target
-                            .provider_entry
-                            .map(providers::id_of)
-                            .unwrap_or(target.provider_alias.as_str())
-                            .to_string();
-                        if let Some(connection) = find_connection(&target.provider_alias, &provider_id).await
-                            && let Some(refreshed) = refresh_oauth_connection(&provider_id, &connection, true).await
-                            && let Some(rebuilt) = build_upstream(&target, stream).await
-                        {
-                            upstream = rebuilt;
-                            upstream_body = build_upstream_body(upstream.format, client, &body, &target, stream);
-                            let _ = refreshed;
-                            attempt += 1;
+            let client_http = match upstream.proxy.as_deref().and_then(|url| reqwest::Proxy::all(url).ok()) {
+                Some(proxy) => reqwest::Client::builder().proxy(proxy).build().unwrap_or_default(),
+                None => reqwest::Client::new(),
+            };
+
+            let mut urls = vec![upstream.url.clone()];
+            urls.extend(upstream.fallback_urls.clone());
+            let mut selected_response: Option<reqwest::Response> = None;
+
+            for url_candidate in urls {
+                let mut req_headers = upstream.headers.clone();
+                if upstream.format == UpstreamFormat::Kiro
+                    && let Some(conn) = upstream.connection.as_ref()
+                    && let Some(secret) = connection_secret(conn)
+                {
+                    req_headers = kiro::build_kiro_headers(conn, &secret, &url_candidate);
+                }
+                let mut attempt = 0u8;
+                let mut url_response: Option<reqwest::Response> = None;
+                let mut fallback_next_url = false;
+                while attempt <= MAX_UPSTREAM_RETRIES {
+                    match client_http
+                        .post(&url_candidate)
+                        .headers(req_headers.clone())
+                        .json(&upstream_body)
+                        .send()
+                        .await
+                    {
+                        Ok(resp) => {
+                            let st = resp.status();
+                            if st.as_u16() == 401
+                                && attempt == 0
+                                && let Some(current_conn) = upstream.connection.clone()
+                                && let Some(refreshed) = oauth_refresh::refresh_if_needed(
+                                    &upstream.provider_id,
+                                    target.provider_entry,
+                                    &current_conn,
+                                    true,
+                                    upstream.proxy.as_deref(),
+                                )
+                                .await
+                                && let Some(rebuilt) =
+                                    build_upstream_for_connection(&target, Some(refreshed), stream).await
+                            {
+                                upstream = rebuilt;
+                                req_headers = upstream.headers.clone();
+                                upstream_body = build_upstream_body(
+                                    upstream.format,
+                                    client,
+                                    &body,
+                                    &target,
+                                    upstream_stream,
+                                    upstream.connection.as_ref(),
+                                    &upstream.provider_id,
+                                );
+                                attempt += 1;
+                                continue;
+                            }
+                            if upstream.format == UpstreamFormat::Kiro
+                                && matches!(st.as_u16(), 401 | 403 | 404)
+                                && !upstream.fallback_urls.is_empty()
+                            {
+                                url_response = Some(resp);
+                                fallback_next_url = true;
+                                break;
+                            }
+                            url_response = Some(resp);
+                            break;
+                        }
+                        Err(err) => {
+                            if attempt < MAX_UPSTREAM_RETRIES {
+                                attempt += 1;
+                                tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
+                                continue;
+                            }
+                            last_error = Some(format!("Upstream request failed: {err}"));
+                            break;
+                        }
+                    }
+                }
+                if fallback_next_url {
+                    selected_response = url_response;
+                    continue;
+                }
+                if url_response.is_some() {
+                    selected_response = url_response;
+                    break;
+                }
+            }
+
+            let Some(response) = selected_response else {
+                continue;
+            };
+            let status = response.status();
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !status.is_success() {
+                let text = response.text().await.unwrap_or_default();
+                crate::services::console_log::push(format!(
+                    "[WARN] ✗ {status} {}/{}",
+                    target.provider_alias, target.model_id
+                ));
+                if status.is_client_error() && status.as_u16() != 429 && !has_more_accounts && !has_more_targets {
+                    return Ok(error_response(client, status.as_u16(), &text));
+                }
+                last_error = Some(format!("Upstream returned {status}: {text}"));
+                continue;
+            }
+
+            let model_name = format!("{}/{}", target.provider_alias, target.model_id);
+            let api_key_id = key_record
+                .as_ref()
+                .and_then(|k| k.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let est_prompt_tokens = (serde_json::to_string(&body).map(|s| s.len()).unwrap_or(0) / 4) as i64;
+
+            if stream {
+                let transform = StreamContext {
+                    upstream: upstream.format,
+                    client,
+                    model: model_name.clone(),
+                    provider: target.provider_alias.clone(),
+                    connection_id: upstream.connection_id.clone(),
+                    api_key_id: api_key_id.clone(),
+                    endpoint: endpoint.clone(),
+                    started,
+                };
+                let bytes_stream = response.bytes_stream();
+                let streamed = Streamed::channel(move |sender| async move {
+                    use futures::StreamExt;
+                    let mut state = SseState::new();
+                    let mut upstream_stream = bytes_stream;
+                    let mut usage_prompt = 0i64;
+                    let mut usage_completion = 0i64;
+
+                    if transform.upstream == UpstreamFormat::Kiro {
+                        let mut kiro_state = kiro::KiroStreamState::new(&transform.model, est_prompt_tokens);
+                        while let Some(chunk) = upstream_stream.next().await {
+                            let Ok(chunk) = chunk else { break };
+                            if let Ok(chunks) = kiro_state.process_bytes(&chunk) {
+                                for openai_chunk in chunks {
+                                    let out = transform_openai_payload(
+                                        &transform,
+                                        &openai_chunk,
+                                        &mut state,
+                                        &mut usage_prompt,
+                                        &mut usage_completion,
+                                    );
+                                    for frame in out {
+                                        sender.send(frame).await?;
+                                    }
+                                }
+                            }
+                        }
+                        if let Ok(chunks) = kiro_state.finish_chunks() {
+                            for openai_chunk in chunks {
+                                let out = transform_openai_payload(
+                                    &transform,
+                                    &openai_chunk,
+                                    &mut state,
+                                    &mut usage_prompt,
+                                    &mut usage_completion,
+                                );
+                                for frame in out {
+                                    sender.send(frame).await?;
+                                }
+                            }
+                        }
+                        usage_prompt = kiro_state.prompt_tokens;
+                        usage_completion = kiro_state.completion_tokens;
+                    } else {
+                        let mut buffer = String::new();
+                        let mut resp_state = translator::ResponsesStreamState::default();
+                        while let Some(chunk) = upstream_stream.next().await {
+                            let Ok(chunk) = chunk else { break };
+                            buffer.push_str(&String::from_utf8_lossy(&chunk));
+                            while let Some(index) = buffer.find('\n') {
+                                let line = buffer[..index].trim_end_matches('\r').to_string();
+                                buffer.drain(..=index);
+                                let out = transform_line_with_state(
+                                    &transform,
+                                    &line,
+                                    &mut state,
+                                    &mut resp_state,
+                                    &mut usage_prompt,
+                                    &mut usage_completion,
+                                );
+                                for frame in out {
+                                    sender.send(frame).await?;
+                                }
+                            }
+                        }
+                        if !buffer.is_empty() {
+                            let line = buffer.trim_end_matches('\r').to_string();
+                            let out = transform_line_with_state(
+                                &transform,
+                                &line,
+                                &mut state,
+                                &mut resp_state,
+                                &mut usage_prompt,
+                                &mut usage_completion,
+                            );
+                            for frame in out {
+                                sender.send(frame).await?;
+                            }
+                        }
+                    }
+                    let tail = finish_stream(&transform, &mut state, usage_prompt, usage_completion);
+                    for frame in tail {
+                        sender.send(frame).await?;
+                    }
+                    let latency_ms = transform.started.elapsed().as_millis() as i64;
+                    crate::services::console_log::push(format!(
+                        "[INFO] ✓ DONE {latency_ms}ms · {}/{} · IN {usage_prompt} · OUT {usage_completion}",
+                        transform.provider, transform.model
+                    ));
+                    let _ = usage::record(&usage::UsageEntry {
+                        provider: &transform.provider,
+                        model: &transform.model,
+                        connection_id: transform.connection_id.as_deref(),
+                        api_key: transform.api_key_id.as_deref(),
+                        endpoint: &transform.endpoint,
+                        prompt_tokens: usage_prompt,
+                        completion_tokens: usage_completion,
+                        cost: 0.0,
+                        status: "success",
+                        request_id: &state.request_id,
+                        latency_ms: Some(latency_ms),
+                        ttft_ms: state.ttft_ms,
+                        cached: false,
+                        meta: None,
+                    })
+                    .await;
+                    if let Some(key_id) = &transform.api_key_id {
+                        let _ = api_keys::add_usage(key_id, usage_prompt + usage_completion, 1).await;
+                    }
+                    Ok(())
+                });
+                return Ok(Response::new(
+                    streamed
+                        .content_type("text/event-stream")
+                        .with_header("cache-control", "no-cache")
+                        .with_header("connection", "keep-alive")
+                        .with_header("x-accel-buffering", "no"),
+                ));
+            }
+
+            let raw_bytes = response.bytes().await.unwrap_or_default();
+            let looks_sse = content_type.contains("text/event-stream")
+                || raw_bytes.starts_with(b"data:")
+                || raw_bytes.starts_with(b"event:");
+
+            let openai_equivalent = match upstream.format {
+                UpstreamFormat::Kiro => {
+                    match kiro::decode_response_to_openai(&raw_bytes, &model_name, est_prompt_tokens) {
+                        Ok(val) => val,
+                        Err(err) => {
+                            let msg = format!(
+                                "Kiro decode error for {}/{}: {err}",
+                                target.provider_alias, target.model_id
+                            );
+                            crate::services::console_log::push(format!("[WARN] {msg}"));
+                            last_error = Some(msg);
                             continue;
                         }
                     }
-                    let retryable = status.as_u16() == 429 || status.is_server_error();
-                    if retryable && attempt < MAX_UPSTREAM_RETRIES {
-                        attempt += 1;
-                        tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
-                        continue;
-                    }
-                    break Some(response);
                 }
-                Err(error) => {
-                    if attempt < MAX_UPSTREAM_RETRIES {
-                        attempt += 1;
-                        tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
-                        continue;
-                    }
-                    last_error = Some(format!("Upstream request failed: {error}"));
-                    break None;
-                }
-            }
-        };
-        let Some(response) = response else {
-            continue;
-        };
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            crate::services::console_log::push(format!(
-                "[WARN] ✗ {status} {}/{}",
-                target.provider_alias, target.model_id
-            ));
-            if status.is_client_error() && status.as_u16() != 429 && !has_more_targets {
-                return Ok(error_response(client, status.as_u16(), &text));
-            }
-            last_error = Some(format!("Upstream returned {status}: {text}"));
-            continue;
-        }
-
-        let model_name = format!("{}/{}", target.provider_alias, target.model_id);
-        let api_key_id = key_record
-            .as_ref()
-            .and_then(|k| k.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-
-        if stream {
-            let transform = StreamContext {
-                upstream: upstream.format,
-                client,
-                model: model_name.clone(),
-                provider: target.provider_alias.clone(),
-                connection_id: upstream.connection_id.clone(),
-                api_key_id: api_key_id.clone(),
-                endpoint: endpoint.clone(),
-                started,
-            };
-            let bytes_stream = response.bytes_stream();
-            let streamed = Streamed::channel(move |sender| async move {
-                use futures::StreamExt;
-                let mut state = SseState::new();
-                let mut upstream_stream = bytes_stream;
-                let mut buffer = String::new();
-                let mut usage_prompt = 0i64;
-                let mut usage_completion = 0i64;
-                while let Some(chunk) = upstream_stream.next().await {
-                    let Ok(chunk) = chunk else { break };
-                    buffer.push_str(&String::from_utf8_lossy(&chunk));
-                    while let Some(index) = buffer.find('\n') {
-                        let line = buffer[..index].trim_end_matches('\r').to_string();
-                        buffer.drain(..=index);
-                        let out =
-                            transform_line(&transform, &line, &mut state, &mut usage_prompt, &mut usage_completion);
-                        for frame in out {
-                            sender.send(frame).await?;
+                UpstreamFormat::OpenAiResponses => {
+                    if looks_sse {
+                        match translator::collect_openai_sse_to_response(&raw_bytes, &model_name, true) {
+                            Ok(val) => val,
+                            Err(err) => {
+                                let msg = format!(
+                                    "Responses SSE error for {}/{}: {err}",
+                                    target.provider_alias, target.model_id
+                                );
+                                crate::services::console_log::push(format!("[WARN] {msg}"));
+                                last_error = Some(msg);
+                                continue;
+                            }
                         }
+                    } else {
+                        let Ok(json_val) = serde_json::from_slice::<Value>(&raw_bytes) else {
+                            last_error = Some(format!(
+                                "Upstream returned non-JSON body for {}/{}",
+                                target.provider_alias, target.model_id
+                            ));
+                            continue;
+                        };
+                        translator::responses_json_to_openai_response(&json_val, &model_name)
                     }
                 }
-                if !buffer.is_empty() {
-                    let line = buffer.trim_end_matches('\r').to_string();
-                    let out = transform_line(&transform, &line, &mut state, &mut usage_prompt, &mut usage_completion);
-                    for frame in out {
-                        sender.send(frame).await?;
+                UpstreamFormat::OpenAi if upstream_stream || looks_sse => {
+                    if looks_sse {
+                        match translator::collect_openai_sse_to_response(&raw_bytes, &model_name, false) {
+                            Ok(val) => val,
+                            Err(err) => {
+                                last_error = Some(format!(
+                                    "Upstream SSE error for {}/{}: {err}",
+                                    target.provider_alias, target.model_id
+                                ));
+                                continue;
+                            }
+                        }
+                    } else {
+                        let Ok(json_val) = serde_json::from_slice::<Value>(&raw_bytes) else {
+                            last_error = Some(format!(
+                                "Upstream returned non-JSON body for {}/{}",
+                                target.provider_alias, target.model_id
+                            ));
+                            continue;
+                        };
+                        if json_val.get("error").is_some() {
+                            last_error = Some(format!(
+                                "Upstream returned error payload for {}/{}",
+                                target.provider_alias, target.model_id
+                            ));
+                            continue;
+                        }
+                        json_val
                     }
                 }
-                let tail = finish_stream(&transform, &mut state, usage_prompt, usage_completion);
-                for frame in tail {
-                    sender.send(frame).await?;
+                UpstreamFormat::Antigravity => {
+                    let Ok(json_val) = serde_json::from_slice::<Value>(&raw_bytes) else {
+                        last_error = Some(format!(
+                            "Upstream returned non-JSON body for {}/{}",
+                            target.provider_alias, target.model_id
+                        ));
+                        continue;
+                    };
+                    if json_val.get("error").is_some() {
+                        last_error = Some(format!(
+                            "Upstream returned error payload for {}/{}",
+                            target.provider_alias, target.model_id
+                        ));
+                        continue;
+                    }
+                    let inner = json_val.get("response").unwrap_or(&json_val);
+                    translator::gemini_to_openai_response(inner, &model_name)
                 }
-                let latency_ms = transform.started.elapsed().as_millis() as i64;
-                crate::services::console_log::push(format!(
-                    "[INFO] ✓ DONE {latency_ms}ms · {}/{} · IN {usage_prompt} · OUT {usage_completion}",
-                    transform.provider, transform.model
-                ));
-                let _ = usage::record(&usage::UsageEntry {
-                    provider: &transform.provider,
-                    model: &transform.model,
-                    connection_id: transform.connection_id.as_deref(),
-                    api_key: transform.api_key_id.as_deref(),
-                    endpoint: &transform.endpoint,
-                    prompt_tokens: usage_prompt,
-                    completion_tokens: usage_completion,
-                    cost: 0.0,
-                    status: "success",
-                    request_id: &state.request_id,
-                    latency_ms: Some(latency_ms),
-                    ttft_ms: state.ttft_ms,
-                    cached: false,
-                    meta: None,
-                })
-                .await;
-                if let Some(key_id) = &transform.api_key_id {
-                    let _ = api_keys::add_usage(key_id, usage_prompt + usage_completion, 1).await;
+                _ => {
+                    let Ok(upstream_json) = serde_json::from_slice::<Value>(&raw_bytes) else {
+                        let msg = format!(
+                            "Upstream returned non-JSON body for {}/{}",
+                            target.provider_alias, target.model_id
+                        );
+                        crate::services::console_log::push(format!("[WARN] {msg}"));
+                        last_error = Some(msg);
+                        continue;
+                    };
+                    if upstream_json.get("error").is_some() {
+                        let msg = format!(
+                            "Upstream returned error payload for {}/{}",
+                            target.provider_alias, target.model_id
+                        );
+                        crate::services::console_log::push(format!("[WARN] {msg}"));
+                        last_error = Some(msg);
+                        continue;
+                    }
+                    match upstream.format {
+                        UpstreamFormat::OpenAi => upstream_json,
+                        UpstreamFormat::Claude => translator::claude_to_openai_response(&upstream_json, &model_name),
+                        UpstreamFormat::Gemini | UpstreamFormat::Vertex => {
+                            translator::gemini_to_openai_response(&upstream_json, &model_name)
+                        }
+                        UpstreamFormat::Ollama => ollama_to_openai_response(&upstream_json, &model_name),
+                        _ => upstream_json,
+                    }
                 }
-                Ok(())
-            });
-            return Ok(Response::new(
-                streamed
-                    .content_type("text/event-stream")
-                    .with_header("cache-control", "no-cache")
-                    .with_header("connection", "keep-alive")
-                    .with_header("x-accel-buffering", "no"),
-            ));
-        }
+            };
 
-        let raw_bytes = response.bytes().await.unwrap_or_default();
-        let Ok(upstream_json) = serde_json::from_slice::<Value>(&raw_bytes) else {
-            let msg = format!(
-                "Upstream returned non-JSON body for {}/{}",
-                target.provider_alias, target.model_id
-            );
-            crate::services::console_log::push(format!("[WARN] {msg}"));
-            last_error = Some(msg);
-            continue;
-        };
-        if upstream_json.get("error").is_some() {
-            let msg = format!(
-                "Upstream returned error payload for {}/{}",
-                target.provider_alias, target.model_id
-            );
-            crate::services::console_log::push(format!("[WARN] {msg}"));
-            last_error = Some(msg);
-            continue;
-        }
-        let openai_equivalent = match upstream.format {
-            UpstreamFormat::OpenAi | UpstreamFormat::Unsupported => upstream_json.clone(),
-            UpstreamFormat::Claude => translator::claude_to_openai_response(&upstream_json, &model_name),
-            UpstreamFormat::Gemini | UpstreamFormat::Vertex => {
-                translator::gemini_to_openai_response(&upstream_json, &model_name)
+            if !has_valid_openai_choices(&openai_equivalent) {
+                let msg = format!(
+                    "Upstream returned no choices for {}/{}",
+                    target.provider_alias, target.model_id
+                );
+                crate::services::console_log::push(format!("[WARN] {msg}"));
+                last_error = Some(msg);
+                continue;
             }
-            UpstreamFormat::Ollama => ollama_to_openai_response(&upstream_json, &model_name),
-        };
-        if !has_valid_openai_choices(&openai_equivalent) {
-            let msg = format!(
-                "Upstream returned no choices for {}/{}",
-                target.provider_alias, target.model_id
-            );
-            crate::services::console_log::push(format!("[WARN] {msg}"));
-            last_error = Some(msg);
-            continue;
-        }
-        let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
-        let request_id = uuid::Uuid::new_v4().to_string();
-        let latency_ms = started.elapsed().as_millis() as i64;
-        crate::services::console_log::push(format!(
-            "[INFO] ✓ DONE {latency_ms}ms · {}/{model_name} · IN {prompt_tokens} · OUT {completion_tokens}",
-            target.provider_alias
-        ));
-        let _ = usage::record(&usage::UsageEntry {
-            provider: &target.provider_alias,
-            model: &model_name,
-            connection_id: upstream.connection_id.as_deref(),
-            api_key: api_key_id.as_deref(),
-            endpoint: &endpoint,
-            prompt_tokens,
-            completion_tokens,
-            cost: 0.0,
-            status: "success",
-            request_id: &request_id,
-            latency_ms: Some(latency_ms),
-            ttft_ms: None,
-            cached: false,
-            meta: None,
-        })
-        .await;
-        let _ = crate::services::storage::observability::insert_request_detail(&json!({
-            "id": request_id,
-            "provider": target.provider_alias,
-            "model": model_name,
-            "connectionId": upstream.connection_id,
-            "status": "success",
-            "endpoint": endpoint,
-            "client": match client { ClientFormat::OpenAi => "openai", ClientFormat::Claude => "claude", ClientFormat::Responses => "responses", ClientFormat::Gemini => "gemini" },
-            "promptTokens": prompt_tokens,
-            "completionTokens": completion_tokens,
-            "latencyMs": started.elapsed().as_millis() as i64,
-            "request": body,
-            "response": openai_equivalent,
-        }))
-        .await;
-        if let Some(key_id) = &api_key_id {
-            let _ = api_keys::add_usage(key_id, prompt_tokens + completion_tokens, 1).await;
-            let _ = api_keys::add_cost(key_id, 0.0).await;
-        }
+            let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
+            let request_id = uuid::Uuid::new_v4().to_string();
+            let latency_ms = started.elapsed().as_millis() as i64;
+            crate::services::console_log::push(format!(
+                "[INFO] ✓ DONE {latency_ms}ms · {}/{model_name} · IN {prompt_tokens} · OUT {completion_tokens}",
+                target.provider_alias
+            ));
+            let _ = usage::record(&usage::UsageEntry {
+                provider: &target.provider_alias,
+                model: &model_name,
+                connection_id: upstream.connection_id.as_deref(),
+                api_key: api_key_id.as_deref(),
+                endpoint: &endpoint,
+                prompt_tokens,
+                completion_tokens,
+                cost: 0.0,
+                status: "success",
+                request_id: &request_id,
+                latency_ms: Some(latency_ms),
+                ttft_ms: None,
+                cached: false,
+                meta: None,
+            })
+            .await;
+            let _ = crate::services::storage::observability::insert_request_detail(&json!({
+                "id": request_id,
+                "provider": target.provider_alias,
+                "model": model_name,
+                "connectionId": upstream.connection_id,
+                "status": "success",
+                "endpoint": endpoint,
+                "client": match client { ClientFormat::OpenAi => "openai", ClientFormat::Claude => "claude", ClientFormat::Responses => "responses", ClientFormat::Gemini => "gemini" },
+                "promptTokens": prompt_tokens,
+                "completionTokens": completion_tokens,
+                "latencyMs": started.elapsed().as_millis() as i64,
+                "request": body,
+                "response": openai_equivalent,
+            }))
+            .await;
+            if let Some(key_id) = &api_key_id {
+                let _ = api_keys::add_usage(key_id, prompt_tokens + completion_tokens, 1).await;
+                let _ = api_keys::add_cost(key_id, 0.0).await;
+            }
 
-        let client_json = response_to_client(upstream.format, client, upstream_json, &model_name);
-        return Ok(Response::new(Json(client_json)));
+            let client_json = openai_to_client_response(client, openai_equivalent, &model_name);
+            return Ok(Response::new(Json(client_json)));
+        }
     }
 
     Ok(error_response(
@@ -1252,10 +1746,11 @@ fn claude_event(event: &str, payload: Value) -> String {
     format!("event: {event}\ndata: {payload}\n\n")
 }
 
-fn transform_line(
+fn transform_line_with_state(
     ctx: &StreamContext,
     line: &str,
     state: &mut SseState,
+    resp_state: &mut translator::ResponsesStreamState,
     usage_prompt: &mut i64,
     usage_completion: &mut i64,
 ) -> Vec<String> {
@@ -1280,10 +1775,36 @@ fn transform_line(
         return match ctx.upstream {
             UpstreamFormat::OpenAi => transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion),
             UpstreamFormat::Claude => transform_claude_payload(ctx, &payload, state, usage_prompt, usage_completion),
-            UpstreamFormat::Gemini | UpstreamFormat::Vertex | UpstreamFormat::Unsupported => {
+            UpstreamFormat::Gemini | UpstreamFormat::Vertex => {
                 transform_gemini_payload(ctx, &payload, state, usage_prompt, usage_completion)
             }
-            UpstreamFormat::Ollama => transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion),
+            UpstreamFormat::Antigravity => {
+                let inner = payload.get("response").unwrap_or(&payload);
+                transform_gemini_payload(ctx, inner, state, usage_prompt, usage_completion)
+            }
+            UpstreamFormat::OpenAiResponses => {
+                if ctx.client == ClientFormat::Responses {
+                    if payload.get("type").and_then(Value::as_str) == Some("response.completed")
+                        && let Some(u) = payload.get("response").and_then(|r| r.get("usage"))
+                    {
+                        if let Some(p) = u.get("input_tokens").and_then(Value::as_i64) {
+                            *usage_prompt = p;
+                        }
+                        if let Some(c) = u.get("output_tokens").and_then(Value::as_i64) {
+                            *usage_completion = c;
+                        }
+                        state.finished = true;
+                    }
+                    return vec![format!("data: {payload}\n\n")];
+                }
+                match translator::responses_sse_payload_to_openai_chunk(&payload, &ctx.model, resp_state) {
+                    Ok(Some(chunk)) => transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion),
+                    _ => Vec::new(),
+                }
+            }
+            UpstreamFormat::Ollama | UpstreamFormat::Kiro => {
+                transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion)
+            }
         };
     }
     if ctx.upstream == ctx_client_format(ctx) && !line.starts_with("event:") && !line.starts_with(':') {

@@ -51,12 +51,36 @@ pub fn base_url(entry: &Value) -> Option<&str> {
         .and_then(Value::as_str)
         .or_else(|| {
             entry
+                .get("transport")
+                .and_then(|t| t.get("baseUrls"))
+                .and_then(Value::as_array)
+                .and_then(|list| list.first())
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            entry
                 .get("transports")
                 .and_then(Value::as_array)
                 .and_then(|list| list.first())
                 .and_then(|t| t.get("baseUrl"))
                 .and_then(Value::as_str)
         })
+}
+
+pub fn force_stream(entry: &Value) -> bool {
+    entry
+        .get("transport")
+        .and_then(|t| t.get("forceStream"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub fn no_auth(entry: &Value) -> bool {
+    entry
+        .get("transport")
+        .and_then(|t| t.get("noAuth"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 pub fn format(entry: &Value) -> &str {

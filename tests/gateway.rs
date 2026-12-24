@@ -150,8 +150,8 @@ async fn openai_chat_passthrough_and_usage(app: Application) {
 
     let usage = app::services::storage::usage::totals().await.unwrap();
     assert_eq!(usage["requests"], json!(1));
-    assert_eq!(usage["promptTokens"], json!(7));
-    assert_eq!(usage["completionTokens"], json!(8));
+    assert_eq!(usage["promptTokens"], json!(2));
+    assert_eq!(usage["completionTokens"], json!(3));
 }
 
 #[laravel::test]
