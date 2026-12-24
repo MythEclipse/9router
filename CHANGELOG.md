@@ -3,7 +3,7 @@
 ## Features
 - **Dashboard**: rich Security and Access Events pages
 
-  `/security` renders a `Security` Inertia page from `observability::list_security_events(200)` with per-severity count chips, severity filter, text search across type/IP/actor/path/detail and click-to-expand event details including the raw `detail` payload. `/access-events` renders `AccessEvents` from `observability::list_access_events(200)` with role filter, errors-only toggle, search and red/emerald status colouring. Files: `src/http/handlers/dashboard.rs`, `resources/js/pages/Security.tsx`, `resources/js/pages/AccessEvents.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+  `/security` renders a `Security` Inertia page from `observability::list_security_events(200)` with per-severity count chips, severity filter, text search across type/IP/actor/path/detail and click-to-expand event details including the raw `detail` payload. `/access-events` renders `AccessEvents` from `observability::list_access_events(200)` with role filter, errors-only toggle, search and red/emerald status colouring. `dashboard.rs` gained `security_page`/`access_events_page` (12 lines changed); `tests/dashboard_pages.rs` drops both paths from the Resource loop and asserts the new components render. Files: `src/http/handlers/dashboard.rs`, `resources/js/pages/Security.tsx` (172 lines), `resources/js/pages/AccessEvents.tsx` (111 lines), `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
 
 # v37.21.0 (2026-12-24) · 1 commit
 
