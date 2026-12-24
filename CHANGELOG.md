@@ -1,3 +1,10 @@
+# v37.15.0 (2026-12-24) · 1 commit
+
+## Features
+- **Gateway**: refresh expired OAuth provider tokens
+
+  Before an upstream call, `oauth` provider connections whose `expiresAt` is missing or within 60 seconds are refreshed via `POST <PROVIDER>_OAUTH_TOKEN_URL` (`grant_type=refresh_token` with `CLIENT_ID`/`CLIENT_SECRET`), persisting the new `accessToken`, `refreshToken` and `expiresAt`. A 401 response triggers one forced refresh and retry with the rebuilt upstream request. Test `tests/token_refresh.rs` seeds an expired connection and asserts the refreshed token is stored.
+
 # v37.14.0 (2026-12-24) · 1 commit
 
 ## Features
