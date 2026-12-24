@@ -67,16 +67,71 @@ pub async fn stats_payload() -> laravel::Result<Value> {
         .into_iter()
         .map(|(key, list)| (key, summarize(&list)))
         .collect();
+    let totals = usage::totals().await?;
+    let recent_requests: Vec<Value> = entries.iter().take(50).cloned().collect();
     Ok(json!({
-        "totals": usage::totals().await?,
+        "totals": totals,
+        "totalRequests": totals.get("requests").and_then(Value::as_i64).unwrap_or(0),
+        "totalInputTokens": totals.get("promptTokens").and_then(Value::as_i64).unwrap_or(0),
+        "totalOutputTokens": totals.get("completionTokens").and_then(Value::as_i64).unwrap_or(0),
+        "totalCost": totals.get("cost").and_then(Value::as_f64).unwrap_or(0.0),
         "byProvider": by_provider,
         "byModel": by_model,
+        "recentRequests": recent_requests,
+        "activeRequests": [],
+        "errorProvider": "",
+        "pending": { "byModel": {}, "byAccount": {} },
     }))
 }
 
 /// `GET /api/usage/stats` — totals plus per-provider and per-model breakdowns.
 pub async fn stats() -> laravel::Result<Json<Value>> {
     Ok(Json(stats_payload().await?))
+}
+
+/// `GET /api/usage/stream` — SSE stream of live usage stats.
+pub async fn stream() -> laravel::http::Response {
+    let streamed = laravel::http::Streamed::channel(move |sender| async move {
+        let mut rx = crate::services::console_log::subscribe_usage();
+        let mut send_stats = true;
+        loop {
+            if send_stats {
+                if let Ok(mut payload) = stats_payload().await {
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.insert("_type".into(), json!("full"));
+                    }
+                    let frame = format!("data: {payload}\n\n");
+                    if sender.send(frame).await.is_err() {
+                        break;
+                    }
+                }
+                send_stats = false;
+            }
+            tokio::select! {
+                res = rx.recv() => {
+                    match res {
+                        Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            send_stats = true;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {
+                    if sender.send(": ping\n\n".to_string()).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+    laravel::http::Response::new(
+        streamed
+            .content_type("text/event-stream")
+            .with_header("cache-control", "no-cache")
+            .with_header("connection", "keep-alive")
+            .with_header("x-accel-buffering", "no"),
+    )
 }
 
 /// `GET /api/usage/chart` — daily buckets.

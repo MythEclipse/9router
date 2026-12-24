@@ -288,6 +288,66 @@ pub async fn translator_test(request: Request) -> laravel::Result<Json<Value>> {
     ))
 }
 
+/// `GET /api/translator/console-logs` — snapshot of buffered console log lines.
+pub async fn console_logs_index() -> Json<Value> {
+    Json(json!({ "logs": crate::services::console_log::snapshot() }))
+}
+
+/// `DELETE /api/translator/console-logs` — clear console log buffer and notify SSE clients.
+pub async fn console_logs_clear() -> Json<Value> {
+    crate::services::console_log::clear();
+    Json(json!({ "ok": true }))
+}
+
+/// `GET /api/translator/console-logs/stream` — SSE stream of live console log lines.
+pub async fn console_logs_stream() -> Response {
+    let streamed = laravel::http::Streamed::channel(move |sender| async move {
+        let mut rx = crate::services::console_log::subscribe();
+        let init = json!({
+            "type": "init",
+            "logs": crate::services::console_log::snapshot(),
+        });
+        if sender.send(format!("data: {init}\n\n")).await.is_err() {
+            return Ok(());
+        }
+        loop {
+            tokio::select! {
+                event = rx.recv() => {
+                    match event {
+                        Ok(crate::services::console_log::ConsoleEvent::Line(line)) => {
+                            let payload = json!({ "type": "line", "line": line });
+                            if sender.send(format!("data: {payload}\n\n")).await.is_err() {
+                                break;
+                            }
+                        }
+                        Ok(crate::services::console_log::ConsoleEvent::Clear) => {
+                            let payload = json!({ "type": "clear" });
+                            if sender.send(format!("data: {payload}\n\n")).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {
+                    if sender.send(": ping\n\n".to_string()).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+    Response::new(
+        streamed
+            .content_type("text/event-stream")
+            .with_header("cache-control", "no-cache")
+            .with_header("connection", "keep-alive")
+            .with_header("x-accel-buffering", "no"),
+    )
+}
+
 /// `GET /api/media-providers` — providers that offer media models.
 pub async fn media_providers() -> laravel::Result<Json<Value>> {
     let settings = settings::read().await?;

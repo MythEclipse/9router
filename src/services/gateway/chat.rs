@@ -988,6 +988,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 for frame in tail {
                     sender.send(frame).await?;
                 }
+                let latency_ms = transform.started.elapsed().as_millis() as i64;
+                crate::services::console_log::push(format!(
+                    "[INFO] ✓ DONE {latency_ms}ms · {}/{} · IN {usage_prompt} · OUT {usage_completion}",
+                    transform.provider, transform.model
+                ));
                 let _ = usage::record(&usage::UsageEntry {
                     provider: &transform.provider,
                     model: &transform.model,
@@ -999,7 +1004,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     cost: 0.0,
                     status: "success",
                     request_id: &state.request_id,
-                    latency_ms: Some(transform.started.elapsed().as_millis() as i64),
+                    latency_ms: Some(latency_ms),
                     ttft_ms: state.ttft_ms,
                     cached: false,
                     meta: None,
@@ -1030,6 +1035,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         };
         let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
         let request_id = uuid::Uuid::new_v4().to_string();
+        let latency_ms = started.elapsed().as_millis() as i64;
+        crate::services::console_log::push(format!(
+            "[INFO] ✓ DONE {latency_ms}ms · {}/{model_name} · IN {prompt_tokens} · OUT {completion_tokens}",
+            target.provider_alias
+        ));
         let _ = usage::record(&usage::UsageEntry {
             provider: &target.provider_alias,
             model: &model_name,
@@ -1041,7 +1051,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             cost: 0.0,
             status: "success",
             request_id: &request_id,
-            latency_ms: Some(started.elapsed().as_millis() as i64),
+            latency_ms: Some(latency_ms),
             ttft_ms: None,
             cached: false,
             meta: None,

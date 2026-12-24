@@ -34,6 +34,7 @@ pub async fn record(entry: &UsageEntry<'_>) -> laravel::Result<()> {
     )
     .insert()
     .await?;
+    crate::services::console_log::notify_usage();
     Ok(())
 }
 

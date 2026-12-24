@@ -121,6 +121,7 @@ pub fn routes(route: &mut Router) {
             route.get("/usage", usage::index);
             route.get("/usage/daily", observability::usage_daily);
             route.get("/usage/stats", usage::stats);
+            route.get("/usage/stream", usage::stream);
             route.get("/usage/chart", usage::chart);
             route.get("/usage/forecast", usage::forecast);
             route.get("/usage/leaderboard", usage::leaderboard);
@@ -233,6 +234,9 @@ pub fn routes(route: &mut Router) {
             route.delete("/memory/{id}", extras::memory_destroy);
             route.get("/translator/status", extras::translator_status);
             route.post("/translator/test", extras::translator_test);
+            route.get("/translator/console-logs", extras::console_logs_index);
+            route.delete("/translator/console-logs", extras::console_logs_clear);
+            route.get("/translator/console-logs/stream", extras::console_logs_stream);
             route.get("/media-providers", extras::media_providers);
             route.post("/media-providers", extras::media_providers_update);
             route.get("/dashboard-jobs", extras::dashboard_jobs_index);

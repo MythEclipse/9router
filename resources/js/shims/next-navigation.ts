@@ -4,6 +4,25 @@ export const ParamsContext = createContext<Record<string, string>>({});
 
 const NAV_EVENT = '9router:nav';
 
+// Next.js patches history.pushState / replaceState so usePathname() and
+// useSearchParams() react to direct history mutations (e.g. UsagePage tabs).
+if (typeof window !== 'undefined') {
+    const win = window as Window & { __9routerHistoryPatched?: boolean };
+    if (!win.__9routerHistoryPatched) {
+        win.__9routerHistoryPatched = true;
+        const origPush = window.history.pushState.bind(window.history);
+        const origReplace = window.history.replaceState.bind(window.history);
+        window.history.pushState = function pushState(data, unused, url) {
+            origPush(data, unused, url);
+            queueMicrotask(() => window.dispatchEvent(new Event(NAV_EVENT)));
+        };
+        window.history.replaceState = function replaceState(data, unused, url) {
+            origReplace(data, unused, url);
+            queueMicrotask(() => window.dispatchEvent(new Event(NAV_EVENT)));
+        };
+    }
+}
+
 export function navigate(url: string, replace = false): void {
     if (typeof window === 'undefined') return;
     if (replace) {
@@ -11,7 +30,6 @@ export function navigate(url: string, replace = false): void {
     } else {
         window.history.pushState({}, '', url);
     }
-    window.dispatchEvent(new Event(NAV_EVENT));
 }
 
 function subscribeUrl(cb: () => void): () => void {
