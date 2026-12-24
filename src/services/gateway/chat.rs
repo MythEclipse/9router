@@ -14,6 +14,7 @@ pub enum ClientFormat {
     OpenAi,
     Claude,
     Responses,
+    Gemini,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -347,6 +348,7 @@ fn build_upstream_body(
         ClientFormat::OpenAi => body.clone(),
         ClientFormat::Claude => translator::claude_request_to_openai(body, &target.model_id),
         ClientFormat::Responses => translator::responses_request_to_openai(body, &target.model_id),
+        ClientFormat::Gemini => translator::gemini_request_to_openai(body, &target.model_id),
     };
     if let Some(map) = internal.as_object_mut() {
         map.insert("model".into(), json!(target.model_id));
@@ -375,6 +377,7 @@ fn response_to_client(format: UpstreamFormat, client: ClientFormat, value: Value
         ClientFormat::OpenAi => openai,
         ClientFormat::Claude => translator::openai_response_to_claude(&openai, model),
         ClientFormat::Responses => translator::openai_response_to_responses(&openai, model),
+        ClientFormat::Gemini => translator::openai_response_to_gemini(&openai, model),
     }
 }
 
@@ -425,6 +428,10 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
 
 pub async fn handle(request: Request, client: ClientFormat) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    handle_value(request, client, body).await
+}
+
+pub async fn handle_value(request: Request, client: ClientFormat, body: Value) -> laravel::Result<Response> {
     let key_record = match authorize(&request).await {
         Ok(record) => record,
         Err(response) => return Ok(response),
@@ -600,6 +607,9 @@ fn error_response(client: ClientFormat, status: u16, message: &str) -> Response 
         ClientFormat::OpenAi => json!({
             "error": { "message": message, "type": "invalid_request_error" },
         }),
+        ClientFormat::Gemini => json!({
+            "error": { "code": status, "message": message, "status": "INVALID_ARGUMENT" },
+        }),
     };
     Response::new(Json(body)).with_status(status)
 }
@@ -700,7 +710,20 @@ fn ctx_client_format(ctx: &StreamContext) -> UpstreamFormat {
         ClientFormat::OpenAi => UpstreamFormat::OpenAi,
         ClientFormat::Claude => UpstreamFormat::Claude,
         ClientFormat::Responses => UpstreamFormat::OpenAi,
+        ClientFormat::Gemini => UpstreamFormat::OpenAi,
     }
+}
+
+fn gemini_chunk(model: &str, text: &str, finish: Option<&str>) -> String {
+    let mut candidate = json!({
+        "content": { "role": "model", "parts": if text.is_empty() { json!([]) } else { json!([{ "text": text }]) } },
+        "index": 0,
+    });
+    if let Some(reason) = finish {
+        candidate["finishReason"] = json!(reason);
+    }
+    let payload = json!({ "candidates": [candidate], "modelVersion": model });
+    format!("data: {payload}\n\n")
 }
 
 fn transform_openai_payload(
@@ -733,7 +756,20 @@ fn transform_openai_payload(
         .and_then(Value::as_str)
         .map(str::to_string);
 
+    if ctx.client == ClientFormat::Gemini {
+        let text = delta.get("content").and_then(Value::as_str).unwrap_or("");
+        let mapped = finish.as_deref().map(|r| match r {
+            "length" => "MAX_TOKENS",
+            "content_filter" => "SAFETY",
+            _ => "STOP",
+        });
+        if text.is_empty() && mapped.is_none() {
+            return Vec::new();
+        }
+        return vec![gemini_chunk(&ctx.model, text, mapped)];
+    }
     match ctx.client {
+        ClientFormat::Gemini => unreachable!(),
         ClientFormat::OpenAi => {
             let mut out = Vec::new();
             let cleaned = json!({
@@ -895,6 +931,36 @@ fn transform_claude_payload(
     usage_completion: &mut i64,
 ) -> Vec<String> {
     let event_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
+    if ctx.client == ClientFormat::Gemini {
+        return match event_type {
+            "content_block_delta" => {
+                let delta = payload.get("delta").cloned().unwrap_or_else(|| json!({}));
+                let text = delta.get("text").and_then(Value::as_str).unwrap_or("");
+                if text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![gemini_chunk(&ctx.model, text, None)]
+                }
+            }
+            "message_delta" => {
+                let stop_reason = payload
+                    .get("delta")
+                    .and_then(|d| d.get("stop_reason"))
+                    .and_then(Value::as_str);
+                let mapped = match stop_reason {
+                    Some("max_tokens") => "MAX_TOKENS",
+                    _ => "STOP",
+                };
+                vec![gemini_chunk(&ctx.model, "", Some(mapped))]
+            }
+            "message_stop" => {
+                state.finished = true;
+                Vec::new()
+            }
+            "error" => vec![format!("data: {payload}\n\n")],
+            _ => Vec::new(),
+        };
+    }
     match event_type {
         "message_start" => {
             if let Some(usage) = payload.get("message").and_then(|m| m.get("usage"))
@@ -940,6 +1006,7 @@ fn transform_claude_payload(
                                 })
                             )];
                         }
+                        ClientFormat::Gemini => unreachable!(),
                     }
                 }
                 _ => {
@@ -978,6 +1045,7 @@ fn transform_claude_payload(
                     return vec![openai_chunk(state, &ctx.model, json!({}), finish)];
                 }
                 ClientFormat::Responses => {}
+                ClientFormat::Gemini => unreachable!(),
             }
             Vec::new()
         }
@@ -1085,6 +1153,7 @@ fn transform_gemini_payload(
                     })
                 ));
             }
+            ClientFormat::Gemini => out.push(gemini_chunk(&ctx.model, &text, None)),
         }
     }
     if let Some(reason) = finish {
@@ -1129,6 +1198,14 @@ fn transform_gemini_payload(
                             },
                         }
                     })
+                ));
+            }
+            ClientFormat::Gemini => {
+                state.finished = true;
+                out.push(gemini_chunk(
+                    &ctx.model,
+                    "",
+                    Some(if mapped == "length" { "MAX_TOKENS" } else { "STOP" }),
                 ));
             }
         }
@@ -1187,6 +1264,7 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
                 }
             })
         )],
+        ClientFormat::Gemini => Vec::new(),
     }
 }
 

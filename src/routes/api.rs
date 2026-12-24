@@ -1,7 +1,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    auth, changelog, combos, health, keys, observability, provider_nodes, providers, proxy_pools, settings, usage, v1,
+    admin, auth, changelog, combos, health, keys, models, observability, provider_nodes, providers, proxy_pools,
+    settings, usage, v1, v1_compat,
 };
 use crate::http::middleware::dashboard_auth;
 
@@ -17,16 +18,34 @@ pub fn routes(route: &mut Router) {
     route.get("/changelog", changelog::index);
     route.get("/changelog/api", changelog::api);
 
-    // OpenAI-compatible gateway surface (`/api/v1/*`).
+    // OpenAI-compatible gateway surface (`/api/v1/*`) and Gemini (`/api/v1beta/*`).
+    route.get("/v1", v1_compat::root);
     route.get("/v1/models", v1::models);
+    route.get("/v1/models/info", v1_compat::models_info);
     route.get("/v1/models/{provider}/{model}", v1::retrieve_model);
     route.post("/v1/chat/completions", v1::chat_completions);
     route.post("/v1/messages", v1::messages);
+    route.post("/v1/messages/count_tokens", v1_compat::count_tokens);
     route.post("/v1/responses", v1::responses);
+    route.post("/v1/responses/compact", v1_compat::compact_responses);
     route.post("/v1/embeddings", v1::embeddings);
     route.post("/v1/images/generations", v1::images);
     route.post("/v1/audio/speech", v1::audio_speech);
     route.post("/v1/audio/transcriptions", v1::audio_transcriptions);
+    route.get("/v1/audio/voices", v1_compat::audio_voices);
+    route.post("/v1/files", v1_compat::store_file);
+    route.get("/v1/files", v1_compat::list_files);
+    route.get("/v1/files/{id}", v1_compat::show_file);
+    route.delete("/v1/files/{id}", v1_compat::destroy_file);
+    route.post("/v1/batches", v1_compat::store_batch);
+    route.get("/v1/batches", v1_compat::list_batches);
+    route.get("/v1/batches/{id}", v1_compat::show_batch);
+    route.post("/v1/batches/{id}/cancel", v1_compat::cancel_batch);
+    route.delete("/v1/batches/{id}", v1_compat::destroy_batch);
+    route.post("/v1/search", v1_compat::search);
+    route.post("/v1/web/fetch", v1_compat::web_fetch);
+    route.get("/v1beta/models", v1_compat::v1beta_models);
+    route.post("/v1beta/models/{model}", v1_compat::v1beta_model);
 
     // Dashboard management API (session cookie guarded).
     route.middleware(dashboard_auth).group(|route| {
@@ -83,5 +102,48 @@ pub fn routes(route: &mut Router) {
         route.get("/tags", observability::tags);
         route.get("/backup", observability::export_backup);
         route.post("/backup/import", observability::import_backup);
+
+        // Models, pricing, model editor.
+        route.get("/models/alias", models::alias_index);
+        route.put("/models/alias", models::alias_update);
+        route.post("/models/alias", models::alias_update);
+        route.get("/models/custom", models::custom_index);
+        route.post("/models/custom", models::custom_store);
+        route.delete("/models/custom", models::custom_destroy);
+        route.get("/models/disabled", models::disabled_index);
+        route.put("/models/disabled", models::disabled_update);
+        route.post("/models/disabled", models::disabled_update);
+        route.get("/models/availability", models::availability);
+        route.post("/models/test", models::test_model);
+        route.post("/models/catalog-sync", models::catalog_sync);
+        route.get("/pricing", models::pricing);
+        route.get("/model-editor", models::editor_show);
+        route.put("/model-editor", models::editor_update);
+        route.post("/model-editor", models::editor_update);
+
+        // Settings extras, theme, locale, notifications, shutdown.
+        route.get("/settings/history", admin::settings_history);
+        route.post("/settings/rollback", admin::settings_rollback);
+        route.get("/settings/export", admin::settings_export);
+        route.get("/settings/auto-backup", admin::auto_backup_show);
+        route.post("/settings/auto-backup", admin::auto_backup_update);
+        route.put("/settings/auto-backup", admin::auto_backup_update);
+        route.get("/settings/require-login", admin::require_login_show);
+        route.post("/settings/require-login", admin::require_login_update);
+        route.put("/settings/require-login", admin::require_login_update);
+        route.post("/settings/proxy-test", admin::proxy_test);
+        route.get("/theme", admin::theme_show);
+        route.put("/theme", admin::theme_update);
+        route.post("/theme", admin::theme_update);
+        route.get("/locale", admin::locale_show);
+        route.put("/locale", admin::locale_update);
+        route.post("/locale", admin::locale_update);
+        route.post("/shutdown", admin::shutdown);
+        route.post("/version/shutdown", admin::shutdown);
+        route.get("/notifications", admin::notifications_index);
+        route.post("/notifications", admin::notifications_store);
+        route.get("/notifications/alerts", admin::notifications_alerts);
+        route.post("/notifications/scan", admin::notifications_scan);
+        route.post("/oauth/{provider}/{action}", admin::oauth_action);
     });
 }

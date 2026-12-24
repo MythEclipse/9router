@@ -1,0 +1,203 @@
+use axum::Router;
+use axum::body::Body;
+use axum::extract::Json as AxumJson;
+use axum::http::{StatusCode, Uri};
+use axum::response::Response as AxumResponse;
+use axum::routing::any;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+async fn mock_upstream(_uri: Uri, AxumJson(body): AxumJson<Value>) -> AxumResponse {
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("unknown");
+    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    if stream {
+        let chunk = json!({
+            "id": "chatcmpl-mock", "object": "chat.completion.chunk", "created": 1, "model": model,
+            "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "hello stream" }, "finish_reason": null }],
+        });
+        let finish = json!({
+            "id": "chatcmpl-mock", "object": "chat.completion.chunk", "created": 1, "model": model,
+            "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5 },
+        });
+        let payload = format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
+        return AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from(payload))
+            .unwrap();
+    }
+    let payload = json!({
+        "id": "chatcmpl-mock", "object": "chat.completion", "created": 1, "model": model,
+        "choices": [{ "index": 0, "message": { "role": "assistant", "content": "hello from openai" }, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 7, "completion_tokens": 8, "total_tokens": 15 },
+    });
+    AxumResponse::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(Body::from(payload.to_string()))
+        .unwrap()
+}
+
+async fn start_mock() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new().fallback(any(mock_upstream));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+async fn seed_openai(base: &str) {
+    app::services::storage::providers::create(&json!({
+        "provider": "openai",
+        "authType": "apikey",
+        "apiKey": "test-secret",
+        "baseUrl": format!("{base}/v1"),
+        "priority": 1,
+    }))
+    .await
+    .expect("seed provider connection");
+}
+
+async fn seed_key() -> String {
+    let record = app::services::storage::api_keys::create(&json!({ "name": "compat-test" }))
+        .await
+        .expect("seed api key");
+    record["key"].as_str().unwrap().to_string()
+}
+
+#[laravel::test]
+async fn v1beta_generate_content_and_stream(app: Application) {
+    let base = start_mock().await;
+    seed_openai(&base).await;
+    let key = seed_key().await;
+
+    let response = app
+        .post("/api/v1beta/models/gpt-4o-mini:generateContent")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "contents": [{ "role": "user", "parts": [{ "text": "hi" }] }],
+            "generationConfig": { "temperature": 0.2, "maxOutputTokens": 64 },
+        }))
+        .await;
+    response
+        .assert_ok()
+        .assert_json_path("candidates.0.content.parts.0.text", json!("hello from openai"))
+        .assert_json_path("usageMetadata.totalTokenCount", json!(15));
+
+    let streamed = app
+        .post("/api/v1beta/models/gpt-4o-mini:streamGenerateContent")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "contents": [{ "role": "user", "parts": [{ "text": "hi" }] }],
+        }))
+        .await;
+    streamed.assert_ok().assert_see("hello stream").assert_see("STOP");
+}
+
+#[laravel::test]
+async fn v1beta_models_and_audio_voices(app: Application) {
+    let response = app.get("/api/v1beta/models").await;
+    response
+        .assert_ok()
+        .assert_json_path("models.0.name", json!("models/agnes/agnes-2.5-flash"));
+
+    let voices = app.get("/api/v1/audio/voices").await;
+    voices.assert_ok().assert_json_path("voices.0.id", json!("alloy"));
+}
+
+#[laravel::test]
+async fn count_tokens_estimates_input(app: Application) {
+    let response = app
+        .post("/api/v1/messages/count_tokens")
+        .json(json!({
+            "model": "gpt-4o-mini",
+            "system": "You are helpful.",
+            "messages": [{ "role": "user", "content": "Hello world from 9router" }],
+        }))
+        .await;
+    let body: Value = response.assert_ok().json();
+    let tokens = body["input_tokens"].as_i64().unwrap();
+    assert!(tokens >= 4, "expected at least 4 tokens, got {tokens}");
+}
+
+#[laravel::test]
+async fn files_and_batches_lifecycle(app: Application) {
+    let file = app
+        .post("/api/v1/files")
+        .json(json!({
+            "filename": "batch.jsonl",
+            "purpose": "batch",
+            "content": "{\"custom_id\":\"1\"}\n{\"custom_id\":\"2\"}\n",
+        }))
+        .await;
+    file.assert_ok()
+        .assert_json_path("object", json!("file"))
+        .assert_json_path("filename", json!("batch.jsonl"));
+    let file_id = file.json()["id"].as_str().unwrap().to_string();
+
+    app.get("/api/v1/files")
+        .await
+        .assert_ok()
+        .assert_json_path("data.0.id", json!(file_id));
+
+    app.get(format!("/api/v1/files/{file_id}"))
+        .await
+        .assert_ok()
+        .assert_json_path("id", json!(file_id));
+
+    let batch = app
+        .post("/api/v1/batches")
+        .json(json!({ "input_file_id": file_id, "endpoint": "/v1/chat/completions" }))
+        .await;
+    batch
+        .assert_ok()
+        .assert_json_path("object", json!("batch"))
+        .assert_json_path("status", json!("validating"))
+        .assert_json_path("request_counts.total", json!(2));
+    let batch_id = batch.json()["id"].as_str().unwrap().to_string();
+
+    app.post(format!("/api/v1/batches/{batch_id}/cancel"))
+        .await
+        .assert_ok()
+        .assert_json_path("status", json!("cancelled"));
+
+    app.delete(format!("/api/v1/batches/{batch_id}"))
+        .await
+        .assert_ok()
+        .assert_json_path("deleted", json!(true));
+
+    app.delete(format!("/api/v1/files/{file_id}"))
+        .await
+        .assert_ok()
+        .assert_json_path("deleted", json!(true));
+}
+
+#[laravel::test]
+async fn responses_compact_and_models_info(app: Application) {
+    let base = start_mock().await;
+    seed_openai(&base).await;
+    let key = seed_key().await;
+
+    let compact = app
+        .post("/api/v1/responses/compact")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "gpt-4o-mini",
+            "input": [{ "role": "user", "content": "summarize this" }],
+        }))
+        .await;
+    compact.assert_ok();
+
+    let info = app.get("/api/v1/models/info").await;
+    info.assert_ok()
+        .assert_json_path("object", json!("list"))
+        .assert_json_path("data.0.object", json!("model"));
+}
+
+#[laravel::test]
+async fn web_fetch_validates_url(app: Application) {
+    app.post("/api/v1/web/fetch").json(json!({})).await.assert_status(400);
+}

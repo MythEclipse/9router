@@ -1,38 +1,75 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# 9router
 
-## About Laravel
+A local AI routing gateway and dashboard built with [Laravel for Rust](https://laravel.com/rust/docs).
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+One binary (`9router`) serves the OpenAI/Claude/Responses/Gemini-compatible gateway, the management API, and the Inertia + React dashboard. Provider connections, API keys, combos, usage and settings live in a single SQLite database under `storage/app` (or `DATA_DIR`).
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+## Quick start
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+```bash
+cp .env.example .env
+cargo run                 # serves http://0.0.0.0:20128
+npm run build             # rebuild dashboard assets after frontend changes
+```
 
-## Learning Laravel
+First login uses `INITIAL_PASSWORD` from `.env` (default `123456`). Change it from Settings after logging in.
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+Create a gateway API key from the dashboard or CLI:
 
-## Contributing
+```bash
+cargo run -- keys:create --name local
+cargo run -- providers:list
+cargo run -- combos:list
+```
 
-We welcome bug reports and feature ideas as [issues](https://github.com/laravel/rust/issues). This repository doesn't accept pull requests from outside contributors. Instead, once the Laravel team approves an issue, an agent makes the change and opens the pull request. To learn what makes a good issue and what happens after you open one, check out the [contribution guide](CONTRIBUTING.md).
+## Gateway endpoints
 
-## Code of Conduct
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/chat/completions` | OpenAI-compatible chat |
+| `POST /api/v1/messages` | Claude Messages-compatible chat |
+| `POST /api/v1/messages/count_tokens` | Token estimate |
+| `POST /api/v1/responses` | OpenAI Responses-compatible chat |
+| `POST /api/v1/responses/compact` | Compact a conversation |
+| `GET /api/v1/models`, `GET /api/v1/models/info` | Model listing / catalogue |
+| `POST /api/v1/embeddings` | Embeddings passthrough |
+| `POST /api/v1/images/generations` | Image generation passthrough |
+| `POST /api/v1/audio/speech`, `/audio/transcriptions` | Speech synthesis / transcription |
+| `GET /api/v1/audio/voices` | TTS voices |
+| `/api/v1/files`, `/api/v1/batches` | File and batch storage |
+| `POST /api/v1/search`, `/api/v1/web/fetch` | Web search / fetch helpers |
+| `POST /api/v1beta/models/{model}:generateContent` | Gemini-compatible generateContent |
+| `POST /api/v1beta/models/{model}:streamGenerateContent` | Gemini-compatible streaming |
+| `GET /api/v1beta/models` | Gemini-compatible model list |
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Models are addressed as `provider/model`, a combo name, or a model alias configured in Settings. Requests authenticate with `Authorization: Bearer <key>` or `x-api-key: <key>`.
 
-## Security Vulnerabilities
+## Management API
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+All `/api/*` routes except `/api/health`, `/api/version`, `/api/init`, `/api/auth/*` and `/api/changelog` require the dashboard session cookie. Groups: settings (including history, rollback, export, auto-backup, proxy-test), keys, combos, providers, provider-nodes, proxy-pools, models (alias, custom, disabled, availability, test, catalog-sync), pricing, model-editor, usage, metrics, request-details, security/access events, error logs, tags, backup, notifications, oauth imports, theme, locale, shutdown.
 
-## License
+## Layout
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+- `src/app.rs` — application wiring, migrations, auth, middleware
+- `src/routes/` — web (Inertia) and API route tables
+- `src/http/handlers/` — request handlers by resource
+- `src/services/gateway/` — provider registry (149 providers), format translators, executor/streaming engine
+- `src/services/storage/` — SQLite-backed storage (settings, keys, combos, providers, usage, kv, observability)
+- `src/auth.rs` — dashboard JWT cookie auth
+- `database/migrations/` — schema (22 legacy tables)
+- `resources/js/pages/` — Inertia React pages
+- `deploy/` — imrnes and orange deployment scripts/units
+- `docs/migration/STATUS.md` — migration status and remaining work
+
+## Development
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+npm run types:check
+npm run check
+npm run build
+```
+
+See `AGENTS.md` and `docs/ARCHITECTURE.md` for conventions and architecture details.

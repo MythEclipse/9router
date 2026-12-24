@@ -1,0 +1,152 @@
+use laravel::testing::prelude::*;
+
+async fn login(app: &Application) -> laravel::testing::TestResponse {
+    let response = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
+    response.assert_ok();
+    response
+}
+
+#[laravel::test]
+async fn models_alias_custom_disabled_and_editor(app: Application) {
+    let session = login(&app).await;
+
+    app.put("/api/models/alias")
+        .with_cookies_from(&session)
+        .json(json!({ "aliases": { "fast": "openai/gpt-4o-mini" } }))
+        .await
+        .assert_ok()
+        .assert_json_path("aliases.fast", json!("openai/gpt-4o-mini"));
+    app.get("/api/models/alias")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("aliases.fast", json!("openai/gpt-4o-mini"));
+
+    app.post("/api/models/custom")
+        .with_cookies_from(&session)
+        .json(json!({ "id": "my-model", "provider": "openai", "name": "My Model" }))
+        .await
+        .assert_status(201)
+        .assert_json_path("model.id", json!("my-model"));
+    app.get("/api/models/custom")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("models.0.id", json!("my-model"));
+    app.delete("/api/models/custom")
+        .with_cookies_from(&session)
+        .json(json!({ "id": "my-model" }))
+        .await
+        .assert_ok()
+        .assert_json_path("removed", json!(true));
+
+    app.post("/api/models/disabled")
+        .with_cookies_from(&session)
+        .json(json!({ "models": ["openai/gpt-3.5-turbo"] }))
+        .await
+        .assert_ok()
+        .assert_json_path("models.0", json!("openai/gpt-3.5-turbo"));
+
+    app.post("/api/models/test")
+        .with_cookies_from(&session)
+        .json(json!({ "model": "openai/gpt-4o-mini" }))
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(true));
+
+    app.post("/api/models/catalog-sync")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(true));
+
+    app.put("/api/model-editor")
+        .with_cookies_from(&session)
+        .json(json!({ "providers": ["openai"] }))
+        .await
+        .assert_ok()
+        .assert_json_path("providers.0", json!("openai"));
+}
+
+#[laravel::test]
+async fn settings_history_rollback_and_theme_locale(app: Application) {
+    let session = login(&app).await;
+
+    app.patch("/api/settings")
+        .with_cookies_from(&session)
+        .json(json!({ "siteName": "first" }))
+        .await
+        .assert_ok();
+
+    let history = app.get("/api/settings/history").with_cookies_from(&session).await;
+    history.assert_ok();
+    let entries = history.json()["history"].as_array().cloned().unwrap_or_default();
+    let last_id = entries
+        .last()
+        .and_then(|e| e.get("id"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    assert!(last_id.is_some(), "expected settings history entry");
+
+    app.post("/api/settings/rollback")
+        .with_cookies_from(&session)
+        .json(json!({ "id": last_id.unwrap() }))
+        .await
+        .assert_ok();
+
+    app.put("/api/theme")
+        .with_cookies_from(&session)
+        .json(json!({ "theme": "dark" }))
+        .await
+        .assert_ok()
+        .assert_json_path("theme", json!("dark"));
+    app.get("/api/theme")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("theme", json!("dark"));
+
+    app.put("/api/locale")
+        .with_cookies_from(&session)
+        .json(json!({ "locale": "id" }))
+        .await
+        .assert_ok()
+        .assert_json_path("locale", json!("id"));
+
+    app.get("/api/settings/require-login")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("requireLogin", json!(true));
+}
+
+#[laravel::test]
+async fn notifications_oauth_import_and_pricing(app: Application) {
+    let session = login(&app).await;
+
+    app.post("/api/notifications")
+        .with_cookies_from(&session)
+        .json(json!({ "title": "hello" }))
+        .await
+        .assert_status(201)
+        .assert_json_path("title", json!("hello"));
+    app.get("/api/notifications")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("notifications.0.title", json!("hello"));
+    app.get("/api/notifications/alerts")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+
+    app.post("/api/oauth/codex/import-token")
+        .with_cookies_from(&session)
+        .json(json!({ "accessToken": "tok", "refreshToken": "ref" }))
+        .await
+        .assert_status(201)
+        .assert_json_path("ok", json!(true))
+        .assert_json_path("connection.provider", json!("codex"));
+
+    app.get("/api/pricing").with_cookies_from(&session).await.assert_ok();
+}

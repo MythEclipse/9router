@@ -1,5 +1,6 @@
 pub mod api_keys;
 pub mod combos;
+pub mod kv;
 pub mod observability;
 pub mod provider_nodes;
 pub mod providers;
