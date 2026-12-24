@@ -1,3 +1,10 @@
+# v37.13.1 (2026-12-24) · 1 commit
+
+## Chores
+- **Tooling**: exclude `.github/**` from `vp check` formatting
+
+  The ops-template GitHub workflow and Dependabot YAML files use their own style; ignoring `.github/**` in `fmt.ignorePatterns` keeps `npm run check` green without reformatting those synced files.
+
 # v37.13.0 (2026-12-24) · 1 commit
 
 ## Features
