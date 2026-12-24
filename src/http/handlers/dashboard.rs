@@ -69,6 +69,11 @@ pub async fn usage_page() -> laravel::Result<Page> {
     Ok(inertia::render("Usage", props! { totals, history }))
 }
 
+pub async fn logs_page() -> laravel::Result<Page> {
+    let logs = usage::recent(200).await?;
+    Ok(inertia::render("Logs", props! { logs }))
+}
+
 pub async fn settings_page() -> laravel::Result<Page> {
     let mut settings = crate::services::storage::settings::read().await?;
     if let Some(map) = settings.as_object_mut() {
@@ -93,7 +98,6 @@ macro_rules! resource_page {
 
 resource_page!(
     analytics_page => ("Analytics", "/api/usage/stats"),
-    logs_page => ("Logs", "/api/usage/logs"),
     errors_page => ("Errors", "/api/usage/errors"),
     security_page => ("Security", "/api/security/events"),
     access_events_page => ("Access Events", "/api/access-events"),

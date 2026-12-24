@@ -4,7 +4,6 @@ use laravel::testing::prelude::*;
 async fn dashboard_resource_pages_render(app: Application) {
     let paths = [
         "/analytics",
-        "/logs",
         "/errors",
         "/security",
         "/access-events",
@@ -39,4 +38,5 @@ async fn dashboard_resource_pages_render(app: Application) {
         let response = app.get(path).await;
         response.assert_ok().assert_see("Resource");
     }
+    app.get("/logs").await.assert_ok().assert_see("Logs");
 }
