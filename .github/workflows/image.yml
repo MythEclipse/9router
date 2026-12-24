@@ -1,12 +1,18 @@
 name: Container image
 
 on:
-    push:
-        branches: [master]
-        paths-ignore:
-            - 'deploy/**'
-            - '**/*.md'
+    workflow_call:
+        inputs:
+            release_tag:
+                description: GitHub Release tag to package
+                required: true
+                type: string
     workflow_dispatch:
+        inputs:
+            release_tag:
+                description: GitHub Release tag to package
+                required: true
+                type: string
 
 permissions:
     contents: read
@@ -16,8 +22,28 @@ jobs:
     image:
         name: Build and publish image
         runs-on: ubuntu-latest
+        env:
+            RELEASE_TAG: ${{ inputs.release_tag }}
         steps:
             - uses: actions/checkout@v7
+              with:
+                  ref: ${{ inputs.release_tag }}
+
+            - name: Download release archive
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  set -euo pipefail
+                  gh release download "$RELEASE_TAG" \
+                    --repo "$GITHUB_REPOSITORY" \
+                    --pattern '9router-linux-amd64.tar.gz'
+                  mkdir -p image-context
+                  tar -xzf 9router-linux-amd64.tar.gz -C image-context
+                  cp Dockerfile image-context/Dockerfile
+                  test -x image-context/9router
+                  test -d image-context/public
+                  test -d image-context/resources/views
+                  test -d image-context/database/migrations
 
             - uses: docker/setup-buildx-action@v3
 
@@ -29,10 +55,11 @@ jobs:
 
             - uses: docker/build-push-action@v6
               with:
-                  context: .
+                  context: ./image-context
                   platforms: linux/amd64
                   push: true
-                  build-args: APP_VERSION=${{ github.sha }}
+                  build-args: APP_VERSION=${{ inputs.release_tag }}
                   tags: |
                       ghcr.io/mytheclipse/9router:latest
+                      ghcr.io/mytheclipse/9router:${{ inputs.release_tag }}
                       ghcr.io/mytheclipse/9router:${{ github.sha }}

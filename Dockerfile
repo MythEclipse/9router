@@ -1,24 +1,7 @@
 # syntax=docker/dockerfile:1
 ARG APP_VERSION=unknown
 
-FROM node:24-bookworm AS assets
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
-COPY . .
-RUN npm run build
-
-FROM rust:1-bookworm AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends pkg-config && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY Cargo.toml Cargo.lock ./
-# Warm dependency compilation with a stub main so source changes do not rebuild crates.
-RUN mkdir -p src && printf 'fn main() {}\n' > src/main.rs && touch src/lib.rs && cargo build --release && rm -rf src
-COPY . .
-COPY --from=assets /app/public/build /app/public/build
-RUN cargo build --release
-
-FROM debian:bookworm-slim AS runner
+FROM ubuntu:24.04
 ARG APP_VERSION
 LABEL org.opencontainers.image.title="9router" \
       org.opencontainers.image.version="${APP_VERSION}"
@@ -29,9 +12,11 @@ RUN apt-get update \
     && chown -R 9router:9router /var/lib/9router \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=builder /app/target/release/9router /usr/local/bin/9router
-COPY --from=builder /app/CHANGELOG.md /app/CHANGELOG.md
-COPY --from=builder /app/public/build /app/public/build
+COPY --chmod=0755 9router /usr/local/bin/9router
+COPY CHANGELOG.md /app/CHANGELOG.md
+COPY public /app/public
+COPY resources/views /app/resources/views
+COPY database/migrations /app/database/migrations
 ENV PORT=20128 \
     SERVER_HOST=0.0.0.0 \
     DATA_DIR=/var/lib/9router \

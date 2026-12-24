@@ -123,9 +123,20 @@ jobs:
                   bin: 9router
                   target: ${{ matrix.target }}
                   archive: ${{ matrix.archive }}
-                  include: resources/views,public,database/migrations
+                  include: resources/views,public,database/migrations,CHANGELOG.md
                   ref: refs/tags/v${{ needs.version.outputs.version }}
                   token: ${{ secrets.GITHUB_TOKEN }}
+
+    container-image:
+        name: Build and publish container image
+        needs: [version, build]
+        permissions:
+            contents: read
+            packages: write
+        uses: ./.github/workflows/image.yml
+        with:
+            release_tag: ${{ needs.version.outputs.tag }}
+        secrets: inherit
 
     publish-npm:
         name: Publish npm wrapper
