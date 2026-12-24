@@ -3,7 +3,7 @@
 ## Features
 - **Dashboard**: rich Diagnostics page
 
-  `/diagnostics` renders a `Diagnostics` Inertia page built from new shared `usage::latency_payload()` and `usage::model_comparison_payload()` helpers (still backing `GET /api/usage/latency` and `/api/usage/model-comparison`) plus `observability::list_error_logs(200)`: latency cards (samples, avg, p95, max), per-model latency table sorted fastest-first, and a searchable error-log table with click-to-expand stack and payload. Files: `src/http/handlers/usage.rs`, `src/http/handlers/dashboard.rs`, `resources/js/pages/Diagnostics.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+  `/diagnostics` renders a `Diagnostics` Inertia page built from new shared `usage::latency_payload()` and `usage::model_comparison_payload()` helpers (still backing `GET /api/usage/latency` and `/api/usage/model-comparison`) plus `observability::list_error_logs(200)`: latency cards (samples, avg, p95, max), per-model latency table sorted fastest-first, and a searchable error-log table with click-to-expand stack and payload. `latency()` and `model_comparison()` now delegate to the shared payload helpers (19 lines changed in `usage.rs`); `dashboard.rs` adds `diagnostics_page` (15 lines changed); `Diagnostics.tsx` (178 lines) keeps a search box for logs and an expandable detail panel. Files: `src/http/handlers/usage.rs`, `src/http/handlers/dashboard.rs`, `resources/js/pages/Diagnostics.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
 
 # v37.22.0 (2026-12-24) · 1 commit
 
