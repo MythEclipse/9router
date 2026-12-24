@@ -819,6 +819,7 @@ pub struct KiroStreamState {
     in_thinking: bool,
     pub stop_reason: Option<String>,
     pub prompt_tokens: i64,
+    pub cached_tokens: i64,
     pub completion_tokens: i64,
     pub has_native_usage: bool,
     estimated_prompt_tokens: i64,
@@ -837,6 +838,7 @@ impl KiroStreamState {
             in_thinking: false,
             stop_reason: None,
             prompt_tokens: 0,
+            cached_tokens: 0,
             completion_tokens: 0,
             has_native_usage: false,
             estimated_prompt_tokens,
@@ -862,15 +864,23 @@ impl KiroStreamState {
     }
 
     fn read_token_usage(&mut self, obj: &Value) {
-        let prompt = obj
-            .get("inputTokens")
-            .or_else(|| obj.get("prompt_tokens"))
+        if let Some(cached) = obj
+            .get("cacheReadInputTokens")
+            .or_else(|| obj.get("cached_tokens"))
             .and_then(Value::as_i64)
+        {
+            self.cached_tokens = cached;
+        }
+        let prompt = obj
+            .get("uncachedInputTokens")
+            .and_then(Value::as_i64)
+            .map(|uncached| uncached + self.cached_tokens)
             .or_else(|| {
-                let uncached = obj.get("uncachedInputTokens").and_then(Value::as_i64)?;
-                let cached = obj.get("cacheReadInputTokens").and_then(Value::as_i64).unwrap_or(0);
-                Some(uncached + cached)
-            });
+                obj.get("inputTokens")
+                    .or_else(|| obj.get("prompt_tokens"))
+                    .and_then(Value::as_i64)
+            })
+            .map(|prompt| prompt.max(self.cached_tokens));
         let completion = obj
             .get("outputTokens")
             .or_else(|| obj.get("completion_tokens"))
@@ -1087,6 +1097,7 @@ impl KiroStreamState {
         }
         let usage = json!({
             "prompt_tokens": self.prompt_tokens,
+            "prompt_tokens_details": { "cached_tokens": self.cached_tokens },
             "completion_tokens": self.completion_tokens,
             "total_tokens": self.prompt_tokens + self.completion_tokens,
         });
@@ -1139,6 +1150,7 @@ impl KiroStreamState {
             }],
             "usage": {
                 "prompt_tokens": self.prompt_tokens,
+                "prompt_tokens_details": { "cached_tokens": self.cached_tokens },
                 "completion_tokens": self.completion_tokens,
                 "total_tokens": self.prompt_tokens + self.completion_tokens,
             },
@@ -1268,7 +1280,13 @@ mod tests {
         ));
         raw.extend_from_slice(&encode_event_frame(
             &[(":message-type", "event"), (":event-type", "metadataEvent")],
-            Some(&json!({ "tokenUsage": { "inputTokens": 12, "outputTokens": 5 } })),
+            Some(&json!({
+                "tokenUsage": {
+                    "uncachedInputTokens": 10,
+                    "cacheReadInputTokens": 2,
+                    "outputTokens": 5,
+                }
+            })),
         ));
 
         let resp = decode_response_to_openai(&raw, "kr/qwen3-coder-next", 10).unwrap();
@@ -1280,6 +1298,7 @@ mod tests {
         );
         assert_eq!(resp["choices"][0]["finish_reason"], "tool_calls");
         assert_eq!(resp["usage"]["prompt_tokens"], 12);
+        assert_eq!(resp["usage"]["prompt_tokens_details"]["cached_tokens"], 2);
         assert_eq!(resp["usage"]["completion_tokens"], 5);
     }
 

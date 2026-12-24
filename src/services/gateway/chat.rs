@@ -39,6 +39,7 @@ struct Target {
     provider_alias: String,
     provider_entry: Option<&'static Value>,
     model_id: String,
+    is_combo: bool,
     /// Model id sent upstream (`upstreamModelId` when the registry declares one).
     upstream_model: String,
     /// Custom `providerNodes` overrides when the alias is a user-defined node.
@@ -79,6 +80,9 @@ async fn resolve_candidates(model_str: &str) -> Vec<Target> {
                     .or_else(|| item.get("id").and_then(Value::as_str).map(str::to_string));
                 if let Some(member) = member {
                     let mut resolved = resolve_single(&member).await;
+                    for target in &mut resolved {
+                        target.is_combo = true;
+                    }
                     targets.append(&mut resolved);
                 }
             }
@@ -111,6 +115,7 @@ async fn resolve_single(model: &str) -> Vec<Target> {
                 provider_alias: providers::alias_of(entry).to_string(),
                 provider_entry: Some(entry),
                 model_id: rest.to_string(),
+                is_combo: false,
                 upstream_model: providers::upstream_model_id(entry, rest),
                 node_provider_id: None,
                 node_base_url: None,
@@ -137,6 +142,7 @@ async fn resolve_single(model: &str) -> Vec<Target> {
                 provider_alias: alias.to_string(),
                 provider_entry: None,
                 model_id: rest.to_string(),
+                is_combo: false,
                 upstream_model: rest.to_string(),
                 node_provider_id: node.get("id").and_then(Value::as_str).map(str::to_string),
                 node_base_url: node.get("baseUrl").and_then(Value::as_str).map(str::to_string),
@@ -149,6 +155,7 @@ async fn resolve_single(model: &str) -> Vec<Target> {
             provider_alias: alias.to_string(),
             provider_entry: None,
             model_id: rest.to_string(),
+            is_combo: false,
             upstream_model: rest.to_string(),
             node_provider_id: None,
             node_base_url: None,
@@ -168,6 +175,7 @@ async fn resolve_single(model: &str) -> Vec<Target> {
                 provider_alias: alias.to_string(),
                 provider_entry: Some(entry),
                 model_id: model.to_string(),
+                is_combo: false,
                 upstream_model: providers::upstream_model_id(entry, model),
                 node_provider_id: None,
                 node_base_url: None,
@@ -593,11 +601,20 @@ fn apply_codebuddy_headers(headers: &mut HeaderMap, connection: Option<&Value>) 
     set(headers, "x-user-id", user_id);
 }
 
+fn include_stream_usage(body: &mut Value) {
+    let Some(map) = body.as_object_mut() else { return };
+    match map.entry("stream_options").or_insert_with(|| json!({})) {
+        Value::Object(options) => {
+            options.insert("include_usage".into(), json!(true));
+        }
+        options => *options = json!({ "include_usage": true }),
+    }
+}
+
 fn prepare_codebuddy_body(body: &mut Value) {
+    include_stream_usage(body);
     let Some(map) = body.as_object_mut() else { return };
     map.insert("stream".into(), json!(true));
-    map.entry("stream_options")
-        .or_insert_with(|| json!({ "include_usage": true }));
     map.entry("temperature").or_insert_with(|| json!(1));
     if !map.contains_key("max_tokens") && !map.contains_key("max_completion_tokens") {
         map.insert("max_tokens".into(), json!(24000));
@@ -871,10 +888,9 @@ fn build_upstream_body(
         if stream {
             map.insert("stream".into(), json!(true));
         }
-        if stream && format == UpstreamFormat::OpenAi {
-            map.entry("stream_options")
-                .or_insert_with(|| json!({ "include_usage": true }));
-        }
+    }
+    if stream && format == UpstreamFormat::OpenAi {
+        include_stream_usage(&mut internal);
     }
     match format {
         UpstreamFormat::OpenAi | UpstreamFormat::Ollama => {
@@ -924,7 +940,8 @@ fn usage_from_openai(openai: &Value) -> (i64, i64) {
     let prompt = usage
         .and_then(|u| u.get("prompt_tokens"))
         .and_then(Value::as_i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .max(usage.map(cached_tokens_from_usage).unwrap_or(0));
     let completion = usage
         .and_then(|u| u.get("completion_tokens"))
         .and_then(Value::as_i64)
@@ -932,18 +949,39 @@ fn usage_from_openai(openai: &Value) -> (i64, i64) {
     (prompt, completion)
 }
 
-fn cached_tokens_from_openai(openai: &Value) -> i64 {
-    let Some(usage) = openai.get("usage") else {
-        return 0;
-    };
+fn cached_tokens_from_usage(usage: &Value) -> i64 {
     usage
         .get("prompt_tokens_details")
-        .and_then(|d| d.get("cached_tokens"))
+        .and_then(|details| details.get("cached_tokens"))
+        .or_else(|| {
+            usage
+                .get("input_tokens_details")
+                .and_then(|details| details.get("cached_tokens"))
+        })
         .or_else(|| usage.get("prompt_cache_hit_tokens"))
         .or_else(|| usage.get("cache_read_input_tokens"))
         .or_else(|| usage.get("cached_tokens"))
         .and_then(Value::as_i64)
         .unwrap_or(0)
+}
+
+fn cached_tokens_from_openai(openai: &Value) -> i64 {
+    openai.get("usage").map(cached_tokens_from_usage).unwrap_or(0)
+}
+
+fn prompt_tokens_from_claude(usage: &Value) -> Option<i64> {
+    let input = usage.get("input_tokens").and_then(Value::as_i64);
+    let cache_read = usage
+        .get("cache_read_input_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let cache_creation = usage
+        .get("cache_creation_input_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    input
+        .or_else(|| (cache_read > 0 || cache_creation > 0).then_some(0))
+        .map(|input| input + cache_read + cache_creation)
 }
 
 fn extract_api_key(request: &Request) -> Option<String> {
@@ -1371,6 +1409,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     client,
                     model: model_name.clone(),
                     requested_model: model_str.clone(),
+                    is_combo: target.is_combo,
                     provider: target.provider_alias.clone(),
                     connection_id: upstream.connection_id.clone(),
                     api_key_id: api_key_id.clone(),
@@ -1470,18 +1509,19 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         provider: &transform.provider,
                         model: &transform.model,
                         requested_model: Some(&transform.requested_model),
+                        is_combo: transform.is_combo,
                         connection_id: transform.connection_id.as_deref(),
                         api_key: transform.api_key_id.as_deref(),
                         endpoint: &transform.endpoint,
                         prompt_tokens: usage_prompt,
                         completion_tokens: usage_completion,
-                        cached_tokens: 0,
+                        cached_tokens: state.cached_tokens,
                         cost: 0.0,
                         status: "success",
                         request_id: &state.request_id,
                         latency_ms: Some(latency_ms),
                         ttft_ms: state.ttft_ms,
-                        cached: false,
+                        cached: state.cached_tokens > 0,
                         meta: None,
                     })
                     .await;
@@ -1644,6 +1684,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 provider: &target.provider_alias,
                 model: &model_name,
                 requested_model: Some(&model_str),
+                is_combo: target.is_combo,
                 connection_id: upstream.connection_id.as_deref(),
                 api_key: api_key_id.as_deref(),
                 endpoint: &endpoint,
@@ -1715,6 +1756,7 @@ struct StreamContext {
     client: ClientFormat,
     model: String,
     requested_model: String,
+    is_combo: bool,
     provider: String,
     connection_id: Option<String>,
     api_key_id: Option<String>,
@@ -1733,6 +1775,7 @@ struct SseState {
     request_id: String,
     ttft_ms: Option<i64>,
     saw_text: bool,
+    cached_tokens: i64,
 }
 
 impl SseState {
@@ -1748,6 +1791,7 @@ impl SseState {
             request_id: uuid::Uuid::new_v4().to_string(),
             ttft_ms: None,
             saw_text: false,
+            cached_tokens: 0,
         }
     }
 }
@@ -1808,18 +1852,23 @@ fn transform_line_with_state(
                 transform_gemini_payload(ctx, inner, state, usage_prompt, usage_completion)
             }
             UpstreamFormat::OpenAiResponses => {
-                if ctx.client == ClientFormat::Responses {
-                    if payload.get("type").and_then(Value::as_str) == Some("response.completed")
-                        && let Some(u) = payload.get("response").and_then(|r| r.get("usage"))
-                    {
+                if payload.get("type").and_then(Value::as_str) == Some("response.completed") {
+                    if let Some(u) = payload.get("response").and_then(|r| r.get("usage")) {
                         if let Some(p) = u.get("input_tokens").and_then(Value::as_i64) {
                             *usage_prompt = p;
                         }
                         if let Some(c) = u.get("output_tokens").and_then(Value::as_i64) {
                             *usage_completion = c;
                         }
-                        state.finished = true;
+                        let cached = cached_tokens_from_usage(u);
+                        if cached > 0 {
+                            state.cached_tokens = cached;
+                            *usage_prompt = (*usage_prompt).max(cached);
+                        }
                     }
+                    state.finished = true;
+                }
+                if ctx.client == ClientFormat::Responses {
                     return vec![format!("data: {payload}\n\n")];
                 }
                 match translator::responses_sse_payload_to_openai_chunk(&payload, &ctx.model, resp_state) {
@@ -1873,6 +1922,11 @@ fn transform_openai_payload(
         }
         if let Some(completion) = usage.get("completion_tokens").and_then(Value::as_i64) {
             *usage_completion = completion;
+        }
+        let cached = cached_tokens_from_usage(usage);
+        if cached > 0 {
+            state.cached_tokens = cached;
+            *usage_prompt = (*usage_prompt).max(cached);
         }
     }
     let delta = payload
@@ -2097,10 +2151,14 @@ fn transform_claude_payload(
     }
     match event_type {
         "message_start" => {
-            if let Some(usage) = payload.get("message").and_then(|m| m.get("usage"))
-                && let Some(input) = usage.get("input_tokens").and_then(Value::as_i64)
-            {
-                *usage_prompt = input;
+            if let Some(usage) = payload.get("message").and_then(|m| m.get("usage")) {
+                if let Some(input) = prompt_tokens_from_claude(usage) {
+                    *usage_prompt = input;
+                }
+                let cached = cached_tokens_from_usage(usage);
+                if cached > 0 {
+                    state.cached_tokens = cached;
+                }
             }
             if ctx.client == ClientFormat::OpenAi {
                 return vec![openai_chunk(
@@ -2158,10 +2216,17 @@ fn transform_claude_payload(
             Vec::new()
         }
         "message_delta" => {
-            if let Some(usage) = payload.get("usage")
-                && let Some(output) = usage.get("output_tokens").and_then(Value::as_i64)
-            {
-                *usage_completion = output;
+            if let Some(usage) = payload.get("usage") {
+                if let Some(output) = usage.get("output_tokens").and_then(Value::as_i64) {
+                    *usage_completion = output;
+                }
+                if let Some(input) = prompt_tokens_from_claude(usage) {
+                    *usage_prompt = input;
+                }
+                let cached = cached_tokens_from_usage(usage);
+                if cached > 0 {
+                    state.cached_tokens = cached;
+                }
             }
             match ctx.client {
                 ClientFormat::Claude => return vec![claude_event("message_delta", payload.clone())],
@@ -2217,6 +2282,14 @@ fn transform_gemini_payload(
         }
         if let Some(completion) = usage.get("candidatesTokenCount").and_then(Value::as_i64) {
             *usage_completion = completion;
+        }
+        let cached = usage
+            .get("cachedContentTokenCount")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if cached > 0 {
+            state.cached_tokens = cached;
+            *usage_prompt = (*usage_prompt).max(cached);
         }
     }
     let candidate = payload

@@ -19,6 +19,7 @@ pub struct UsageEntry<'a> {
     pub latency_ms: Option<i64>,
     pub ttft_ms: Option<i64>,
     pub cached: bool,
+    pub is_combo: bool,
     pub meta: Option<&'a str>,
 }
 
@@ -31,14 +32,19 @@ pub async fn record(entry: &UsageEntry<'_>) -> laravel::Result<()> {
     })
     .to_string();
     let cached = if entry.cached || entry.cached_tokens > 0 { 1 } else { 0 };
-    let meta_owned = if let Some(req_model) = entry.requested_model {
+    let meta_owned = if entry.requested_model.is_some() || entry.is_combo {
         let mut obj = entry
             .meta
             .and_then(|s| serde_json::from_str::<Value>(s).ok())
             .filter(|v| v.is_object())
             .unwrap_or_else(|| json!({}));
         if let Some(map) = obj.as_object_mut() {
-            map.insert("requestedModel".into(), json!(req_model));
+            if let Some(req_model) = entry.requested_model {
+                map.insert("requestedModel".into(), json!(req_model));
+            }
+            if entry.is_combo {
+                map.insert("isCombo".into(), json!(true));
+            }
         }
         Some(obj.to_string())
     } else {
@@ -102,6 +108,11 @@ pub async fn recent(limit: i64) -> laravel::Result<Vec<serde_json::Value>> {
                     .and_then(Value::as_str)
             })
             .map(str::to_string);
+        let is_combo = meta_json
+            .as_ref()
+            .and_then(|m| m.get("isCombo"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         out.push(json!({
             "id": id,
@@ -109,6 +120,7 @@ pub async fn recent(limit: i64) -> laravel::Result<Vec<serde_json::Value>> {
             "provider": provider,
             "model": model,
             "requestedModel": requested_model,
+            "isCombo": is_combo,
             "connectionId": connection_id,
             "apiKey": api_key,
             "endpoint": endpoint,

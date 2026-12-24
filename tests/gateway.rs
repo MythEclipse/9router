@@ -32,7 +32,11 @@ async fn mock_upstream(uri: Uri, AxumJson(body): AxumJson<Value>) -> AxumRespons
                 "content": { "role": "model", "parts": [{ "text": "hello from gemini" }] },
                 "finishReason": "STOP",
             }],
-            "usageMetadata": { "promptTokenCount": 3, "candidatesTokenCount": 4 },
+            "usageMetadata": {
+                "promptTokenCount": 3,
+                "candidatesTokenCount": 4,
+                "cachedContentTokenCount": 2,
+            },
         });
         return AxumResponse::builder()
             .status(StatusCode::OK)
@@ -49,7 +53,12 @@ async fn mock_upstream(uri: Uri, AxumJson(body): AxumJson<Value>) -> AxumRespons
             "model": model,
             "content": [{ "type": "text", "text": "hello from claude" }],
             "stop_reason": "end_turn",
-            "usage": { "input_tokens": 5, "output_tokens": 6 },
+            "usage": {
+                "input_tokens": 5,
+                "output_tokens": 6,
+                "cache_read_input_tokens": 2,
+                "cache_creation_input_tokens": 1,
+            },
         });
         return AxumResponse::builder()
             .status(StatusCode::OK)
@@ -66,14 +75,25 @@ async fn mock_upstream(uri: Uri, AxumJson(body): AxumJson<Value>) -> AxumRespons
             "model": model,
             "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "hello from openai" }, "finish_reason": null }],
         });
-        let finish = json!({
+        let mut finish = json!({
             "id": "chatcmpl-mock",
             "object": "chat.completion.chunk",
             "created": 1,
             "model": model,
             "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
-            "usage": { "prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5 },
         });
+        if body
+            .pointer("/stream_options/include_usage")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            finish["usage"] = json!({
+                "prompt_tokens": 0,
+                "prompt_tokens_details": { "cached_tokens": 2 },
+                "completion_tokens": 3,
+                "total_tokens": 5,
+            });
+        }
         let body = format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
         return AxumResponse::builder()
             .status(StatusCode::OK)
@@ -92,7 +112,12 @@ async fn mock_upstream(uri: Uri, AxumJson(body): AxumJson<Value>) -> AxumRespons
             "message": { "role": "assistant", "content": "hello from openai" },
             "finish_reason": "stop",
         }],
-        "usage": { "prompt_tokens": 7, "completion_tokens": 8, "total_tokens": 15 },
+        "usage": {
+            "prompt_tokens": 7,
+            "prompt_tokens_details": { "cached_tokens": 2 },
+            "completion_tokens": 8,
+            "total_tokens": 15,
+        },
     });
     AxumResponse::builder()
         .status(StatusCode::OK)
@@ -152,6 +177,8 @@ async fn openai_chat_passthrough_and_usage(app: Application) {
     assert_eq!(usage["requests"], json!(1));
     assert_eq!(usage["promptTokens"], json!(2));
     assert_eq!(usage["completionTokens"], json!(3));
+    let recent = app::services::storage::usage::recent(1).await.unwrap();
+    assert_eq!(recent[0]["cachedTokens"], json!(2));
 }
 
 #[laravel::test]
@@ -166,6 +193,7 @@ async fn openai_chat_streaming(app: Application) {
         .json(json!({
             "model": "openai/gpt-4o-mini",
             "stream": true,
+            "stream_options": {},
             "messages": [{ "role": "user", "content": "hi" }],
         }))
         .await;
@@ -173,6 +201,11 @@ async fn openai_chat_streaming(app: Application) {
         .assert_ok()
         .assert_see("hello from openai")
         .assert_see("[DONE]");
+
+    let recent = app::services::storage::usage::recent(1).await.unwrap();
+    assert_eq!(recent[0]["promptTokens"], json!(2));
+    assert_eq!(recent[0]["completionTokens"], json!(3));
+    assert_eq!(recent[0]["cachedTokens"], json!(2));
 }
 
 #[laravel::test]
@@ -194,7 +227,11 @@ async fn claude_messages_round_trip(app: Application) {
         .assert_ok()
         .assert_json_path("type", json!("message"))
         .assert_json_path("content.0.text", json!("hello from claude"))
-        .assert_json_path("usage.input_tokens", json!(5));
+        .assert_json_path("usage.input_tokens", json!(5))
+        .assert_json_path("usage.cache_read_input_tokens", json!(2));
+    let recent = app::services::storage::usage::recent(1).await.unwrap();
+    assert_eq!(recent[0]["promptTokens"], json!(8));
+    assert_eq!(recent[0]["cachedTokens"], json!(2));
 }
 
 #[laravel::test]
@@ -214,6 +251,39 @@ async fn gemini_upstream_translates_to_openai(app: Application) {
     response
         .assert_ok()
         .assert_json_path("choices.0.message.content", json!("hello from gemini"));
+    let recent = app::services::storage::usage::recent(1).await.unwrap();
+    assert_eq!(recent[0]["promptTokens"], json!(3));
+    assert_eq!(recent[0]["cachedTokens"], json!(2));
+}
+
+#[laravel::test]
+async fn combo_usage_identifies_requested_combo_and_resolved_provider(app: Application) {
+    let base = start_mock().await;
+    seed_provider("openai", &format!("{base}/v1")).await;
+    let key = seed_key().await;
+    app::services::storage::combos::create(&json!({
+        "name": "preferred-chat",
+        "kind": "fallback",
+        "models": ["openai/gpt-4o-mini"],
+    }))
+    .await
+    .unwrap();
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "preferred-chat",
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await
+        .assert_ok();
+
+    let stats = app::http::handlers::usage::stats_payload().await.unwrap();
+    let request = &stats["recentRequests"][0];
+    assert_eq!(request["requestedModel"], json!("preferred-chat"));
+    assert_eq!(request["isCombo"], json!(true));
+    assert_eq!(request["provider"], json!("openai"));
+    assert_eq!(request["model"], json!("openai/gpt-4o-mini"));
 }
 
 #[laravel::test]

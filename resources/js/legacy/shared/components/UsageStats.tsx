@@ -183,7 +183,7 @@ function LiveRequestRow({ request: r }) {
 	const cleanModel = (r.model || "unknown").replace(/^\/+/, "")
 	// An image or a synthesised voice bills per unit and reports no tokens. A dash
 	// says "this lane has no token count" instead of claiming a real 0↑ 0↓.
-	const spentTokens = r.promptTokens > 0 || r.completionTokens > 0
+	const spentTokens = r.promptTokens > 0 || r.completionTokens > 0 || r.cachedTokens > 0
 	return (
 		<tr className="hover:bg-bg-hover transition-colors group">
 			<td className="py-2 pl-3 pr-1 text-center align-middle">
@@ -205,6 +205,11 @@ function LiveRequestRow({ request: r }) {
 							← {r.requestedModel}
 						</span>
 					)}
+					{r.isCombo && (
+						<span className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-primary/10 text-primary border border-primary/20">
+							combo
+						</span>
+					)}
 					{r.provider && (
 						<span
 							className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-surface-2 text-text-muted/90 self-start sm:self-auto border border-border-subtle truncate max-w-[90px]"
@@ -223,7 +228,8 @@ function LiveRequestRow({ request: r }) {
 						{r.cachedTokens > 0 && (
 							<span
 								className="text-[9px] sm:text-[10px] text-info bg-info/10 px-1 py-0.5 rounded leading-none border border-info/20"
-								title={`${fmt(r.cachedTokens)} cached tokens`}
+								title={`${fmt(r.cachedTokens)} cache-hit tokens`}
+								aria-label={`${fmt(r.cachedTokens)} cache-hit tokens`}
 							>
 								⚡{fmt(r.cachedTokens)}
 							</span>

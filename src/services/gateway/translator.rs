@@ -222,16 +222,18 @@ pub fn claude_to_openai_response(body: &Value, model: &str) -> Value {
         Some("tool_use") => "tool_calls",
         _ => "stop",
     };
-    let input_tokens = body
-        .get("usage")
-        .and_then(|u| u.get("input_tokens"))
+    let usage = body.get("usage").cloned().unwrap_or_else(|| json!({}));
+    let cached_tokens = usage
+        .get("cache_read_input_tokens")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let output_tokens = body
-        .get("usage")
-        .and_then(|u| u.get("output_tokens"))
+    let cache_creation_tokens = usage
+        .get("cache_creation_input_tokens")
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    let input_tokens =
+        usage.get("input_tokens").and_then(Value::as_i64).unwrap_or(0) + cached_tokens + cache_creation_tokens;
+    let output_tokens = usage.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
 
     let mut message = Map::new();
     message.insert("role".into(), json!("assistant"));
@@ -256,6 +258,10 @@ pub fn claude_to_openai_response(body: &Value, model: &str) -> Value {
         }],
         "usage": {
             "prompt_tokens": input_tokens,
+            "prompt_tokens_details": {
+                "cached_tokens": cached_tokens,
+                "cache_creation_tokens": cache_creation_tokens,
+            },
             "completion_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens,
         },
@@ -453,7 +459,15 @@ pub fn gemini_to_openai_response(body: &Value, model: &str) -> Value {
         _ => "stop",
     };
     let usage = body.get("usageMetadata").cloned().unwrap_or_else(|| json!({}));
-    let prompt_tokens = usage.get("promptTokenCount").and_then(Value::as_i64).unwrap_or(0);
+    let cached_tokens = usage
+        .get("cachedContentTokenCount")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let prompt_tokens = usage
+        .get("promptTokenCount")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(cached_tokens);
     let completion_tokens = usage.get("candidatesTokenCount").and_then(Value::as_i64).unwrap_or(0);
 
     let mut message = Map::new();
@@ -479,6 +493,7 @@ pub fn gemini_to_openai_response(body: &Value, model: &str) -> Value {
         }],
         "usage": {
             "prompt_tokens": prompt_tokens,
+            "prompt_tokens_details": { "cached_tokens": cached_tokens },
             "completion_tokens": completion_tokens,
             "total_tokens": prompt_tokens + completion_tokens,
         },
@@ -637,7 +652,14 @@ pub fn openai_response_to_claude(body: &Value, model: &str) -> Value {
         _ => "end_turn",
     };
     let usage = body.get("usage").cloned().unwrap_or_else(|| json!({}));
-    let input_tokens = usage.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let prompt_tokens = usage.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let prompt_details = usage.get("prompt_tokens_details").cloned().unwrap_or_else(|| json!({}));
+    let cache_read_tokens = prompt_details.get("cached_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let cache_creation_tokens = prompt_details
+        .get("cache_creation_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let input_tokens = prompt_tokens.saturating_sub(cache_read_tokens + cache_creation_tokens);
     let output_tokens = usage.get("completion_tokens").and_then(Value::as_i64).unwrap_or(0);
 
     json!({
@@ -648,7 +670,12 @@ pub fn openai_response_to_claude(body: &Value, model: &str) -> Value {
         "content": content,
         "stop_reason": stop_reason,
         "stop_sequence": null,
-        "usage": { "input_tokens": input_tokens, "output_tokens": output_tokens },
+        "usage": {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_read_input_tokens": cache_read_tokens,
+            "cache_creation_input_tokens": cache_creation_tokens,
+        },
     })
 }
 
@@ -1580,6 +1607,22 @@ pub fn responses_sse_payload_to_openai_chunk(
 }
 
 /// Collect an OpenAI SSE or Responses API SSE stream into a single non-streaming OpenAI chat completion.
+fn cached_tokens_from_usage(usage: &Value) -> i64 {
+    usage
+        .get("prompt_tokens_details")
+        .and_then(|details| details.get("cached_tokens"))
+        .or_else(|| {
+            usage
+                .get("input_tokens_details")
+                .and_then(|details| details.get("cached_tokens"))
+        })
+        .or_else(|| usage.get("prompt_cache_hit_tokens"))
+        .or_else(|| usage.get("cache_read_input_tokens"))
+        .or_else(|| usage.get("cached_tokens"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
 pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_responses_sse: bool) -> Result<Value, String> {
     let text = String::from_utf8_lossy(raw_bytes);
     let mut content = String::new();
@@ -1587,6 +1630,7 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
     let mut finish_reason: Option<String> = None;
     let mut prompt_tokens = 0i64;
     let mut completion_tokens = 0i64;
+    let mut cached_tokens = 0i64;
     let mut tools: Vec<(String, String, String)> = Vec::new();
     let mut resp_state = ResponsesStreamState::default();
 
@@ -1609,6 +1653,14 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
                 .or_else(|| err.as_str())
                 .unwrap_or("Upstream SSE error");
             return Err(msg.to_string());
+        }
+        let raw_usage = if is_responses_sse {
+            payload.get("response").and_then(|response| response.get("usage"))
+        } else {
+            payload.get("usage")
+        };
+        if let Some(usage) = raw_usage {
+            cached_tokens = cached_tokens.max(cached_tokens_from_usage(usage));
         }
         let chunk = if is_responses_sse {
             match responses_sse_payload_to_openai_chunk(&payload, model, &mut resp_state)? {
@@ -1710,9 +1762,10 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
             "finish_reason": fr,
         }],
         "usage": {
-            "prompt_tokens": prompt_tokens,
+            "prompt_tokens": prompt_tokens.max(cached_tokens),
+            "prompt_tokens_details": { "cached_tokens": cached_tokens },
             "completion_tokens": completion_tokens,
-            "total_tokens": prompt_tokens + completion_tokens,
+            "total_tokens": prompt_tokens.max(cached_tokens) + completion_tokens,
         },
     }))
 }
