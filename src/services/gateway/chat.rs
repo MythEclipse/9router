@@ -24,6 +24,7 @@ enum UpstreamFormat {
     Gemini,
     Vertex,
     Ollama,
+    Unsupported,
 }
 
 struct Target {
@@ -252,8 +253,36 @@ fn format_from_entry(entry: &Value) -> UpstreamFormat {
         "gemini" => UpstreamFormat::Gemini,
         "vertex" => UpstreamFormat::Vertex,
         "ollama" => UpstreamFormat::Ollama,
+        "kiro" | "cursor" | "antigravity" | "commandcode" | "deepseek-web" | "gemini-web" | "kimi-web"
+        | "openai-responses" => UpstreamFormat::Unsupported,
         _ => UpstreamFormat::OpenAi,
     }
+}
+
+fn has_valid_openai_choices(value: &Value) -> bool {
+    let Some(first) = value
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+    else {
+        return false;
+    };
+    let Some(msg) = first.get("message") else {
+        return false;
+    };
+    let has_content = msg
+        .get("content")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let has_reasoning = msg
+        .get("reasoning_content")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let has_tools = msg
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty());
+    has_content || has_reasoning || has_tools
 }
 
 fn normalize_base_url(base: &str, format: UpstreamFormat, model: &str) -> String {
@@ -288,7 +317,7 @@ fn normalize_base_url(base: &str, format: UpstreamFormat, model: &str) -> String
             }
         }
         // Vertex's URL carries project/location and is assembled in `build_upstream`.
-        UpstreamFormat::Vertex => trimmed.to_string(),
+        UpstreamFormat::Vertex | UpstreamFormat::Unsupported => trimmed.to_string(),
         UpstreamFormat::Ollama => {
             if trimmed.ends_with("/api/chat") || trimmed.ends_with("/api/generate") {
                 trimmed.to_string()
@@ -578,7 +607,21 @@ fn build_upstream_body(
         }
     }
     match format {
-        UpstreamFormat::OpenAi | UpstreamFormat::Ollama => internal,
+        UpstreamFormat::OpenAi | UpstreamFormat::Ollama | UpstreamFormat::Unsupported => {
+            if let Some(map) = internal.as_object_mut()
+                && target
+                    .provider_entry
+                    .and_then(|e| e.get("transport"))
+                    .and_then(|t| t.get("quirks"))
+                    .and_then(|q| q.get("dropClientMetadata"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            {
+                map.remove("metadata");
+                map.remove("user");
+            }
+            internal
+        }
         UpstreamFormat::Claude => translator::openai_to_claude_request(&internal, &target.upstream_model),
         UpstreamFormat::Gemini | UpstreamFormat::Vertex => translator::openai_to_gemini_request(&internal),
     }
@@ -586,7 +629,7 @@ fn build_upstream_body(
 
 fn response_to_client(format: UpstreamFormat, client: ClientFormat, value: Value, model: &str) -> Value {
     let openai = match format {
-        UpstreamFormat::OpenAi => value,
+        UpstreamFormat::OpenAi | UpstreamFormat::Unsupported => value,
         UpstreamFormat::Claude => translator::claude_to_openai_response(&value, model),
         UpstreamFormat::Gemini | UpstreamFormat::Vertex => translator::gemini_to_openai_response(&value, model),
         UpstreamFormat::Ollama => ollama_to_openai_response(&value, model),
@@ -870,7 +913,18 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
     }
 
     let mut last_error: Option<String> = None;
-    for target in targets {
+    let total_targets = targets.len();
+    for (target_idx, target) in targets.into_iter().enumerate() {
+        let has_more_targets = target_idx + 1 < total_targets;
+        if target.provider_entry.map(format_from_entry) == Some(UpstreamFormat::Unsupported) {
+            let reason = format!(
+                "Skipping unsupported upstream format for {}/{}",
+                target.provider_alias, target.model_id
+            );
+            crate::services::console_log::push(format!("[WARN] {reason}"));
+            last_error = Some(reason);
+            continue;
+        }
         let Some(mut upstream) = build_upstream(&target, stream).await else {
             last_error = Some(format!("No credentials for provider {}", target.provider_alias));
             continue;
@@ -931,7 +985,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         let status = response.status();
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
-            if status.is_client_error() && status.as_u16() != 429 {
+            crate::services::console_log::push(format!(
+                "[WARN] ✗ {status} {}/{}",
+                target.provider_alias, target.model_id
+            ));
+            if status.is_client_error() && status.as_u16() != 429 && !has_more_targets {
                 return Ok(error_response(client, status.as_u16(), &text));
             }
             last_error = Some(format!("Upstream returned {status}: {text}"));
@@ -1024,15 +1082,42 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             ));
         }
 
-        let upstream_json: Value = response.json().await.unwrap_or_else(|_| json!({}));
+        let raw_bytes = response.bytes().await.unwrap_or_default();
+        let Ok(upstream_json) = serde_json::from_slice::<Value>(&raw_bytes) else {
+            let msg = format!(
+                "Upstream returned non-JSON body for {}/{}",
+                target.provider_alias, target.model_id
+            );
+            crate::services::console_log::push(format!("[WARN] {msg}"));
+            last_error = Some(msg);
+            continue;
+        };
+        if upstream_json.get("error").is_some() {
+            let msg = format!(
+                "Upstream returned error payload for {}/{}",
+                target.provider_alias, target.model_id
+            );
+            crate::services::console_log::push(format!("[WARN] {msg}"));
+            last_error = Some(msg);
+            continue;
+        }
         let openai_equivalent = match upstream.format {
-            UpstreamFormat::OpenAi => upstream_json.clone(),
+            UpstreamFormat::OpenAi | UpstreamFormat::Unsupported => upstream_json.clone(),
             UpstreamFormat::Claude => translator::claude_to_openai_response(&upstream_json, &model_name),
             UpstreamFormat::Gemini | UpstreamFormat::Vertex => {
                 translator::gemini_to_openai_response(&upstream_json, &model_name)
             }
             UpstreamFormat::Ollama => ollama_to_openai_response(&upstream_json, &model_name),
         };
+        if !has_valid_openai_choices(&openai_equivalent) {
+            let msg = format!(
+                "Upstream returned no choices for {}/{}",
+                target.provider_alias, target.model_id
+            );
+            crate::services::console_log::push(format!("[WARN] {msg}"));
+            last_error = Some(msg);
+            continue;
+        }
         let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
         let request_id = uuid::Uuid::new_v4().to_string();
         let latency_ms = started.elapsed().as_millis() as i64;
@@ -1195,7 +1280,7 @@ fn transform_line(
         return match ctx.upstream {
             UpstreamFormat::OpenAi => transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion),
             UpstreamFormat::Claude => transform_claude_payload(ctx, &payload, state, usage_prompt, usage_completion),
-            UpstreamFormat::Gemini | UpstreamFormat::Vertex => {
+            UpstreamFormat::Gemini | UpstreamFormat::Vertex | UpstreamFormat::Unsupported => {
                 transform_gemini_payload(ctx, &payload, state, usage_prompt, usage_completion)
             }
             UpstreamFormat::Ollama => transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion),

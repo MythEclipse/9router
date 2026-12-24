@@ -378,6 +378,14 @@ pub fn openai_to_gemini_request(body: &Value) -> Value {
             generation.insert("stopSequences".into(), Value::Array(list));
         }
     }
+    if let Some(rf) = body
+        .get("response_format")
+        .and_then(|v| v.get("type"))
+        .and_then(Value::as_str)
+        && (rf == "json_object" || rf == "json_schema")
+    {
+        generation.insert("responseMimeType".into(), json!("application/json"));
+    }
     if !generation.is_empty() {
         out.insert("generationConfig".into(), Value::Object(generation));
     }
@@ -402,12 +410,20 @@ pub fn openai_to_gemini_request(body: &Value) -> Value {
 
 /// Gemini `generateContent` response -> OpenAI chat completion response.
 pub fn gemini_to_openai_response(body: &Value, model: &str) -> Value {
-    let candidate = body
+    let Some(candidate) = body
         .get("candidates")
         .and_then(Value::as_array)
         .and_then(|list| list.first())
         .cloned()
-        .unwrap_or_else(|| json!({}));
+    else {
+        return json!({
+            "id": format!("chatcmpl-{}", uuid::Uuid::new_v4().simple()),
+            "object": "chat.completion",
+            "created": chrono::Utc::now().timestamp(),
+            "model": model,
+            "choices": [],
+        });
+    };
     let parts = candidate
         .get("content")
         .and_then(|c| c.get("parts"))
