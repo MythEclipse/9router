@@ -125,6 +125,93 @@ pub async fn cli_tool_config(Params(tool): Params<String>) -> laravel::Result<Re
     }))))
 }
 
+pub async fn cli_tool_settings_show(Params(path): Params<String>) -> laravel::Result<Response> {
+    let Some(tool) = cli_tool_id(&path) else {
+        return Ok(Response::new(Json(json!({ "error": "Invalid CLI tool settings route" }))).with_status(404));
+    };
+    let current = settings::read().await?;
+    let config = current
+        .get("cliTools")
+        .and_then(|tools| tools.get(&tool))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let mut public_config = config.clone();
+    let has_api_key = public_config
+        .as_object_mut()
+        .and_then(|config| config.remove("apiKey"))
+        .and_then(|value| value.as_str().map(|key| !key.is_empty()))
+        .unwrap_or(false);
+    let base_url = config.get("baseUrl").and_then(Value::as_str).unwrap_or("");
+    let has_9router = ["localhost", "127.0.0.1", "9router"]
+        .iter()
+        .any(|host| base_url.to_ascii_lowercase().contains(host));
+    Ok(Response::new(Json(json!({
+        "installed": false,
+        "config": public_config,
+        "settings": { "hasApiKey": has_api_key },
+        "has9Router": has_9router,
+        "authPath": "9Router settings",
+        "message": "Direct CLI config-file access is not available in this Rust build; use Manual Config to apply settings."
+    }))))
+}
+
+pub async fn cli_tool_settings_update(Params(path): Params<String>, request: Request) -> laravel::Result<Response> {
+    let Some(tool) = cli_tool_id(&path) else {
+        return Ok(Response::new(Json(json!({ "error": "Invalid CLI tool settings route" }))).with_status(404));
+    };
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let mut current = settings::read().await?;
+    let mut tools = current
+        .get("cliTools")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut config = tools.get(&tool).and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(patch) = body.as_object() {
+        for (key, value) in patch {
+            config.insert(key.clone(), value.clone());
+        }
+    }
+    config.insert("updatedAt".into(), json!(now_iso()));
+    tools.insert(tool.clone(), Value::Object(config));
+    if let Some(settings) = current.as_object_mut() {
+        settings.insert("cliTools".into(), Value::Object(tools));
+    }
+    settings::write(&current).await?;
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "Settings saved in 9Router; use Manual Config to apply them to the CLI tool.",
+        "tool": tool
+    }))))
+}
+
+pub async fn cli_tool_settings_delete(Params(path): Params<String>) -> laravel::Result<Response> {
+    let Some(tool) = cli_tool_id(&path) else {
+        return Ok(Response::new(Json(json!({ "error": "Invalid CLI tool settings route" }))).with_status(404));
+    };
+    let mut current = settings::read().await?;
+    if let Some(tools) = current.get_mut("cliTools").and_then(Value::as_object_mut) {
+        tools.remove(&tool);
+    }
+    settings::write(&current).await?;
+    Ok(Response::new(Json(json!({
+        "success": true,
+        "message": "9Router CLI settings removed"
+    }))))
+}
+
+fn cli_tool_id(path: &str) -> Option<String> {
+    let tool = path.strip_suffix("-settings")?;
+    if tool.is_empty()
+        || !tool
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return None;
+    }
+    Some(tool.to_string())
+}
+
 /// `GET /api/cloud/status` and `/api/cloud/sync`.
 pub async fn cloud_status() -> laravel::Result<Json<Value>> {
     let settings = settings::read().await?;
@@ -211,10 +298,21 @@ pub async fn pxpipe_update(request: Request) -> laravel::Result<Json<Value>> {
     config_update_for("pxpipe", request).await
 }
 pub async fn plugins_show() -> laravel::Result<Json<Value>> {
-    config_show_for("plugins").await
+    let settings = settings::read().await?;
+    Ok(Json(json!({
+        "customPlugins": settings
+            .get("plugins")
+            .and_then(|plugins| plugins.get("customPlugins"))
+            .cloned()
+            .unwrap_or_else(|| json!({}))
+    })))
 }
 pub async fn plugins_update(request: Request) -> laravel::Result<Json<Value>> {
-    config_update_for("plugins", request).await
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let value = merge_setting("plugins", body).await?;
+    Ok(Json(json!({
+        "customPlugins": value.get("customPlugins").cloned().unwrap_or_else(|| json!({}))
+    })))
 }
 
 /// `GET /api/translator/status` — supported client/upstream formats and registry stats.
@@ -371,6 +469,27 @@ pub async fn dashboard_jobs_store(request: Request) -> laravel::Result<Response>
     }
     kv::put("dashboard_jobs", &id, &record).await?;
     Ok(Response::new(Json(record)).with_status(201))
+}
+
+#[laravel::query]
+pub struct DashboardJobDeleteQuery {
+    id: Option<String>,
+}
+
+/// `DELETE /api/dashboard-jobs` — delete a dashboard job by `?id=` or JSON `{ id }`.
+pub async fn dashboard_jobs_destroy(
+    Query(query): Query<DashboardJobDeleteQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let id = query
+        .id
+        .or_else(|| body.get("id").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    if !id.is_empty() {
+        let _ = kv::delete("dashboard_jobs", &id).await;
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// `GET /api/queue` — database queue statistics.

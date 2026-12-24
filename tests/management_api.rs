@@ -61,9 +61,14 @@ async fn api_keys_crud_and_bulk(app: Application) {
     let created = app
         .post("/api/keys")
         .with_cookies_from(&response)
-        .json(json!({ "name": "CI", "allowedModels": "openai/*" }))
+        .json(json!({
+            "name": "CI",
+            "allowedModels": "openai/*",
+            "allowedEndpoints": ["/v1/chat/completions"]
+        }))
         .await;
     created.assert_created().assert_json_path("name", json!("CI"));
+    created.assert_json_path("allowedEndpoints.0", json!("/v1/chat/completions"));
     let body: serde_json::Value = created.json();
     let id = body["id"].as_str().expect("id").to_string();
     assert!(body["key"].as_str().unwrap_or("").starts_with("sk-"));
@@ -76,10 +81,27 @@ async fn api_keys_crud_and_bulk(app: Application) {
 
     app.patch(format!("/api/keys/{id}"))
         .with_cookies_from(&response)
-        .json(json!({ "isActive": false }))
+        .json(json!({ "isActive": false, "allowedEndpoints": ["/v1/models"] }))
         .await
         .assert_ok()
         .assert_json_path("isActive", json!(false));
+
+    app.patch("/api/keys/bulk")
+        .with_cookies_from(&response)
+        .json(json!({
+            "ids": [id.clone(), "missing-key"],
+            "patch": { "allowedEndpoints": ["/v1/chat/completions"] }
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("updated", json!(1))
+        .assert_json_path("missing.0", json!("missing-key"));
+
+    app.get(format!("/api/keys/{id}"))
+        .with_cookies_from(&response)
+        .await
+        .assert_ok()
+        .assert_json_path("allowedEndpoints.0", json!("/v1/chat/completions"));
 
     app.delete(format!("/api/keys/{id}"))
         .with_cookies_from(&response)
@@ -107,6 +129,26 @@ async fn combos_and_provider_connections_crud(app: Application) {
         .await
         .assert_ok()
         .assert_json_path("combos.0.name", json!("fast"));
+
+    app.put(format!("/api/combos/{combo_id}"))
+        .with_cookies_from(&response)
+        .json(json!({ "name": "fast-updated", "models": ["openai/gpt-4o-mini", "kr/qwen3-coder-next"] }))
+        .await
+        .assert_ok()
+        .assert_json_path("name", json!("fast-updated"))
+        .assert_json_path("models.1", json!("kr/qwen3-coder-next"));
+
+    app.get("/api/proxy-pools/import-jobs")
+        .with_cookies_from(&response)
+        .await
+        .assert_ok()
+        .assert_json_path("jobs", json!([]));
+
+    app.delete("/api/proxy-pools/bulk")
+        .with_cookies_from(&response)
+        .json(json!({ "ids": [] }))
+        .await
+        .assert_status(400);
 
     app.post(format!("/api/combos/{combo_id}/duplicate"))
         .with_cookies_from(&response)

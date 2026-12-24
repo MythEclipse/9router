@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, auth, changelog, combos, extras, health, keys, models, observability, provider_nodes, providers,
-    proxy_pools, settings, usage, v1, v1_compat,
+    admin, auth, changelog, cli_tools, combos, extras, health, keys, models, observability, provider_nodes, providers,
+    proxy_import_jobs, proxy_pools, settings, translator_dumps, usage, v1, v1_compat,
 };
 use crate::http::middleware::dashboard_auth;
 
@@ -59,6 +59,8 @@ pub fn routes(route: &mut Router) {
         route.post("/auth/logout", auth::logout);
         route.get("/auth/status", auth::status);
         route.get("/auth/oidc/test", auth::sso_test);
+        route.post("/auth/oidc/test", auth::sso_test);
+        route.post("/auth/saml/test", auth::sso_test);
         route.get("/changelog", changelog::index);
         route.get("/changelog/api", changelog::api);
 
@@ -73,8 +75,10 @@ pub fn routes(route: &mut Router) {
             route.get("/keys", keys::index);
             route.post("/keys", keys::store);
             route.post("/keys/bulk", keys::bulk);
+            route.patch("/keys/bulk", keys::bulk);
             route.get("/keys/{id}", keys::show);
             route.patch("/keys/{id}", keys::update);
+            route.put("/keys/{id}", keys::update);
             route.delete("/keys/{id}", keys::destroy);
             route.post("/keys/{id}/test", keys::test_key);
             route.post("/keys/{id}/validate", keys::test_key);
@@ -83,8 +87,10 @@ pub fn routes(route: &mut Router) {
             route.get("/combos", combos::index);
             route.post("/combos", combos::store);
             route.get("/combos/presets", combos::presets);
+            route.post("/combos/presets", combos::presets);
             route.get("/combos/{id}", combos::show);
             route.patch("/combos/{id}", combos::update);
+            route.put("/combos/{id}", combos::update);
             route.delete("/combos/{id}", combos::destroy);
             route.post("/combos/{id}/duplicate", combos::duplicate);
 
@@ -97,6 +103,7 @@ pub fn routes(route: &mut Router) {
             route.post("/providers/test-batch", extras::providers_test_batch);
             route.get("/providers/{id}", providers::show);
             route.patch("/providers/{id}", providers::update);
+            route.put("/providers/{id}", providers::update);
             route.delete("/providers/{id}", providers::destroy);
             route.get("/providers/{id}/models", providers::models);
             route.post("/providers/{id}/test", providers::test_connection);
@@ -106,17 +113,25 @@ pub fn routes(route: &mut Router) {
 
             route.get("/provider-nodes", provider_nodes::index);
             route.post("/provider-nodes", provider_nodes::store);
+            route.patch("/provider-nodes", provider_nodes::update_from_body);
             route.get("/provider-nodes/{id}", provider_nodes::show);
             route.patch("/provider-nodes/{id}", provider_nodes::update);
+            route.put("/provider-nodes/{id}", provider_nodes::update);
             route.delete("/provider-nodes/{id}", provider_nodes::destroy);
             route.post("/provider-nodes/validate", provider_nodes::validate);
 
             route.get("/proxy-pools", proxy_pools::index);
             route.post("/proxy-pools", proxy_pools::store);
+            route.post("/proxy-pools/bulk", proxy_pools::bulk);
+            route.delete("/proxy-pools/bulk", proxy_pools::bulk_destroy);
+            route.get("/proxy-pools/import-jobs", proxy_import_jobs::index);
+            route.post("/proxy-pools/import-jobs", proxy_import_jobs::store);
+            route.delete("/proxy-pools/import-jobs", proxy_import_jobs::destroy);
+            route.post("/proxy-pools/netlify-deploy", proxy_pools::netlify_deploy);
             route.get("/proxy-pools/{id}", proxy_pools::show);
             route.patch("/proxy-pools/{id}", proxy_pools::update);
+            route.put("/proxy-pools/{id}", proxy_pools::update);
             route.delete("/proxy-pools/{id}", proxy_pools::destroy);
-            route.post("/proxy-pools/bulk", proxy_pools::bulk);
             route.post("/proxy-pools/{id}/test", proxy_pools::test);
 
             route.get("/usage", usage::index);
@@ -145,6 +160,7 @@ pub fn routes(route: &mut Router) {
             route.get("/usage/antigravity-tier", usage::antigravity_tier);
             route.get("/usage/{id}", usage::connection_usage);
             route.post("/usage/{id}/claude-reset", usage::reset_connection_quota);
+            route.get("/usage/{id}/codex-reset-credits", usage::reset_connection_quota);
             route.post("/usage/{id}/codex-reset-credits", usage::reset_connection_quota);
             route.get("/metrics", usage::metrics);
             route.get("/models", v1::catalog);
@@ -157,6 +173,8 @@ pub fn routes(route: &mut Router) {
             route.get("/access-events", observability::access_events);
             route.get("/error-logs", observability::error_logs);
             route.post("/error-logs", observability::store_error_log);
+            route.delete("/error-logs", observability::clear_error_logs);
+            route.get("/error-logs/{id}", observability::error_log_show);
             route.get("/tags", observability::tags);
             route.get("/backup", observability::export_backup);
             route.post("/backup/import", observability::import_backup);
@@ -165,27 +183,34 @@ pub fn routes(route: &mut Router) {
             route.get("/models/alias", models::alias_index);
             route.put("/models/alias", models::alias_update);
             route.post("/models/alias", models::alias_update);
+            route.delete("/models/alias", models::alias_destroy);
             route.get("/models/custom", models::custom_index);
             route.post("/models/custom", models::custom_store);
             route.delete("/models/custom", models::custom_destroy);
             route.get("/models/disabled", models::disabled_index);
             route.put("/models/disabled", models::disabled_update);
             route.post("/models/disabled", models::disabled_update);
+            route.delete("/models/disabled", models::disabled_destroy);
             route.get("/models/availability", models::availability);
+            route.post("/models/availability", models::availability);
             route.post("/models/test", models::test_model);
             route.post("/models/catalog-sync", models::catalog_sync);
             route.get("/pricing", models::pricing);
+            route.patch("/pricing", models::pricing_update);
+            route.delete("/pricing", models::pricing_destroy);
             route.get("/model-editor", models::editor_show);
             route.put("/model-editor", models::editor_update);
             route.post("/model-editor", models::editor_update);
+            route.delete("/model-editor", models::editor_destroy);
 
             // Settings extras, theme, locale, notifications, shutdown.
             route.get("/settings/history", admin::settings_history);
             route.post("/settings/rollback", admin::settings_rollback);
             route.get("/settings/export", admin::settings_export);
             route.get("/settings/auto-backup", admin::auto_backup_show);
-            route.post("/settings/auto-backup", admin::auto_backup_update);
+            route.patch("/settings/auto-backup", admin::auto_backup_update);
             route.put("/settings/auto-backup", admin::auto_backup_update);
+            route.post("/settings/auto-backup", admin::auto_backup_test);
             route.get("/settings/require-login", admin::require_login_show);
             route.post("/settings/require-login", admin::require_login_update);
             route.put("/settings/require-login", admin::require_login_update);
@@ -202,13 +227,16 @@ pub fn routes(route: &mut Router) {
             route.get("/notifications", admin::notifications_index);
             route.post("/notifications", admin::notifications_store);
             route.get("/notifications/alerts", admin::notifications_alerts);
+            route.get("/notifications/scan", admin::notifications_scan);
             route.post("/notifications/scan", admin::notifications_scan);
             route.get("/oauth/{provider}", admin::oauth_status);
+            route.get("/oauth/{provider}/{action}", admin::oauth_action);
             route.post("/oauth/{provider}/{action}", admin::oauth_action);
 
             // CLI tools, cloud, tunnel, generic config groups, translator, media, jobs.
             route.get("/cli-tools", extras::cli_tools_index);
-            route.get("/cli-tools/all-statuses", extras::cli_tools_all_statuses);
+            route.get("/cli-tools/all-statuses", cli_tools::all_statuses);
+            route.get("/cli-tools/hermes-profiles", cli_tools::hermes_profiles);
             route.get("/cli-tools/provider-catalogue", extras::cli_tools_provider_catalogue);
             route.get("/audit-log", extras::audit_log);
             route.get("/settings/database", observability::export_backup);
@@ -216,6 +244,8 @@ pub fn routes(route: &mut Router) {
             route.get("/token-saver/cache-stats", extras::token_saver_cache_stats);
             route.get("/headroom/status", extras::headroom_status);
             route.get("/headroom/extras", extras::headroom_status);
+            route.post("/headroom/extras", extras::headroom_action);
+            route.delete("/headroom/extras", extras::headroom_action);
             route.post("/headroom/start", extras::headroom_action);
             route.post("/headroom/stop", extras::headroom_action);
             route.post("/headroom/restart", extras::headroom_action);
@@ -228,8 +258,15 @@ pub fn routes(route: &mut Router) {
             route.post("/tunnel/enable", extras::tunnel_start);
             route.post("/tunnel/disable", extras::tunnel_stop);
             route.get("/tunnel/tailscale-check", extras::tunnel_tailscale_check);
+            route.post("/tunnel/tailscale-check", extras::tunnel_tailscale_check);
+            route.post("/tunnel/tailscale-enable", extras::tunnel_start);
+            route.post("/tunnel/tailscale-disable", extras::tunnel_stop);
             route.post("/cli-tools/{tool}/configure", extras::cli_tool_configure);
             route.get("/cli-tools/{tool}/config", extras::cli_tool_config);
+            route.get("/cli-tools/{tool}", cli_tools::show);
+            route.post("/cli-tools/{tool}", cli_tools::update);
+            route.patch("/cli-tools/{tool}", cli_tools::update);
+            route.delete("/cli-tools/{tool}", cli_tools::destroy);
             route.get("/cloud/status", extras::cloud_status);
             route.post("/cloud/sync", extras::cloud_sync);
             route.get("/tunnel/status", extras::tunnel_status);
@@ -241,6 +278,7 @@ pub fn routes(route: &mut Router) {
             route.post("/pxpipe", extras::pxpipe_update);
             route.get("/plugins", extras::plugins_show);
             route.post("/plugins", extras::plugins_update);
+            route.put("/plugins", extras::plugins_update);
             route.get("/config/tray", crate::http::handlers::tray::show);
             route.post("/config/tray/install", crate::http::handlers::tray::install);
             route.post("/config/tray/uninstall", crate::http::handlers::tray::uninstall);
@@ -257,6 +295,8 @@ pub fn routes(route: &mut Router) {
             route.post("/translator/test", extras::translator_test);
             route.post("/translator/translate", extras::translator_translate);
             route.post("/translator/send", extras::translator_translate);
+            route.get("/translator/load", translator_dumps::load);
+            route.post("/translator/save", translator_dumps::save);
             route.get("/translator/console-logs", extras::console_logs_index);
             route.delete("/translator/console-logs", extras::console_logs_clear);
             route.get("/translator/console-logs/stream", extras::console_logs_stream);
@@ -264,6 +304,8 @@ pub fn routes(route: &mut Router) {
             route.post("/media-providers", extras::media_providers_update);
             route.get("/dashboard-jobs", extras::dashboard_jobs_index);
             route.post("/dashboard-jobs", extras::dashboard_jobs_store);
+            route.delete("/dashboard-jobs", extras::dashboard_jobs_destroy);
+            route.post("/dashboard/chat/completions", v1::chat_completions);
             route.get("/queue", extras::queue_status);
         });
     });

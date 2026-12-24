@@ -242,3 +242,106 @@ pub async fn editor_update(request: Request) -> laravel::Result<Json<Value>> {
     settings::write(&current).await?;
     Ok(Json(body))
 }
+
+#[laravel::query]
+pub struct AliasDeleteQuery {
+    alias: Option<String>,
+}
+
+/// `DELETE /api/models/alias` — remove an alias by `?alias=` or JSON `{ alias }`.
+pub async fn alias_destroy(Query(query): Query<AliasDeleteQuery>, request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let target = query
+        .alias
+        .or_else(|| body.get("alias").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let mut current = settings::read().await?;
+    let mut aliases = current
+        .get("modelAliases")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if !target.is_empty() {
+        aliases.remove(&target);
+    }
+    if let Some(object) = current.as_object_mut() {
+        object.insert("modelAliases".into(), Value::Object(aliases.clone()));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "aliases": aliases })))
+}
+
+#[laravel::query]
+pub struct DisabledDeleteQuery {
+    model: Option<String>,
+}
+
+/// `DELETE /api/models/disabled` — remove one disabled model or clear all.
+pub async fn disabled_destroy(
+    Query(query): Query<DisabledDeleteQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let target = query
+        .model
+        .or_else(|| {
+            body.get("model")
+                .or_else(|| body.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let mut current = settings::read().await?;
+    let mut models = string_list(current.get("disabledModels"));
+    if target.is_empty() {
+        models.clear();
+    } else {
+        models.retain(|m| m != &target);
+    }
+    if let Some(object) = current.as_object_mut() {
+        object.insert("disabledModels".into(), json!(models));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "models": models })))
+}
+
+/// `PATCH /api/pricing` — merge custom pricing overrides into settings.
+pub async fn pricing_update(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let mut current = settings::read().await?;
+    let mut overrides = current
+        .get("customPricing")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(map) = body.as_object() {
+        for (k, v) in map {
+            overrides.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(object) = current.as_object_mut() {
+        object.insert("customPricing".into(), Value::Object(overrides.clone()));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "ok": true, "pricing": overrides })))
+}
+
+/// `DELETE /api/pricing` — clear custom pricing overrides.
+pub async fn pricing_destroy() -> laravel::Result<Json<Value>> {
+    let mut current = settings::read().await?;
+    if let Some(object) = current.as_object_mut() {
+        object.insert("customPricing".into(), json!({}));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `DELETE /api/model-editor` — reset model editor configuration.
+pub async fn editor_destroy() -> laravel::Result<Json<Value>> {
+    let mut current = settings::read().await?;
+    if let Some(object) = current.as_object_mut() {
+        object.insert("modelEditor".into(), json!({}));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "ok": true })))
+}
