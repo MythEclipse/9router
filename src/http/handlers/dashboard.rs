@@ -69,6 +69,16 @@ pub async fn usage_page() -> laravel::Result<Page> {
     Ok(inertia::render("Usage", props! { totals, history }))
 }
 
+pub async fn security_page() -> laravel::Result<Page> {
+    let events = crate::services::storage::observability::list_security_events(200).await?;
+    Ok(inertia::render("Security", props! { events }))
+}
+
+pub async fn access_events_page() -> laravel::Result<Page> {
+    let events = crate::services::storage::observability::list_access_events(200).await?;
+    Ok(inertia::render("AccessEvents", props! { events }))
+}
+
 pub async fn mitm_page() -> laravel::Result<Page> {
     let status = crate::services::mitm::status().await?;
     Ok(inertia::render("Mitm", props! { status }))
@@ -123,8 +133,6 @@ macro_rules! resource_page {
 }
 
 resource_page!(
-    security_page => ("Security", "/api/security/events"),
-    access_events_page => ("Access Events", "/api/access-events"),
     endpoints_page => ("Endpoints", "/api/v1"),
     cli_tools_page => ("CLI Tools", "/api/cli-tools"),
     translator_page => ("Translator", "/api/translator/status"),
