@@ -197,7 +197,7 @@ function LiveRequestRow({ request: r }) {
 					<span className="truncate max-w-[120px] sm:max-w-[150px] font-medium text-text-main group-hover:text-primary transition-colors">
 						{cleanModel}
 					</span>
-					{r.requestedModel && r.requestedModel !== cleanModel && (
+					{!r.isCombo && r.requestedModel && r.requestedModel !== cleanModel && (
 						<span
 							className="text-[9px] font-mono text-text-muted/70 truncate max-w-[90px] self-start sm:self-auto"
 							title={`requested as ${r.requestedModel}`}
@@ -206,8 +206,11 @@ function LiveRequestRow({ request: r }) {
 						</span>
 					)}
 					{r.isCombo && (
-						<span className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-primary/10 text-primary border border-primary/20">
-							combo
+						<span
+							className="text-[9px] font-mono px-1 py-0.2 rounded bg-primary/10 text-primary border border-primary/20"
+							title={`Combo called: ${r.requestedModel || "unknown"}`}
+						>
+							combo: {r.requestedModel || "unknown"}
 						</span>
 					)}
 					{r.provider && (

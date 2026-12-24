@@ -101,6 +101,7 @@ pub async fn stats_payload() -> laravel::Result<Value> {
         "totalRequests": totals.get("requests").and_then(Value::as_i64).unwrap_or(0),
         "totalPromptTokens": total_prompt,
         "totalInputTokens": total_prompt,
+        "totalCompletionTokens": total_completion,
         "totalOutputTokens": total_completion,
         "totalCachedTokens": total_cached,
         "totalTokens": total_prompt + total_completion,

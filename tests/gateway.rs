@@ -177,6 +177,8 @@ async fn openai_chat_passthrough_and_usage(app: Application) {
     assert_eq!(usage["requests"], json!(1));
     assert_eq!(usage["promptTokens"], json!(2));
     assert_eq!(usage["completionTokens"], json!(3));
+    let stats = app::http::handlers::usage::stats_payload().await.unwrap();
+    assert_eq!(stats["totalCompletionTokens"], usage["completionTokens"]);
     let recent = app::services::storage::usage::recent(1).await.unwrap();
     assert_eq!(recent[0]["cachedTokens"], json!(2));
 }
