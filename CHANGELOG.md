@@ -1,3 +1,10 @@
+# v37.17.0 (2026-12-24) · 1 commit
+
+## Features
+- **MITM**: TLS interception proxy process
+
+  New `src/services/mitm_proxy.rs` runs a local proxy on `127.0.0.1:<port>` when `POST /api/mitm` enables it (and stops on disable). Plain HTTP absolute-form requests are forwarded with `injectHeaders` from `kv/mitmState`; `CONNECT` connections are terminated with per-host certificates from `mitm::ensure_host_cert`, the inner HTTP request is forwarded upstream (optionally with `acceptInvalidUpstreamCerts`) and the response returned. Listener tasks use `laravel::task::spawn` so request-scoped context is available. `GET /api/mitm` now reports `running`. Test `tests/mitm_proxy.rs` exercises plain HTTP and HTTPS CONNECT through the proxy with injected headers. Added `tokio-rustls` dependency. Files: `src/services/mitm_proxy.rs`, `src/services/mitm.rs`, `src/services/mod.rs`, `Cargo.toml`, `Cargo.lock`, `docs/migration/STATUS.md`, `tests/mitm_proxy.rs`.
+
 # v37.16.0 (2026-12-24) · 1 commit
 
 ## Features
