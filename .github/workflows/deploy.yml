@@ -6,16 +6,20 @@ on:
     workflow_dispatch:
 
 concurrency:
-    group: deploy-imrnes
+    group: deploy-vps
     cancel-in-progress: false
 
 permissions:
-    contents: read
+    contents: write
 
 jobs:
-    deploy-imrnes:
-        name: Build and deploy to imrnes
+    build-and-release:
+        name: Build and publish release
         runs-on: ubuntu-latest
+        outputs:
+            sha: ${{ steps.meta.outputs.sha }}
+            tag: ${{ steps.meta.outputs.tag }}
+            download_url: ${{ steps.meta.outputs.download_url }}
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
@@ -42,11 +46,13 @@ jobs:
             - name: Build release binary
               run: cargo build --release --bin 9router
 
-            - name: Assemble deploy payload
+            - name: Package release archive
+              id: meta
               run: |
-                  rm -rf payload 9router-payload.tar.gz
-                  mkdir -p payload/resources payload/public payload/database payload/deploy/imrnes
-                  git rev-parse --short HEAD > payload/.deploy-sha
+                  SHORT_SHA=$(git rev-parse --short HEAD)
+                  rm -rf payload 9router-linux-amd64.tar.gz
+                  mkdir -p payload/resources payload/public payload/database payload/deploy/imrnes payload/deploy/orange
+                  echo "$SHORT_SHA" > payload/.deploy-sha
                   cp target/release/9router payload/9router
                   chmod +x payload/9router
                   cp -r resources/views payload/resources/
@@ -54,20 +60,160 @@ jobs:
                   [ -f public/favicon.ico ] && cp public/favicon.ico payload/public/ || true
                   cp -r database/migrations payload/database/
                   cp deploy/imrnes/9router.service payload/deploy/imrnes/
+                  cp deploy/orange/launcher.sh payload/deploy/orange/
                   [ -f CHANGELOG.md ] && cp CHANGELOG.md payload/ || true
-                  tar -czf 9router-payload.tar.gz -C payload .
+                  tar -czf 9router-linux-amd64.tar.gz -C payload .
+                  echo "sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+                  echo "tag=latest" >> "$GITHUB_OUTPUT"
+                  echo "download_url=https://github.com/${{ github.repository }}/releases/download/latest/9router-linux-amd64.tar.gz" >> "$GITHUB_OUTPUT"
 
-            - name: Upload and deploy to imrnes
+            - name: Publish GitHub Release
               env:
-                  IMRNES_SSH_KEY: ${{ secrets.IMRNES_SSH_KEY }}
-                  IMRNES_USER: ${{ secrets.IMRNES_USER }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  SHORT_SHA: ${{ steps.meta.outputs.sha }}
+              run: |
+                  set -euo pipefail
+                  if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+                      gh release edit latest \
+                          --repo "${{ github.repository }}" \
+                          --title "Latest build (${SHORT_SHA})" \
+                          --notes "Automated build from ${GITHUB_SHA}"
+                      gh release upload latest 9router-linux-amd64.tar.gz \
+                          --repo "${{ github.repository }}" \
+                          --clobber
+                  else
+                      gh release create latest 9router-linux-amd64.tar.gz \
+                          --repo "${{ github.repository }}" \
+                          --title "Latest build (${SHORT_SHA})" \
+                          --notes "Automated build from ${GITHUB_SHA}" \
+                          --prerelease=false
+                  fi
+
+    deploy-orange:
+        name: Deploy release to orange
+        needs: build-and-release
+        runs-on: ubuntu-latest
+        steps:
+            - name: Download release and restart on orange
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+                  DOWNLOAD_URL: ${{ needs.build-and-release.outputs.download_url }}
+                  SHA: ${{ needs.build-and-release.outputs.sha }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p ~/.ssh
+                  printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/orange_key
+                  chmod 600 ~/.ssh/orange_key
+                  ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+                  ssh -i ~/.ssh/orange_key "$VPS_USER@$VPS_HOST" \
+                      "DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$SHA' bash -s" <<'EOF'
+                  set -euo pipefail
+                  APP=/opt/9router
+                  RELEASES=$APP/releases
+                  CURRENT=$APP/current
+                  DATA_DIR=/var/lib/9router
+                  TMP=/tmp/9router-linux-amd64.tar.gz
+                  RELEASE=$RELEASES/$SHA
+
+                  curl -fsSL -o "$TMP" "$DOWNLOAD_URL"
+                  mkdir -p "$RELEASES" "$DATA_DIR" "$APP/bin"
+                  rm -rf "$RELEASE"
+                  mkdir -p "$RELEASE"
+                  tar -xzf "$TMP" -C "$RELEASE" --exclude=.deploy-sha
+                  chmod +x "$RELEASE/9router"
+                  rm -f "$TMP"
+
+                  ln -sfn "$RELEASE" "$CURRENT"
+                  if [ -f "$CURRENT/deploy/orange/launcher.sh" ]; then
+                      install -m 0755 "$CURRENT/deploy/orange/launcher.sh" "$APP/bin/9router"
+                  fi
+
+                  cd "$CURRENT"
+                  ./9router migrate --force
+                  if [ -d "$DATA_DIR/db" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
+                      ./9router legacy:import "$DATA_DIR"
+                      touch "$DATA_DIR/.legacy-imported"
+                  fi
+
+                  systemctl restart 9router
+                  systemctl is-active 9router
+                  EOF
+
+    deploy-imrnes:
+        name: Deploy release to imrnes
+        needs: build-and-release
+        runs-on: ubuntu-latest
+        steps:
+            - name: Download release and restart on imrnes
+              env:
                   IMRNES_HOST: ${{ secrets.IMRNES_HOST }}
+                  IMRNES_USER: ${{ secrets.IMRNES_USER }}
+                  IMRNES_SSH_KEY: ${{ secrets.IMRNES_SSH_KEY }}
+                  DOWNLOAD_URL: ${{ needs.build-and-release.outputs.download_url }}
+                  SHA: ${{ needs.build-and-release.outputs.sha }}
               run: |
                   set -euo pipefail
                   mkdir -p ~/.ssh
                   printf '%s\n' "$IMRNES_SSH_KEY" > ~/.ssh/imrnes_key
                   chmod 600 ~/.ssh/imrnes_key
                   ssh-keyscan -H "$IMRNES_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" status
-                  scp -O -i ~/.ssh/imrnes_key 9router-payload.tar.gz "$IMRNES_USER@$IMRNES_HOST:upload/9router-payload.tar.gz"
-                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" deploy
+                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" \
+                      "DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$SHA' bash -s" <<'EOF'
+                  set -euo pipefail
+                  APP=/opt/9router
+                  RELEASES=$APP/releases
+                  CURRENT=$APP/current
+                  DATA_DIR=/var/lib/9router
+                  SERVICE_USER=9router
+                  PORT=2028
+                  TMP=/tmp/9router-linux-amd64.tar.gz
+                  RELEASE=$RELEASES/$SHA
+
+                  curl -fsSL -o "$TMP" "$DOWNLOAD_URL"
+                  mkdir -p "$RELEASES" "$DATA_DIR"
+                  rm -rf "$RELEASE"
+                  mkdir -p "$RELEASE"
+                  tar -xzf "$TMP" -C "$RELEASE" --exclude=.deploy-sha
+                  chmod +x "$RELEASE/9router"
+                  chown -R "$SERVICE_USER:$SERVICE_USER" "$RELEASE"
+                  rm -f "$TMP"
+
+                  if [ -f "$APP/.env" ]; then
+                      grep -q '^SERVER_HOST=' "$APP/.env" || echo "SERVER_HOST=127.0.0.1" >> "$APP/.env"
+                      grep -q '^APP_ENV=' "$APP/.env" || echo "APP_ENV=production" >> "$APP/.env"
+                      grep -q '^APP_KEY=' "$APP/.env" || echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$APP/.env"
+                      grep -q '^DB_CONNECTION=' "$APP/.env" || echo "DB_CONNECTION=sqlite" >> "$APP/.env"
+                      grep -q '^DATABASE_URL=' "$APP/.env" || echo "DATABASE_URL=sqlite://$DATA_DIR/9router.sqlite?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000" >> "$APP/.env"
+                      chown "$SERVICE_USER:$SERVICE_USER" "$APP/.env"
+                      chmod 600 "$APP/.env"
+                  fi
+
+                  if [ -f "$RELEASE/deploy/imrnes/9router.service" ]; then
+                      install -m 0644 "$RELEASE/deploy/imrnes/9router.service" /etc/systemd/system/9router.service
+                      systemctl daemon-reload
+                      systemctl enable 9router >/dev/null 2>&1 || true
+                  fi
+
+                  ln -sfn "$RELEASE" "$CURRENT"
+                  ( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" migrate --force )
+                  if [ -d "$DATA_DIR/db" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
+                      ( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" legacy:import "$DATA_DIR" )
+                      touch "$DATA_DIR/.legacy-imported"
+                  fi
+                  chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"
+
+                  systemctl restart 9router
+                  for attempt in $(seq 1 30); do
+                      health=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/api/health" || echo 000)
+                      auth=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/api/auth/status" || echo 000)
+                      if [ "$health" = "200" ] && [ "$auth" = "200" ]; then
+                          echo "healthy: /api/health=$health /api/auth/status=$auth"
+                          exit 0
+                      fi
+                      sleep 2
+                  done
+                  echo "health check failed" >&2
+                  exit 1
+                  EOF
