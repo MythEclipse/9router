@@ -41,3 +41,61 @@ pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Response> {
         Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404))
     }
 }
+
+/// `POST /api/proxy-pools/bulk` — create multiple proxy pools at once.
+pub async fn bulk(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let items = body
+        .get("pools")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| body.as_array().cloned())
+        .unwrap_or_default();
+    let mut created = Vec::new();
+    for item in items {
+        if let Ok(record) = store::create(&item).await {
+            created.push(record);
+        }
+    }
+    Ok(Response::new(Json(json!({ "created": created, "count": created.len() }))).with_status(201))
+}
+
+/// `POST /api/proxy-pools/{id}/test` — test a stored proxy pool URL.
+pub async fn test(Params(id): Params<String>) -> laravel::Result<Response> {
+    let Some(pool) = store::get(&id).await? else {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": "Proxy pool not found" }))).with_status(404));
+    };
+    let url = pool
+        .get("url")
+        .or_else(|| pool.get("proxy"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if url.is_empty() {
+        return Ok(Response::new(Json(
+            json!({ "ok": false, "error": "Proxy pool has no url" }),
+        )));
+    }
+    let Ok(proxy) = reqwest::Proxy::all(url) else {
+        return Ok(Response::new(Json(
+            json!({ "ok": false, "error": "Invalid proxy url" }),
+        )));
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+    else {
+        return Ok(Response::new(Json(
+            json!({ "ok": false, "error": "Proxy client error" }),
+        )));
+    };
+    let started = std::time::Instant::now();
+    match client.get("https://api.openai.com/v1/models").send().await {
+        Ok(response) => Ok(Response::new(Json(json!({
+            "ok": response.status().is_success() || response.status().is_client_error(),
+            "status": response.status().as_u16(),
+            "latencyMs": started.elapsed().as_millis() as i64,
+        })))),
+        Err(error) => Ok(Response::new(Json(json!({ "ok": false, "error": error.to_string() })))),
+    }
+}

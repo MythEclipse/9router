@@ -150,3 +150,70 @@ async fn notifications_oauth_import_and_pricing(app: Application) {
 
     app.get("/api/pricing").with_cookies_from(&session).await.assert_ok();
 }
+
+#[laravel::test]
+async fn usage_analytics_endpoints(app: Application) {
+    let session = login(&app).await;
+    for path in [
+        "/api/usage/stats",
+        "/api/usage/chart",
+        "/api/usage/forecast",
+        "/api/usage/leaderboard",
+        "/api/usage/logs",
+        "/api/usage/errors",
+        "/api/usage/latency",
+        "/api/usage/model-comparison",
+        "/api/usage/pools",
+        "/api/usage/providers",
+        "/api/usage/sparks",
+        "/api/usage/token-savings",
+        "/api/usage/api-keys",
+        "/api/usage/available-models",
+        "/api/usage/ceiling",
+        "/api/usage/anomalies",
+        "/api/usage/request-details",
+    ] {
+        app.get(path).with_cookies_from(&session).await.assert_ok();
+    }
+}
+
+#[laravel::test]
+async fn provider_extras_and_proxy_bulk(app: Application) {
+    let session = login(&app).await;
+
+    app.get("/api/providers/client")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("providers.0.id", json!("agnes"));
+    app.get("/api/providers/suggested-models")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    app.post("/api/providers/validate")
+        .with_cookies_from(&session)
+        .json(json!({ "provider": "openai", "apiKey": "k" }))
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(true));
+    app.post("/api/providers/test")
+        .with_cookies_from(&session)
+        .json(json!({ "provider": "openai" }))
+        .await
+        .assert_ok()
+        .assert_json_path("known", json!(true));
+
+    app.post("/api/provider-nodes/validate")
+        .with_cookies_from(&session)
+        .json(json!({ "name": "custom", "baseUrl": "https://example.com/v1" }))
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(true));
+
+    app.post("/api/proxy-pools/bulk")
+        .with_cookies_from(&session)
+        .json(json!({ "pools": [{ "name": "p1", "url": "http://127.0.0.1:1" }] }))
+        .await
+        .assert_status(201)
+        .assert_json_path("count", json!(1));
+}

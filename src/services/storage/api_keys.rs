@@ -172,3 +172,14 @@ pub async fn add_usage(id: &str, tokens: i64, requests: i64) -> laravel::Result<
     .await?;
     Ok(())
 }
+
+/// Add spend for today, resetting the daily bucket when the date changes.
+pub async fn add_cost(id: &str, cost: f64) -> laravel::Result<()> {
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    db::query!(
+        "UPDATE apiKeys SET costSpent = CASE WHEN costDay = {today} THEN costSpent + {cost} ELSE {cost} END, costDay = {today} WHERE id = {id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}

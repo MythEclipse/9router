@@ -70,24 +70,55 @@ pub fn routes(route: &mut Router) {
 
         route.get("/providers", providers::index);
         route.post("/providers", providers::store);
+        route.get("/providers/client", providers::client);
+        route.get("/providers/suggested-models", providers::suggested_models);
+        route.post("/providers/validate", providers::validate);
+        route.post("/providers/test", providers::test);
         route.get("/providers/{id}", providers::show);
         route.patch("/providers/{id}", providers::update);
         route.delete("/providers/{id}", providers::destroy);
+        route.get("/providers/{id}/models", providers::models);
+        route.post("/providers/{id}/test", providers::test_connection);
+        route.get("/providers/{id}/overrides", providers::overrides_show);
+        route.put("/providers/{id}/overrides", providers::overrides_update);
+        route.patch("/providers/{id}/overrides", providers::overrides_update);
 
         route.get("/provider-nodes", provider_nodes::index);
         route.post("/provider-nodes", provider_nodes::store);
         route.get("/provider-nodes/{id}", provider_nodes::show);
         route.patch("/provider-nodes/{id}", provider_nodes::update);
         route.delete("/provider-nodes/{id}", provider_nodes::destroy);
+        route.post("/provider-nodes/validate", provider_nodes::validate);
 
         route.get("/proxy-pools", proxy_pools::index);
         route.post("/proxy-pools", proxy_pools::store);
         route.get("/proxy-pools/{id}", proxy_pools::show);
         route.patch("/proxy-pools/{id}", proxy_pools::update);
         route.delete("/proxy-pools/{id}", proxy_pools::destroy);
+        route.post("/proxy-pools/bulk", proxy_pools::bulk);
+        route.post("/proxy-pools/{id}/test", proxy_pools::test);
 
         route.get("/usage", usage::index);
         route.get("/usage/daily", observability::usage_daily);
+        route.get("/usage/stats", usage::stats);
+        route.get("/usage/chart", usage::chart);
+        route.get("/usage/forecast", usage::forecast);
+        route.get("/usage/leaderboard", usage::leaderboard);
+        route.get("/usage/logs", usage::logs);
+        route.get("/usage/history", usage::logs);
+        route.get("/usage/errors", usage::errors);
+        route.get("/usage/latency", usage::latency);
+        route.get("/usage/model-comparison", usage::model_comparison);
+        route.get("/usage/pools", usage::pools);
+        route.get("/usage/providers", usage::providers_usage);
+        route.get("/usage/sparks", usage::sparks);
+        route.get("/usage/token-savings", usage::token_savings);
+        route.get("/usage/api-keys", usage::by_api_key);
+        route.get("/usage/available-models", usage::available_models);
+        route.get("/usage/ceiling", usage::ceiling);
+        route.get("/usage/anomalies", usage::anomalies);
+        route.get("/usage/request-logs", usage::request_details);
+        route.get("/usage/request-details", usage::request_details);
         route.get("/metrics", usage::metrics);
         route.get("/models", v1::catalog);
 

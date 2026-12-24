@@ -41,3 +41,20 @@ pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Response> {
         Ok(Response::new(Json(json!({ "error": "Provider node not found" }))).with_status(404))
     }
 }
+
+/// `POST /api/provider-nodes/validate` — validate a custom provider node payload.
+pub async fn validate(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let base_url = body.get("baseUrl").and_then(Value::as_str).unwrap_or("");
+    let mut errors = Vec::new();
+    if base_url.is_empty() {
+        errors.push("Missing baseUrl");
+    } else if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        errors.push("baseUrl must start with http:// or https://");
+    }
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+    if name.is_empty() {
+        errors.push("Missing name");
+    }
+    Ok(Json(json!({ "ok": errors.is_empty(), "errors": errors })))
+}
