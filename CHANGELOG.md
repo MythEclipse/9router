@@ -3,7 +3,7 @@
 ## Features
 - **Dashboard**: rich Logs page
 
-  `/logs` now renders a dedicated `Logs` Inertia page fed by `usage::recent(200)` instead of the generic `Resource` JSON viewer. The page lists time, provider, model, endpoint, prompt/completion tokens, cost, latency and status, with text search, status and provider filters, row count, and click-to-expand request details (request id, API key, connection, TTFT, cached flag). Files: `src/http/handlers/dashboard.rs`, `resources/js/pages/Logs.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+  `/logs` now renders a dedicated `Logs` Inertia page fed by `usage::recent(200)` instead of the generic `Resource` JSON viewer. The page lists time, provider, model, endpoint, prompt/completion tokens, cost, latency and status, with text search, status and provider filters, row count, and click-to-expand request details (request id, API key, connection, TTFT, cached flag). Status column is coloured red for error/fail/4xx/5xx statuses and emerald otherwise; empty filter results show a placeholder row. `tests/dashboard_pages.rs` removes `/logs` from the Resource page loop and asserts the `Logs` component renders. Files: `src/http/handlers/dashboard.rs` (`logs_page` moved out of the `resource_page!` macro), `resources/js/pages/Logs.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
 
 # v37.18.0 (2026-12-24) · 1 commit
 
