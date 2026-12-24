@@ -27,20 +27,20 @@ function SortableTable({ title, rows }: { title: string; rows: [string, Summary]
 
     if (rows.length === 0) {
         return (
-            <div className="rounded-lg border border-zinc-200 bg-white p-6 text-sm text-text-muted dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="rounded-[14px] border border-border bg-surface p-6 text-sm text-text-muted    ">
                 {title}: no data yet.
             </div>
         );
     }
 
     return (
-        <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-            <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
+        <div className="overflow-hidden rounded-[14px] border border-border bg-surface    ">
+            <div className="flex items-center justify-between border-b border-border px-4 py-2  ">
                 <h2 className="text-sm font-medium">{title}</h2>
                 <select
                     value={sortKey}
                     onChange={(event) => setSortKey(event.target.value as keyof Summary)}
-                    className="rounded border border-zinc-300 px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-800"
+                    className="rounded border border-border px-2 py-1 text-xs    "
                 >
                     <option value="requests">Sort: requests</option>
                     <option value="tokens">Sort: tokens</option>
@@ -49,7 +49,7 @@ function SortableTable({ title, rows }: { title: string; rows: [string, Summary]
                 </select>
             </div>
             <table className="w-full text-left text-sm">
-                <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-text-muted dark:border-zinc-800 dark:bg-zinc-800/50">
+                <thead className="border-b border-border bg-bg-alt text-xs text-text-muted    ">
                     <tr>
                         <th className="px-4 py-2">Name</th>
                         <th className="px-4 py-2">Requests</th>
@@ -61,13 +61,13 @@ function SortableTable({ title, rows }: { title: string; rows: [string, Summary]
                 </thead>
                 <tbody>
                     {sorted.map(([name, summary]) => (
-                        <tr key={name} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
+                        <tr key={name} className="border-b border-border-subtle last:border-0  ">
                             <td className="px-4 py-2 font-medium">{name}</td>
                             <td className="px-4 py-2">{summary.requests}</td>
                             <td className="px-4 py-2">
-                                <div className="h-1.5 w-32 overflow-hidden rounded bg-zinc-200 dark:bg-zinc-800">
+                                <div className="h-1.5 w-32 overflow-hidden rounded bg-surface-3  ">
                                     <div
-                                        className="h-full rounded bg-zinc-900 dark:bg-zinc-100"
+                                        className="h-full rounded bg-primary  "
                                         style={{ width: `${Math.round((summary.requests / maxRequests) * 100)}%` }}
                                     />
                                 </div>
@@ -104,10 +104,7 @@ export default function Analytics({
                     { label: 'Completion tokens', value: totals.completionTokens.toLocaleString() },
                     { label: 'Total cost', value: `$${totals.cost.toFixed(4)}` },
                 ].map((card) => (
-                    <div
-                        key={card.label}
-                        className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
-                    >
+                    <div key={card.label} className="rounded-[14px] border border-border bg-surface p-4    ">
                         <div className="text-xs text-text-muted">{card.label}</div>
                         <div className="mt-1 text-2xl font-semibold">{card.value}</div>
                     </div>

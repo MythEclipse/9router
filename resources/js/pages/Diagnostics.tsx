@@ -62,10 +62,7 @@ export default function Diagnostics({
                     { label: 'p95 latency', value: `${latency.p95Ms} ms` },
                     { label: 'Max latency', value: `${latency.maxMs} ms` },
                 ].map((card) => (
-                    <div
-                        key={card.label}
-                        className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
-                    >
+                    <div key={card.label} className="rounded-[14px] border border-border bg-surface p-4    ">
                         <div className="text-xs text-text-muted">{card.label}</div>
                         <div className="mt-1 text-2xl font-semibold">{card.value}</div>
                     </div>
@@ -73,12 +70,12 @@ export default function Diagnostics({
             </div>
 
             <h2 className="mb-2 text-sm font-medium">Model latency (fastest first)</h2>
-            <div className="mb-8 overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="mb-8 overflow-hidden rounded-[14px] border border-border bg-surface    ">
                 {sortedModels.length === 0 ? (
                     <p className="p-6 text-center text-sm text-text-muted">No model usage recorded yet.</p>
                 ) : (
                     <table className="w-full text-left text-sm">
-                        <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                        <thead className="border-b border-border bg-bg-alt    ">
                             <tr>
                                 <th className="px-4 py-2">Model</th>
                                 <th className="px-4 py-2">Requests</th>
@@ -89,10 +86,7 @@ export default function Diagnostics({
                         </thead>
                         <tbody>
                             {sortedModels.map((row) => (
-                                <tr
-                                    key={row.model}
-                                    className="border-b border-zinc-100 last:border-0 dark:border-zinc-800"
-                                >
+                                <tr key={row.model} className="border-b border-border-subtle last:border-0  ">
                                     <td className="px-4 py-2 font-medium">{row.model}</td>
                                     <td className="px-4 py-2">{row.requests}</td>
                                     <td className="px-4 py-2">{row.avgLatencyMs} ms</td>
@@ -111,18 +105,18 @@ export default function Diagnostics({
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="Filter error logs…"
-                    className="ml-auto w-72 rounded border border-zinc-300 px-3 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    className="ml-auto w-72 rounded border border-border px-3 py-1 text-sm    "
                 />
                 <span className="text-xs text-text-muted">
                     {filteredLogs.length} of {logs.length}
                 </span>
             </div>
-            <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="overflow-hidden rounded-[14px] border border-border bg-surface    ">
                 {filteredLogs.length === 0 ? (
                     <p className="p-6 text-center text-sm text-text-muted">No error logs.</p>
                 ) : (
                     <table className="w-full text-left text-sm">
-                        <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                        <thead className="border-b border-border bg-bg-alt    ">
                             <tr>
                                 <th className="px-4 py-2">Time</th>
                                 <th className="px-4 py-2">Status</th>
@@ -137,7 +131,7 @@ export default function Diagnostics({
                                 <tr
                                     key={log.id}
                                     onClick={() => setSelected(selected?.id === log.id ? null : log)}
-                                    className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
+                                    className="cursor-pointer border-b border-border-subtle last:border-0 hover:bg-bg-alt    "
                                 >
                                     <td className="px-4 py-2 text-text-muted">{log.timestamp}</td>
                                     <td className="px-4 py-2 text-red-600">{log.statusCode ?? '—'}</td>
@@ -153,7 +147,7 @@ export default function Diagnostics({
             </div>
 
             {selected && (
-                <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="mt-4 rounded-[14px] border border-border bg-surface p-4 text-xs    ">
                     <div className="mb-2 flex items-center justify-between">
                         <span className="font-medium">Error log #{selected.id}</span>
                         <button onClick={() => setSelected(null)} className="text-text-muted hover:underline">
@@ -162,14 +156,10 @@ export default function Diagnostics({
                     </div>
                     <p className="mb-2">{selected.errorMessage}</p>
                     {selected.stack && (
-                        <pre className="mb-2 overflow-x-auto rounded bg-zinc-100 p-3 dark:bg-zinc-800">
-                            {selected.stack}
-                        </pre>
+                        <pre className="mb-2 overflow-x-auto rounded bg-surface-2 p-3  ">{selected.stack}</pre>
                     )}
                     {selected.payload && (
-                        <pre className="overflow-x-auto rounded bg-zinc-100 p-3 dark:bg-zinc-800">
-                            {selected.payload}
-                        </pre>
+                        <pre className="overflow-x-auto rounded bg-surface-2 p-3  ">{selected.payload}</pre>
                     )}
                 </div>
             )}

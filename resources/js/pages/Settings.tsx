@@ -1,4 +1,6 @@
 import { type FormEvent, useState } from 'react';
+import Icon from '../components/Icon';
+import { Button, Card, inputClass } from '../components/ui';
 import AppLayout from '../layouts/AppLayout';
 
 export default function Settings({ settings }: { settings: Record<string, unknown> }) {
@@ -34,31 +36,31 @@ export default function Settings({ settings }: { settings: Record<string, unknow
 
     return (
         <AppLayout title="Settings">
-            <form onSubmit={save} className="mb-6">
-                <textarea
-                    value={json}
-                    onChange={(event) => setJson(event.target.value)}
-                    rows={16}
-                    spellCheck={false}
-                    className="w-full rounded-lg border border-zinc-300 bg-white p-4 font-mono text-sm dark:border-zinc-700 dark:bg-zinc-900"
-                />
-                <div className="mt-3 flex items-center gap-3">
-                    <button
-                        type="submit"
-                        className="rounded bg-zinc-900 px-4 py-2 text-sm font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
-                    >
-                        Save settings
-                    </button>
-                    <button
-                        type="button"
-                        onClick={downloadBackup}
-                        className="rounded border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700"
-                    >
-                        Download backup
-                    </button>
-                    {message && <span className="text-sm text-text-muted">{message}</span>}
-                </div>
-            </form>
+            <Card className="p-5">
+                <form onSubmit={save}>
+                    <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-text-muted">
+                        Configuration JSON
+                    </label>
+                    <textarea
+                        value={json}
+                        onChange={(event) => setJson(event.target.value)}
+                        rows={18}
+                        spellCheck={false}
+                        className={`${inputClass} w-full font-mono text-xs leading-relaxed`}
+                    />
+                    <div className="mt-4 flex flex-wrap items-center gap-3">
+                        <Button type="submit">
+                            <Icon name="save" className="size-4 text-[18px]" />
+                            Save settings
+                        </Button>
+                        <Button type="button" variant="secondary" onClick={downloadBackup}>
+                            <Icon name="download" className="size-4 text-[18px]" />
+                            Download backup
+                        </Button>
+                        {message && <span className="text-sm text-text-muted">{message}</span>}
+                    </div>
+                </form>
+            </Card>
         </AppLayout>
     );
 }

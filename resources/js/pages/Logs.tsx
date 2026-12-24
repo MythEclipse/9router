@@ -62,12 +62,12 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="Filter by model, endpoint, request id…"
-                    className="flex-1 rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    className="flex-1 rounded border border-border px-3 py-1.5 text-sm    "
                 />
                 <select
                     value={statusFilter}
                     onChange={(event) => setStatusFilter(event.target.value)}
-                    className="rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    className="rounded border border-border px-3 py-1.5 text-sm    "
                 >
                     <option value="all">All statuses</option>
                     <option value="success">Success</option>
@@ -76,7 +76,7 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                 <select
                     value={providerFilter}
                     onChange={(event) => setProviderFilter(event.target.value)}
-                    className="rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    className="rounded border border-border px-3 py-1.5 text-sm    "
                 >
                     <option value="all">All providers</option>
                     {providers.map((provider) => (
@@ -90,9 +90,9 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                 </span>
             </div>
 
-            <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="overflow-hidden rounded-[14px] border border-border bg-surface    ">
                 <table className="w-full text-left text-sm">
-                    <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                    <thead className="border-b border-border bg-bg-alt    ">
                         <tr>
                             <th className="px-4 py-2">Time</th>
                             <th className="px-4 py-2">Provider</th>
@@ -109,7 +109,7 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                             <tr
                                 key={row.id}
                                 onClick={() => setSelected(selected?.id === row.id ? null : row)}
-                                className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
+                                className="cursor-pointer border-b border-border-subtle last:border-0 hover:bg-bg-alt    "
                             >
                                 <td className="px-4 py-2 text-text-muted">{row.timestamp}</td>
                                 <td className="px-4 py-2">{row.provider ?? '—'}</td>
@@ -131,7 +131,7 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
             </div>
 
             {selected && (
-                <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="mt-4 rounded-[14px] border border-border bg-surface p-4 text-xs    ">
                     <div className="mb-2 flex items-center justify-between">
                         <span className="font-medium">Request #{selected.id}</span>
                         <button onClick={() => setSelected(null)} className="text-text-muted hover:underline">

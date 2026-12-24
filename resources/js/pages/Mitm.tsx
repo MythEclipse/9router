@@ -83,7 +83,7 @@ export default function Mitm({ status }: { status: MitmStatus }) {
             {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
             <div className="mb-8 grid gap-4 md:grid-cols-2">
-                <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="rounded-[14px] border border-border bg-surface p-4    ">
                     <h2 className="mb-3 text-sm font-medium">Proxy settings</h2>
                     <form onSubmit={saveSettings} className="space-y-3">
                         <label className="flex items-center gap-2 text-sm">
@@ -102,13 +102,13 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                                 max={65535}
                                 value={port}
                                 onChange={(event) => setPort(Number(event.target.value))}
-                                className="mt-1 w-full rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                className="mt-1 w-full rounded border border-border px-3 py-1.5 text-sm    "
                             />
                         </label>
                         <button
                             type="submit"
                             disabled={busy}
-                            className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                            className="rounded bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50    "
                         >
                             Save
                         </button>
@@ -127,7 +127,7 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                     </dl>
                 </div>
 
-                <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="rounded-[14px] border border-border bg-surface p-4    ">
                     <h2 className="mb-3 text-sm font-medium">Root CA</h2>
                     {status.ca.exists ? (
                         <dl className="space-y-1 text-xs">
@@ -151,16 +151,13 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                         <button
                             onClick={() => void generateCa()}
                             disabled={busy}
-                            className="rounded border border-zinc-300 px-3 py-1.5 text-sm disabled:opacity-50 dark:border-zinc-700"
+                            className="rounded border border-border px-3 py-1.5 text-sm disabled:opacity-50  "
                         >
                             Generate CA
                         </button>
                         {status.ca.exists && (
                             <>
-                                <a
-                                    href="/api/mitm/cert"
-                                    className="rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700"
-                                >
+                                <a href="/api/mitm/cert" className="rounded border border-border px-3 py-1.5 text-sm  ">
                                     Download PEM
                                 </a>
                                 <button
@@ -176,19 +173,19 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                 </div>
             </div>
 
-            <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="rounded-[14px] border border-border bg-surface p-4    ">
                 <h2 className="mb-3 text-sm font-medium">Host certificate</h2>
                 <form onSubmit={generateHost} className="flex flex-wrap gap-2">
                     <input
                         value={host}
                         onChange={(event) => setHost(event.target.value)}
                         placeholder="api.anthropic.com"
-                        className="flex-1 rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                        className="flex-1 rounded border border-border px-3 py-1.5 text-sm    "
                     />
                     <button
                         type="submit"
                         disabled={busy || !host.trim()}
-                        className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                        className="rounded bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50    "
                     >
                         Generate certificate
                     </button>

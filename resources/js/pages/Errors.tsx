@@ -41,7 +41,7 @@ export default function Errors({ errors }: { errors: ErrorRow[] }) {
     return (
         <AppLayout title="Errors">
             {errors.length === 0 ? (
-                <div className="rounded-lg border border-zinc-200 bg-white p-8 text-center text-sm text-text-muted dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="rounded-[14px] border border-border bg-surface p-8 text-center text-sm text-text-muted    ">
                     No failed requests recorded.
                 </div>
             ) : (
@@ -61,16 +61,16 @@ export default function Errors({ errors }: { errors: ErrorRow[] }) {
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             placeholder="Filter by status, provider, model, request id…"
-                            className="flex-1 rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                            className="flex-1 rounded border border-border px-3 py-1.5 text-sm    "
                         />
                         <span className="text-xs text-text-muted">
                             {filtered.length} of {errors.length}
                         </span>
                     </div>
 
-                    <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+                    <div className="overflow-hidden rounded-[14px] border border-border bg-surface    ">
                         <table className="w-full text-left text-sm">
-                            <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                            <thead className="border-b border-border bg-bg-alt    ">
                                 <tr>
                                     <th className="px-4 py-2">Time</th>
                                     <th className="px-4 py-2">Status</th>
@@ -85,7 +85,7 @@ export default function Errors({ errors }: { errors: ErrorRow[] }) {
                                     <tr
                                         key={row.id}
                                         onClick={() => setSelected(selected?.id === row.id ? null : row)}
-                                        className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
+                                        className="cursor-pointer border-b border-border-subtle last:border-0 hover:bg-bg-alt    "
                                     >
                                         <td className="px-4 py-2 text-text-muted">{row.timestamp}</td>
                                         <td className="px-4 py-2 font-medium text-red-600">

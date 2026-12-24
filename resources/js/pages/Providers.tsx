@@ -1,4 +1,6 @@
 import { type FormEvent, useState } from 'react';
+import Icon from '../components/Icon';
+import { Badge, Button, Card, inputClass } from '../components/ui';
 import AppLayout from '../layouts/AppLayout';
 
 interface Connection {
@@ -20,13 +22,19 @@ export default function Providers({ connections, catalog }: { connections: Conne
     const [provider, setProvider] = useState(catalog[0]?.id ?? 'openai');
     const [apiKey, setApiKey] = useState('');
     const [baseUrl, setBaseUrl] = useState('');
+    const [query, setQuery] = useState('');
 
     async function create(event: FormEvent) {
         event.preventDefault();
         const response = await fetch('/api/providers', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ provider, authType: 'apikey', apiKey, baseUrl: baseUrl || undefined }),
+            body: JSON.stringify({
+                provider,
+                authType: 'apikey',
+                apiKey,
+                baseUrl: baseUrl || undefined,
+            }),
         });
         if (response.ok) {
             window.location.reload();
@@ -38,63 +46,98 @@ export default function Providers({ connections, catalog }: { connections: Conne
         window.location.reload();
     }
 
+    const filtered = connections.filter((c) => {
+        if (!query.trim()) return true;
+        const q = query.toLowerCase();
+        return (
+            c.provider.toLowerCase().includes(q) ||
+            (c.name ?? '').toLowerCase().includes(q) ||
+            c.authType.toLowerCase().includes(q)
+        );
+    });
+
     return (
         <AppLayout title="Providers">
-            <form
-                onSubmit={create}
-                className="mb-8 grid gap-3 rounded-lg border border-zinc-200 bg-white p-4 md:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-                <select
-                    value={provider}
-                    onChange={(event) => setProvider(event.target.value)}
-                    className="rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                >
-                    {catalog.map((entry) => (
-                        <option key={entry.id} value={entry.id}>
-                            {entry.name} ({entry.modelCount})
-                        </option>
-                    ))}
-                </select>
+            <Card className="mb-6 p-4">
+                <form onSubmit={create} className="grid gap-3 md:grid-cols-4">
+                    <select
+                        value={provider}
+                        onChange={(event) => setProvider(event.target.value)}
+                        className={inputClass}
+                    >
+                        {catalog.map((entry) => (
+                            <option key={entry.id} value={entry.id}>
+                                {entry.name} ({entry.modelCount})
+                            </option>
+                        ))}
+                    </select>
+                    <input
+                        type="password"
+                        placeholder="API key"
+                        value={apiKey}
+                        onChange={(event) => setApiKey(event.target.value)}
+                        className={inputClass}
+                    />
+                    <input
+                        placeholder="Base URL (optional)"
+                        value={baseUrl}
+                        onChange={(event) => setBaseUrl(event.target.value)}
+                        className={inputClass}
+                    />
+                    <Button type="submit">
+                        <Icon name="add" className="size-4 text-[18px]" />
+                        Add connection
+                    </Button>
+                </form>
+            </Card>
+
+            <div className="mb-4 flex items-center justify-between gap-3">
+                <span className="text-sm text-text-muted">
+                    {filtered.length} of {connections.length} connections
+                </span>
                 <input
-                    type="password"
-                    placeholder="API key"
-                    value={apiKey}
-                    onChange={(event) => setApiKey(event.target.value)}
-                    className="rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    placeholder="Filter connections…"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    className={`${inputClass} w-64`}
                 />
-                <input
-                    placeholder="Base URL (optional)"
-                    value={baseUrl}
-                    onChange={(event) => setBaseUrl(event.target.value)}
-                    className="rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                />
-                <button
-                    type="submit"
-                    className="rounded bg-zinc-900 px-3 py-2 text-sm font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
-                >
-                    Add connection
-                </button>
-            </form>
+            </div>
 
             <div className="space-y-2">
-                {connections.map((connection) => (
-                    <div
+                {filtered.map((connection) => (
+                    <Card
                         key={connection.id}
-                        className="flex items-center justify-between rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm dark:border-zinc-800 dark:bg-zinc-900"
+                        className="flex items-center justify-between px-4 py-3 transition hover:border-primary/40"
                     >
-                        <div>
-                            <span className="font-medium">{connection.provider}</span>
-                            <span className="ml-2 text-text-muted">{connection.authType}</span>
-                            {connection.isActive === false && (
-                                <span className="ml-2 rounded bg-zinc-200 px-1.5 py-0.5 text-xs">inactive</span>
-                            )}
+                        <div className="flex items-center gap-3">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-primary/10 text-primary">
+                                <Icon name="dns" className="size-[18px] text-[18px]" />
+                            </span>
+                            <div>
+                                <div className="flex items-center gap-2">
+                                    <span className="font-medium text-text-main">{connection.provider}</span>
+                                    {connection.name && (
+                                        <span className="text-xs text-text-muted">({connection.name})</span>
+                                    )}
+                                </div>
+                                <div className="mt-1 flex items-center gap-1.5">
+                                    <Badge tone="default">{connection.authType}</Badge>
+                                    <Badge tone={connection.isActive === false ? 'warning' : 'success'}>
+                                        {connection.isActive === false ? 'inactive' : 'active'}
+                                    </Badge>
+                                </div>
+                            </div>
                         </div>
-                        <button onClick={() => remove(connection.id)} className="text-red-600 hover:underline">
+                        <Button variant="danger" onClick={() => remove(connection.id)}>
                             Remove
-                        </button>
-                    </div>
+                        </Button>
+                    </Card>
                 ))}
-                {connections.length === 0 && <p className="text-sm text-text-muted">No provider connections yet.</p>}
+                {filtered.length === 0 && (
+                    <Card className="px-4 py-8 text-center text-sm text-text-muted">
+                        No provider connections found.
+                    </Card>
+                )}
             </div>
         </AppLayout>
     );

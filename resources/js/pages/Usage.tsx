@@ -1,3 +1,4 @@
+import { Badge, Card, StatCard } from '../components/ui';
 import AppLayout from '../layouts/AppLayout';
 
 interface HistoryRow {
@@ -12,6 +13,13 @@ interface HistoryRow {
     latencyMs: number | null;
 }
 
+function statusTone(status: string | null): 'success' | 'danger' | 'warning' | 'default' {
+    if (!status) return 'default';
+    if (status === '200' || status === 'ok' || status === 'success') return 'success';
+    if (status.startsWith('4') || status.startsWith('5') || status === 'error') return 'danger';
+    return 'warning';
+}
+
 export default function Usage({
     totals,
     history,
@@ -22,56 +30,56 @@ export default function Usage({
     return (
         <AppLayout title="Usage">
             <div className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-4">
-                {[
-                    { label: 'Requests', value: totals.requests },
-                    { label: 'Prompt tokens', value: totals.promptTokens },
-                    { label: 'Completion tokens', value: totals.completionTokens },
-                    { label: 'Cost', value: `$${totals.cost.toFixed(4)}` },
-                ].map((card) => (
-                    <div
-                        key={card.label}
-                        className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
-                    >
-                        <div className="text-xs text-text-muted">{card.label}</div>
-                        <div className="mt-1 text-2xl font-semibold">{card.value}</div>
-                    </div>
-                ))}
+                <StatCard label="Requests" value={totals.requests} icon="api" />
+                <StatCard label="Prompt tokens" value={totals.promptTokens} icon="input" />
+                <StatCard label="Completion tokens" value={totals.completionTokens} icon="output" />
+                <StatCard label="Cost" value={`$${totals.cost.toFixed(4)}`} icon="payments" />
             </div>
-            <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <Card className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                    <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                    <thead className="border-b border-border bg-bg-alt text-xs font-medium uppercase tracking-wider text-text-muted">
                         <tr>
-                            <th className="px-4 py-2">Time</th>
-                            <th className="px-4 py-2">Provider</th>
-                            <th className="px-4 py-2">Model</th>
-                            <th className="px-4 py-2">Prompt</th>
-                            <th className="px-4 py-2">Completion</th>
-                            <th className="px-4 py-2">Latency</th>
-                            <th className="px-4 py-2">Status</th>
+                            <th className="px-4 py-3">Time</th>
+                            <th className="px-4 py-3">Provider</th>
+                            <th className="px-4 py-3">Model</th>
+                            <th className="px-4 py-3">Prompt</th>
+                            <th className="px-4 py-3">Completion</th>
+                            <th className="px-4 py-3">Latency</th>
+                            <th className="px-4 py-3">Status</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="divide-y divide-border-subtle">
                         {history.map((row) => (
-                            <tr key={row.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
-                                <td className="px-4 py-2 text-text-muted">{row.timestamp}</td>
-                                <td className="px-4 py-2">{row.provider ?? '—'}</td>
-                                <td className="px-4 py-2">{row.model ?? '—'}</td>
-                                <td className="px-4 py-2">{row.promptTokens}</td>
-                                <td className="px-4 py-2">{row.completionTokens}</td>
-                                <td className="px-4 py-2">{row.latencyMs ? `${row.latencyMs} ms` : '—'}</td>
-                                <td className="px-4 py-2">{row.status ?? '—'}</td>
+                            <tr key={row.id} className="transition-colors hover:bg-surface-2/60">
+                                <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-text-muted">
+                                    {row.timestamp}
+                                </td>
+                                <td className="px-4 py-2.5 font-medium text-text-main">{row.provider ?? '—'}</td>
+                                <td className="px-4 py-2.5 font-mono text-xs text-text-muted">{row.model ?? '—'}</td>
+                                <td className="px-4 py-2.5 tabular-nums text-text-main">
+                                    {row.promptTokens.toLocaleString()}
+                                </td>
+                                <td className="px-4 py-2.5 tabular-nums text-text-main">
+                                    {row.completionTokens.toLocaleString()}
+                                </td>
+                                <td className="px-4 py-2.5 tabular-nums text-text-muted">
+                                    {row.latencyMs ? `${row.latencyMs} ms` : '—'}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                    <Badge tone={statusTone(row.status)}>{row.status ?? '—'}</Badge>
+                                </td>
                             </tr>
                         ))}
                         {history.length === 0 && (
                             <tr>
-                                <td colSpan={7} className="px-4 py-6 text-center text-text-muted">
+                                <td colSpan={7} className="px-4 py-8 text-center text-text-muted">
                                     No usage recorded yet.
                                 </td>
                             </tr>
                         )}
                     </tbody>
                 </table>
-            </div>
+            </Card>
         </AppLayout>
     );
 }

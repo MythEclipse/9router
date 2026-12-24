@@ -24,7 +24,7 @@ function severityTone(severity: string): string {
         case 'warning':
             return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-900';
         default:
-            return 'bg-zinc-100 text-zinc-700 border-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700';
+            return 'bg-surface-2 text-text-main border-border      ';
     }
 }
 
@@ -69,12 +69,12 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="Filter by type, IP, actor, path, detail…"
-                    className="flex-1 rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    className="flex-1 rounded border border-border px-3 py-1.5 text-sm    "
                 />
                 <select
                     value={severity}
                     onChange={(event) => setSeverity(event.target.value)}
-                    className="rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    className="rounded border border-border px-3 py-1.5 text-sm    "
                 >
                     <option value="all">All severities</option>
                     {severities.map((level) => (
@@ -88,9 +88,9 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                 </span>
             </div>
 
-            <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="overflow-hidden rounded-[14px] border border-border bg-surface    ">
                 <table className="w-full text-left text-sm">
-                    <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                    <thead className="border-b border-border bg-bg-alt    ">
                         <tr>
                             <th className="px-4 py-2">Time</th>
                             <th className="px-4 py-2">Severity</th>
@@ -106,7 +106,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                             <tr
                                 key={event.id}
                                 onClick={() => setSelected(selected?.id === event.id ? null : event)}
-                                className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
+                                className="cursor-pointer border-b border-border-subtle last:border-0 hover:bg-bg-alt    "
                             >
                                 <td className="px-4 py-2 text-text-muted">{event.at}</td>
                                 <td className="px-4 py-2">
@@ -134,7 +134,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
             </div>
 
             {selected && (
-                <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="mt-4 rounded-[14px] border border-border bg-surface p-4 text-xs    ">
                     <div className="mb-2 flex items-center justify-between">
                         <span className="font-medium">Event #{selected.id}</span>
                         <button onClick={() => setSelected(null)} className="text-text-muted hover:underline">
@@ -161,9 +161,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                         ))}
                     </dl>
                     {selected.detail && (
-                        <pre className="mt-3 overflow-x-auto rounded bg-zinc-100 p-3 dark:bg-zinc-800">
-                            {selected.detail}
-                        </pre>
+                        <pre className="mt-3 overflow-x-auto rounded bg-surface-2 p-3  ">{selected.detail}</pre>
                     )}
                 </div>
             )}

@@ -1,4 +1,6 @@
 import { type FormEvent, useState } from 'react';
+import Icon from '../components/Icon';
+import { Badge, Button, Card, inputClass } from '../components/ui';
 import AppLayout from '../layouts/AppLayout';
 
 interface Combo {
@@ -27,6 +29,13 @@ export default function Combos({ combos }: { combos: Combo[] }) {
         }
     }
 
+    async function duplicate(id: string) {
+        const response = await fetch(`/api/combos/${id}/duplicate`, { method: 'POST' });
+        if (response.ok) {
+            window.location.reload();
+        }
+    }
+
     async function remove(id: string) {
         await fetch(`/api/combos/${id}`, { method: 'DELETE' });
         window.location.reload();
@@ -34,47 +43,60 @@ export default function Combos({ combos }: { combos: Combo[] }) {
 
     return (
         <AppLayout title="Combos">
-            <form
-                onSubmit={create}
-                className="mb-8 grid gap-3 rounded-lg border border-zinc-200 bg-white p-4 md:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-                <input
-                    placeholder="Combo name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    required
-                    className="rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                />
-                <input
-                    placeholder="openai/gpt-4o-mini, claude/claude-sonnet-4"
-                    value={models}
-                    onChange={(event) => setModels(event.target.value)}
-                    className="rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800"
-                />
-                <button
-                    type="submit"
-                    className="rounded bg-zinc-900 px-3 py-2 text-sm font-medium text-white dark:bg-zinc-100 dark:text-zinc-900"
-                >
-                    Create combo
-                </button>
-            </form>
+            <Card className="mb-6 p-4">
+                <form onSubmit={create} className="grid gap-3 md:grid-cols-3">
+                    <input
+                        placeholder="Combo name"
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        required
+                        className={inputClass}
+                    />
+                    <input
+                        placeholder="openai/gpt-4o-mini, claude/claude-sonnet-4"
+                        value={models}
+                        onChange={(event) => setModels(event.target.value)}
+                        className={inputClass}
+                    />
+                    <Button type="submit">
+                        <Icon name="add" className="size-4 text-[18px]" />
+                        Create combo
+                    </Button>
+                </form>
+            </Card>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
                 {combos.map((combo) => (
-                    <div
+                    <Card
                         key={combo.id}
-                        className="flex items-center justify-between rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm dark:border-zinc-800 dark:bg-zinc-900"
+                        className="flex flex-col gap-3 px-4 py-3.5 transition hover:border-primary/40 sm:flex-row sm:items-center sm:justify-between"
                     >
-                        <div>
-                            <span className="font-medium">{combo.name}</span>
-                            <span className="ml-2 text-text-muted">{combo.models.join(', ')}</span>
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-2 font-medium text-text-main">
+                                <Icon name="layers" className="size-4 text-[18px] text-primary" />
+                                <span>{combo.name}</span>
+                            </div>
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                                {combo.models.map((model, idx) => (
+                                    <Badge key={`${model}-${idx}`} tone={idx === 0 ? 'primary' : 'default'}>
+                                        <span className="font-mono">{model}</span>
+                                    </Badge>
+                                ))}
+                            </div>
                         </div>
-                        <button onClick={() => remove(combo.id)} className="text-red-600 hover:underline">
-                            Delete
-                        </button>
-                    </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                            <Button variant="secondary" onClick={() => duplicate(combo.id)}>
+                                Duplicate
+                            </Button>
+                            <Button variant="danger" onClick={() => remove(combo.id)}>
+                                Delete
+                            </Button>
+                        </div>
+                    </Card>
                 ))}
-                {combos.length === 0 && <p className="text-sm text-text-muted">No combos yet.</p>}
+                {combos.length === 0 && (
+                    <Card className="px-4 py-8 text-center text-sm text-text-muted">No combos yet.</Card>
+                )}
             </div>
         </AppLayout>
     );

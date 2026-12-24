@@ -81,15 +81,15 @@ function DataTable({ rows }: { rows: Row[] }) {
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder={`Search ${rows.length} rows…`}
-                    className="w-64 rounded border border-zinc-300 px-3 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-800"
+                    className="w-64 rounded border border-border px-3 py-1 text-xs    "
                 />
                 <span className="text-xs text-text-muted">
                     {filtered.length} of {rows.length}
                 </span>
             </div>
-            <div className="overflow-auto rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="overflow-auto rounded-[14px] border border-border bg-surface    ">
                 <table className="w-full text-left text-xs">
-                    <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                    <thead className="border-b border-border bg-bg-alt    ">
                         <tr>
                             {columns.map((column) => (
                                 <th
@@ -142,18 +142,18 @@ function FragmentRow({
         <>
             <tr
                 onClick={onToggle}
-                className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
+                className="cursor-pointer border-b border-border-subtle last:border-0 hover:bg-bg-alt    "
             >
                 {columns.map((column) => (
                     <td key={column} className="max-w-[280px] truncate px-3 py-1.5 font-mono">
                         {cellText(row[column])}
                     </td>
                 ))}
-                <td className="px-3 py-1.5 text-zinc-400">{open ? '▾' : '▸'}</td>
+                <td className="px-3 py-1.5 text-text-subtle">{open ? '▾' : '▸'}</td>
             </tr>
             {open && (
-                <tr className="border-b border-zinc-100 dark:border-zinc-800">
-                    <td colSpan={columns.length + 1} className="bg-zinc-50 p-3 dark:bg-zinc-800/30">
+                <tr className="border-b border-border-subtle  ">
+                    <td colSpan={columns.length + 1} className="bg-bg-alt p-3  /30">
                         <pre className="max-h-80 overflow-auto text-[11px]">{JSON.stringify(row, null, 2)}</pre>
                     </td>
                 </tr>
@@ -164,7 +164,7 @@ function FragmentRow({
 
 function JsonBlock({ value }: { value: unknown }) {
     return (
-        <pre className="max-h-96 overflow-auto rounded-lg border border-zinc-200 bg-white p-3 text-[11px] dark:border-zinc-800 dark:bg-zinc-900">
+        <pre className="max-h-96 overflow-auto rounded-[14px] border border-border bg-surface p-3 text-[11px]    ">
             {JSON.stringify(value, null, 2)}
         </pre>
     );
@@ -180,7 +180,7 @@ function Section({ name, value }: { name: string; value: unknown }) {
                 <h2 className="text-sm font-medium">{name}</h2>
                 <button
                     onClick={() => setRaw((current) => !current)}
-                    className="rounded border border-zinc-300 px-2 py-0.5 text-xs dark:border-zinc-700"
+                    className="rounded border border-border px-2 py-0.5 text-xs  "
                 >
                     {raw ? 'View' : 'JSON'}
                 </button>
@@ -190,11 +190,11 @@ function Section({ name, value }: { name: string; value: unknown }) {
             ) : rows ? (
                 <DataTable rows={value as Row[]} />
             ) : entries ? (
-                <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="overflow-hidden rounded-[14px] border border-border bg-surface text-xs    ">
                     {entries.map(([key, item]) => (
                         <div
                             key={key}
-                            className="flex justify-between gap-4 border-b border-zinc-100 px-3 py-1.5 last:border-0 dark:border-zinc-800"
+                            className="flex justify-between gap-4 border-b border-border-subtle px-3 py-1.5 last:border-0  "
                         >
                             <span className="text-text-muted">{key}</span>
                             <span className="break-all font-mono">{cellText(item)}</span>
@@ -212,10 +212,7 @@ function SummaryCards({ entries }: { entries: [string, unknown][] }) {
     return (
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {entries.map(([key, value]) => (
-                <div
-                    key={key}
-                    className="rounded-lg border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900"
-                >
+                <div key={key} className="rounded-[14px] border border-border bg-surface px-3 py-2    ">
                     <p className="text-[11px] text-text-muted">{key}</p>
                     <p className="truncate text-sm font-medium">{cellText(value)}</p>
                 </div>
@@ -320,7 +317,7 @@ export default function Resource({ title, endpoint, editable = false, actions = 
                         key={action.url}
                         onClick={() => void runAction(action)}
                         disabled={busy}
-                        className="rounded border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                        className="rounded border border-border px-3 py-1 text-xs hover:bg-surface-2 disabled:opacity-50    "
                     >
                         {action.label}
                     </button>
@@ -332,20 +329,20 @@ export default function Resource({ title, endpoint, editable = false, actions = 
                             setEditing(true);
                             setMessage(null);
                         }}
-                        className="rounded border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                        className="rounded border border-border px-3 py-1 text-xs hover:bg-surface-2    "
                     >
                         Edit JSON
                     </button>
                 )}
                 <button
                     onClick={() => setRawView((current) => !current)}
-                    className="rounded border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                    className="rounded border border-border px-3 py-1 text-xs hover:bg-surface-2    "
                 >
                     {rawView ? 'View' : 'Raw JSON'}
                 </button>
                 <button
                     onClick={() => void load()}
-                    className="rounded border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                    className="rounded border border-border px-3 py-1 text-xs hover:bg-surface-2    "
                 >
                     Refresh
                 </button>
@@ -361,19 +358,19 @@ export default function Resource({ title, endpoint, editable = false, actions = 
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
                         rows={20}
-                        className="w-full rounded-lg border border-zinc-300 bg-white p-3 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
+                        className="w-full rounded-[14px] border border-border bg-surface p-3 font-mono text-xs    "
                     />
                     <div className="mt-2 flex gap-2">
                         <button
                             onClick={() => void save()}
                             disabled={busy}
-                            className="rounded bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                            className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50    "
                         >
                             Save
                         </button>
                         <button
                             onClick={() => setEditing(false)}
-                            className="rounded border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700"
+                            className="rounded border border-border px-3 py-1.5 text-xs  "
                         >
                             Cancel
                         </button>
@@ -384,7 +381,7 @@ export default function Resource({ title, endpoint, editable = false, actions = 
             {!loading && !editing && (
                 <>
                     {rawView ? (
-                        <pre className="max-h-[70vh] overflow-auto rounded-lg border border-zinc-200 bg-white p-4 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                        <pre className="max-h-[70vh] overflow-auto rounded-[14px] border border-border bg-surface p-4 text-xs    ">
                             {typeof data === 'string' ? data : JSON.stringify(data, null, 2)}
                         </pre>
                     ) : isRecordArray(data) ? (

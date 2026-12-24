@@ -14,8 +14,8 @@ export default function Welcome({ laravelVersion }: Props) {
             <div className="flex min-h-screen flex-col items-center bg-[#FDFDFC] p-6 text-[#1b1b18] lg:justify-center lg:p-8 dark:bg-[#0a0a0a]">
                 <div className="flex w-full items-center justify-center opacity-100 transition-opacity duration-750 lg:grow starting:opacity-0">
                     <main className="group flex w-full max-w-[335px] flex-col-reverse rounded-lg shadow-[0px_1px_2px_rgba(0,0,0,0.04),0px_12px_32px_-12px_rgba(0,0,0,0.1)] lg:max-w-4xl lg:flex-row dark:shadow-none">
-                        <div className="relative z-10 flex-1 rounded-br-lg rounded-bl-lg bg-white p-6 pb-6 text-[13px] leading-[20px] shadow-[inset_0px_0px_0px_1px_rgba(26,26,0,0.16)] lg:rounded-tl-lg lg:rounded-br-none lg:px-20 lg:pt-14 lg:pb-10 dark:bg-[#161615] dark:text-[#EDEDEC] dark:shadow-[inset_0px_0px_0px_1px_#fffaed2d]">
-                            <LaravelWordmark className="mb-6 h-[18px] w-auto text-zinc-900 dark:text-[#EDEDEC]" />
+                        <div className="relative z-10 flex-1 rounded-br-lg rounded-bl-lg bg-surface p-6 pb-6 text-[13px] leading-[20px] shadow-[inset_0px_0px_0px_1px_rgba(26,26,0,0.16)] lg:rounded-tl-lg lg:rounded-br-none lg:px-20 lg:pt-14 lg:pb-10 dark:bg-[#161615] dark:text-[#EDEDEC] dark:shadow-[inset_0px_0px_0px_1px_#fffaed2d]">
+                            <LaravelWordmark className="mb-6 h-[18px] w-auto text-text-main dark:text-[#EDEDEC]" />
 
                             <h1 className="mb-1 font-medium">Let&apos;s get started</h1>
                             <p className="mb-2 text-[#706f6c] dark:text-[#A1A09A]">
@@ -32,7 +32,7 @@ export default function Welcome({ laravelVersion }: Props) {
                                             href="https://laravel.com/rust/docs"
                                             target="_blank"
                                             rel="noreferrer"
-                                            className="ml-1 inline-flex items-center space-x-1 font-medium text-zinc-900 underline underline-offset-4 hover:text-black dark:text-[#EDEDEC] dark:hover:text-white"
+                                            className="ml-1 inline-flex items-center space-x-1 font-medium text-text-main underline underline-offset-4 hover:text-black dark:text-[#EDEDEC] dark:hover:text-white"
                                         >
                                             <span>Documentation</span>
                                             <ArrowIcon />
@@ -47,7 +47,7 @@ export default function Welcome({ laravelVersion }: Props) {
                                             href="https://laravel.com/rust"
                                             target="_blank"
                                             rel="noreferrer"
-                                            className="ml-1 inline-flex items-center space-x-1 font-medium text-zinc-900 underline underline-offset-4 hover:text-black dark:text-[#EDEDEC] dark:hover:text-white"
+                                            className="ml-1 inline-flex items-center space-x-1 font-medium text-text-main underline underline-offset-4 hover:text-black dark:text-[#EDEDEC] dark:hover:text-white"
                                         >
                                             <span>Laravel Rust</span>
                                             <ArrowIcon />
@@ -62,7 +62,7 @@ export default function Welcome({ laravelVersion }: Props) {
                                         href="https://cloud.laravel.com"
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="inline-block rounded-sm border border-black bg-[#1b1b18] px-5 py-1.5 text-sm leading-normal text-white hover:border-black hover:bg-black dark:border-[#eeeeec] dark:bg-[#eeeeec] dark:text-[#1C1C1A] dark:hover:border-white dark:hover:bg-white"
+                                        className="inline-block rounded-sm border border-black bg-[#1b1b18] px-5 py-1.5 text-sm leading-normal text-white hover:border-black hover:bg-black dark:border-[#eeeeec] dark:bg-[#eeeeec] dark:text-[#1C1C1A] dark:hover:border-white dark:hover:bg-surface"
                                     >
                                         Deploy now
                                     </a>
@@ -88,7 +88,7 @@ export default function Welcome({ laravelVersion }: Props) {
 
 function TimelineDot() {
     return (
-        <span className="relative bg-white py-1 dark:bg-[#161615]">
+        <span className="relative bg-surface py-1 dark:bg-[#161615]">
             <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#e3e3e0] bg-[#FDFDFC] shadow-[0px_0px_1px_0px_rgba(0,0,0,0.03),0px_1px_2px_0px_rgba(0,0,0,0.06)] dark:border-[#3E3E3A] dark:bg-[#161615]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#dbdbd7] dark:bg-[#3E3E3A]" />
             </span>

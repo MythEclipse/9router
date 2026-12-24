@@ -45,7 +45,7 @@ export default function Tray({ status: initial }: { status: TrayStatus }) {
             {message && <p className="mb-4 text-sm text-emerald-600">{message}</p>}
             {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
-            <div className="max-w-2xl rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="max-w-2xl rounded-[14px] border border-border bg-surface p-4    ">
                 <h2 className="mb-3 text-sm font-medium">Desktop tray / autostart</h2>
                 <dl className="space-y-2 text-sm">
                     <div className="flex justify-between gap-4">
@@ -69,14 +69,14 @@ export default function Tray({ status: initial }: { status: TrayStatus }) {
                     <button
                         onClick={() => void run('install')}
                         disabled={busy || status.installed}
-                        className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                        className="rounded bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50    "
                     >
                         Install autostart
                     </button>
                     <button
                         onClick={() => void run('uninstall')}
                         disabled={busy || !status.installed}
-                        className="rounded border border-zinc-300 px-3 py-1.5 text-sm disabled:opacity-50 dark:border-zinc-700"
+                        className="rounded border border-border px-3 py-1.5 text-sm disabled:opacity-50  "
                     >
                         Remove autostart
                     </button>

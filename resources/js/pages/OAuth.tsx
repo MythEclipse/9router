@@ -77,7 +77,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="Filter providers…"
-                    className="flex-1 rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                    className="flex-1 rounded border border-border px-3 py-1.5 text-sm    "
                 />
                 <label className="flex items-center gap-1.5 text-sm">
                     <input
@@ -92,9 +92,9 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                 </span>
             </div>
 
-            <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="overflow-hidden rounded-[14px] border border-border bg-surface    ">
                 <table className="w-full text-left text-sm">
-                    <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
+                    <thead className="border-b border-border bg-bg-alt    ">
                         <tr>
                             <th className="px-4 py-2">Provider</th>
                             <th className="px-4 py-2">Alias</th>
@@ -105,10 +105,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                     </thead>
                     <tbody>
                         {filtered.map((item) => (
-                            <tr
-                                key={item.provider}
-                                className="border-b border-zinc-100 last:border-0 dark:border-zinc-800"
-                            >
+                            <tr key={item.provider} className="border-b border-border-subtle last:border-0  ">
                                 <td className="px-4 py-2 font-medium">{item.name}</td>
                                 <td className="px-4 py-2 text-text-muted">{item.alias}</td>
                                 <td className="px-4 py-2">
@@ -120,7 +117,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                                 <td className="px-4 py-2 text-right">
                                     <button
                                         onClick={() => openImport(item)}
-                                        className="rounded border border-zinc-300 px-2 py-1 text-xs dark:border-zinc-700"
+                                        className="rounded border border-border px-2 py-1 text-xs  "
                                     >
                                         Import token
                                     </button>
@@ -135,7 +132,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
             </div>
 
             {selected && (
-                <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="mt-4 rounded-[14px] border border-border bg-surface p-4    ">
                     <div className="mb-3 flex items-center justify-between">
                         <h2 className="text-sm font-medium">Import token — {selected.name}</h2>
                         <button onClick={() => setSelected(null)} className="text-xs text-text-muted hover:underline">
@@ -154,7 +151,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                                 value={accessToken}
                                 onChange={(event) => setAccessToken(event.target.value)}
                                 required
-                                className="mt-1 w-full rounded border border-zinc-300 px-3 py-1.5 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-800"
+                                className="mt-1 w-full rounded border border-border px-3 py-1.5 font-mono text-xs    "
                             />
                         </label>
                         <label className="block text-sm">
@@ -162,13 +159,13 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                             <input
                                 value={name}
                                 onChange={(event) => setName(event.target.value)}
-                                className="mt-1 w-full rounded border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                                className="mt-1 w-full rounded border border-border px-3 py-1.5 text-sm    "
                             />
                         </label>
                         <button
                             type="submit"
                             disabled={busy || !accessToken.trim()}
-                            className="rounded bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                            className="rounded bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50    "
                         >
                             Import
                         </button>
