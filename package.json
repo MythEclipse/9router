@@ -1,44 +1,42 @@
 {
-  "name": "9router",
-  "version": "37.3.0",
-  "description": "9Router — local AI routing gateway + dashboard (Kana stack)",
-  "private": true,
-  "type": "module",
-  "engines": {
-    "node": ">=20.18.1"
-  },
-  "workspaces": [
-    "apps/*",
-    "packages/*",
-    "cli"
-  ],
-  "scripts": {
-    "dev": "bun --filter 9router-web dev",
-    "build": "bun --filter 9router-web build",
-    "start": "bun --filter 9router-web start",
-    "typecheck": "bun run typecheck:web && bun run typecheck:api",
-    "lint": "node scripts/biome-baseline.mjs",
-    "lint:fix": "biome check --write",
-    "lint:baseline": "node scripts/biome-baseline.mjs --update",
-    "format": "biome format --write",
-    "check": "bun run lint && bun run typecheck",
-    "test": "vitest run --config tests/vitest.config.ts",
-    "cli:pack": "bun --filter 9router pack:cli",
-    "cli:publish": "bun --filter 9router publish:cli",
-    "bump": "node scripts/bump-version.mjs",
-    "sync:opencode-harness": "node scripts/sync-opencode-harness.mjs",
-    "mitm:hosts": "bun scripts/mitm-hosts.ts",
-    "prepare": "if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then lefthook install; fi",
-    "typecheck:web": "cd apps/web && node ../../node_modules/typescript/bin/tsc --noEmit",
-    "typecheck:api": "cd apps/api && node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json"
-  },
-  "packageManager": "bun@1.3.14",
-  "devDependencies": {
-    "@biomejs/biome": "^2.6.3",
-    "@moonrepo/cli": "^2.6.4",
-    "@types/node": "^22.9.0",
-    "lefthook": "^2.2.2",
-    "typescript": "^5.6.3",
-    "vitest": "^4.1.11"
-  }
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"",
+        "dev:server": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
+        "dev:queue": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run --quiet -- queue:work\"",
+        "dev:vite": "vp dev",
+        "build": "vp build",
+        "build:ssr": "vp build && vp build --ssr",
+        "ssr": "node bootstrap/ssr/app.js",
+        "types:check": "tsc --noEmit",
+        "check": "vp check",
+        "check:fix": "vp check --fix"
+    },
+    "dependencies": {
+        "@inertiajs/react": "^3.11.0",
+        "@inertiajs/vite": "^3.11.0",
+        "@tailwindcss/vite": "^4.3.3",
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "@vitejs/plugin-react": "^6.1.1",
+        "react": "^19.3.0",
+        "react-dom": "^19.3.0",
+        "tailwindcss": "^4.3.3",
+        "typescript": "^5.9.3",
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+    },
+    "devDependencies": {
+        "@types/node": "^22.13.5",
+        "concurrently": "^10.0.6",
+        "laravel-vite-plugin": "^3.2.0",
+        "nodemon": "3.1.11",
+        "vite-plus": "1.8.0"
+    },
+    "overrides": {
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+    },
+    "engines": {
+        "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+    }
 }

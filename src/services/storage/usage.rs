@@ -1,0 +1,105 @@
+use laravel::db;
+use serde_json::json;
+
+use super::now_iso;
+
+pub struct UsageEntry<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub connection_id: Option<&'a str>,
+    pub api_key: Option<&'a str>,
+    pub endpoint: &'a str,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cost: f64,
+    pub status: &'a str,
+    pub request_id: &'a str,
+    pub latency_ms: Option<i64>,
+    pub ttft_ms: Option<i64>,
+    pub cached: bool,
+    pub meta: Option<&'a str>,
+}
+
+pub async fn record(entry: &UsageEntry<'_>) -> laravel::Result<()> {
+    let timestamp = now_iso();
+    let tokens = json!({
+        "prompt": entry.prompt_tokens,
+        "completion": entry.completion_tokens,
+    })
+    .to_string();
+    let cached = if entry.cached { 1 } else { 0 };
+
+    db::query!(
+        "INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, latencyMs, ttftMs, cached) VALUES ({timestamp}, {entry.provider}, {entry.model}, {entry.connection_id}, {entry.api_key}, {entry.endpoint}, {entry.prompt_tokens}, {entry.completion_tokens}, {entry.cost}, {entry.status}, {tokens}, {entry.meta}, {entry.request_id}, {entry.latency_ms}, {entry.ttft_ms}, {cached})"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
+
+pub async fn recent(limit: i64) -> laravel::Result<Vec<serde_json::Value>> {
+    let rows = db::query!(
+        "SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, latencyMs, ttftMs, cached FROM usageHistory ORDER BY id DESC LIMIT {limit}"
+    )
+    .select()
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let id: i64 = row.try_get("id")?;
+        let timestamp: String = row.try_get("timestamp")?;
+        let provider: Option<String> = row.try_get::<Option<String>>("provider")?;
+        let model: Option<String> = row.try_get::<Option<String>>("model")?;
+        let connection_id: Option<String> = row.try_get::<Option<String>>("connectionId")?;
+        let api_key: Option<String> = row.try_get::<Option<String>>("apiKey")?;
+        let endpoint: Option<String> = row.try_get::<Option<String>>("endpoint")?;
+        let prompt_tokens: i64 = row.try_get::<Option<i64>>("promptTokens")?.unwrap_or(0);
+        let completion_tokens: i64 = row.try_get::<Option<i64>>("completionTokens")?.unwrap_or(0);
+        let cost: f64 = row.try_get::<Option<f64>>("cost")?.unwrap_or(0.0);
+        let status: Option<String> = row.try_get::<Option<String>>("status")?;
+        let request_id: Option<String> = row.try_get::<Option<String>>("requestId")?;
+        let latency_ms: Option<i64> = row.try_get::<Option<i64>>("latencyMs")?;
+        let ttft_ms: Option<i64> = row.try_get::<Option<i64>>("ttftMs")?;
+        let cached: i64 = row.try_get::<Option<i64>>("cached")?.unwrap_or(0);
+        out.push(json!({
+            "id": id,
+            "timestamp": timestamp,
+            "provider": provider,
+            "model": model,
+            "connectionId": connection_id,
+            "apiKey": api_key,
+            "endpoint": endpoint,
+            "promptTokens": prompt_tokens,
+            "completionTokens": completion_tokens,
+            "cost": cost,
+            "status": status,
+            "requestId": request_id,
+            "latencyMs": latency_ms,
+            "ttftMs": ttft_ms,
+            "cached": cached != 0,
+        }));
+    }
+    Ok(out)
+}
+
+pub async fn totals() -> laravel::Result<serde_json::Value> {
+    let row = db::query!(
+        "SELECT COUNT(*) AS requests, COALESCE(SUM(promptTokens), 0) AS prompt_tokens, COALESCE(SUM(completionTokens), 0) AS completion_tokens, COALESCE(SUM(cost), 0.0) AS cost FROM usageHistory"
+    )
+    .select_one()
+    .await?;
+    match row {
+        Some(row) => {
+            let requests: i64 = row.try_get::<Option<i64>>("requests")?.unwrap_or(0);
+            let prompt_tokens: i64 = row.try_get::<Option<i64>>("prompt_tokens")?.unwrap_or(0);
+            let completion_tokens: i64 = row.try_get::<Option<i64>>("completion_tokens")?.unwrap_or(0);
+            let cost: f64 = row.try_get::<Option<f64>>("cost")?.unwrap_or(0.0);
+            Ok(json!({
+                "requests": requests,
+                "promptTokens": prompt_tokens,
+                "completionTokens": completion_tokens,
+                "cost": cost,
+            }))
+        }
+        None => Ok(json!({ "requests": 0, "promptTokens": 0, "completionTokens": 0, "cost": 0.0 })),
+    }
+}

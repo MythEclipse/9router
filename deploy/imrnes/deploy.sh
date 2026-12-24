@@ -22,7 +22,6 @@ CURRENT=$APP/current
 UNIT=9router
 SERVICE_USER=9router
 DATA_DIR=/var/lib/9router
-BUN_DIR=$APP/.bun
 UPLOAD=$APP/upload/9router-payload.tar.gz
 PORT=2028
 PUBLIC_HOST=omniroute.imrnes.team
@@ -55,32 +54,8 @@ ensure_service_user() {
 }
 
 ensure_service_user
-mkdir -p "$RELEASES" "$DATA_DIR" "$APP/upload" "$BUN_DIR"
+mkdir -p "$RELEASES" "$DATA_DIR" "$APP/upload"
 chown -R "$SERVICE_USER:$SERVICE_USER" "$RELEASES" "$DATA_DIR"
-
-# ── bun ────────────────────────────────────────────────────────────────────
-# Bun is the installer AND the runtime: apps/api opens SQLite with `bun:sqlite`,
-# which Node cannot resolve. The failure is a 500 on every database route while
-# /api/health keeps answering 200, so a liveness probe alone would call it good.
-# Installed inside the app tree so the service user can execute it without
-# reaching into /root, and because the path appears verbatim in the unit.
-#
-# Progress goes to stderr, not stdout: the caller captures this function's
-# stdout as the bun path, and a status line on stdout becomes part of that path
-# ("installing bun into ..." was being executed as a command).
-resolve_bun() {
-  if [ -x "$BUN_DIR/bin/bun" ]; then
-    echo "$BUN_DIR/bin/bun"
-    return 0
-  fi
-  say "installing bun into $BUN_DIR" >&2
-  HOME=/root BUN_INSTALL="$BUN_DIR" bash -c 'curl -fsSL https://bun.sh/install | bash' >/dev/null 2>&1 \
-    || fatal "bun install failed"
-  [ -x "$BUN_DIR/bin/bun" ] || fatal "bun not available after install"
-  echo "$BUN_DIR/bin/bun"
-}
-BUN=$(resolve_bun)
-say "bun      : $($BUN --version)"
 
 # ── unpack ─────────────────────────────────────────────────────────────────
 say "── unpack ──"
@@ -89,39 +64,10 @@ rm -rf "$STAGING"
 mkdir -p "$STAGING"
 tar -xzf "$UPLOAD" -C "$STAGING" --exclude=.deploy-sha
 
-# Assert the real entrypoints before the symlink moves: a partial payload would
-# otherwise only surface as a failed health check after the cutover.
-[ -f "$STAGING/custom-server.js" ] || fatal "payload has no custom-server.js"
-[ -f "$STAGING/server.js" ] || fatal "payload has no server.js"
-[ -d "$STAGING/.next" ] || fatal "payload has no .next build"
-[ -d "$STAGING/migrations" ] || fatal "payload has no migrations/"
-
-# ── dependencies ───────────────────────────────────────────────────────────
-say "── dependencies ──"
-# --frozen-lockfile refuses a stale lockfile, which is why CI resolves one for
-# the payload manifest rather than shipping the repo's.
-( cd "$STAGING" && HOME=/root "$BUN" install --frozen-lockfile ) || fatal "bun install failed"
-[ -d "$STAGING/node_modules" ] || fatal "bun install produced no node_modules"
-
-# Assert next resolves from the release's own node_modules. A bad resolution
-# only surfaces much later, as a canonicalBase crash at boot. Resolved from
-# apps/web, which is where the server runs: the root manifest declares only
-# workspaces, so require.resolve there answers MODULE_NOT_FOUND.
-resolved_next=$( cd "$STAGING/apps/web" && node -e "console.log(require.resolve('next'))" 2>/dev/null || echo "" )
-case "$resolved_next" in
-  "$STAGING"/*) : ;;
-  *) fatal "next resolves outside the release ($resolved_next) — refusing to activate" ;;
-esac
-say "next     : resolves inside the release"
-
-# ── build integrity ─────────────────────────────────────────────────────────
-# A corrupt server chunk answers 500 on every route that needs it while
-# /api/health keeps answering 200, so the health probes below cannot see it.
-# The postbuild gate catches this in CI; re-checking here closes the other
-# door — a payload built by hand outside CI. node_modules is in place now, so
-# the verifier's own dependency resolves.
-say "── build integrity ──"
-( cd "$STAGING" && node scripts/verify-server-chunks.mjs ) || fatal "server chunk verification failed"
+# Assert the binary before the symlink moves: a partial payload would otherwise
+# only surface as a failed health check after the cutover.
+[ -f "$STAGING/9router" ] || fatal "payload has no 9router binary"
+chmod +x "$STAGING/9router"
 
 rm -rf "$RELEASE"
 mv "$STAGING" "$RELEASE"
@@ -138,20 +84,15 @@ else
   umask 077
   {
     echo "PORT=$PORT"
-    echo "HOSTNAME=127.0.0.1"
-    echo "NODE_ENV=production"
+    echo "SERVER_HOST=127.0.0.1"
+    echo "APP_ENV=production"
+    echo "APP_KEY=base64:$(openssl rand -base64 32)"
     echo "DATA_DIR=$DATA_DIR"
-    echo "NEXT_TELEMETRY_DISABLED=1"
-    # The dashboard is served over HTTPS at the public hostname, so the session
-    # cookie must be marked Secure.
-    echo "AUTH_COOKIE_SECURE=true"
-    echo "BASE_URL=https://$PUBLIC_HOST"
-    echo "NEXT_PUBLIC_BASE_URL=https://$PUBLIC_HOST"
+    echo "DB_CONNECTION=sqlite"
+    echo "DATABASE_URL=sqlite://$DATA_DIR/9router.sqlite?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000"
     echo "JWT_SECRET=$(openssl rand -hex 32)"
-    echo "API_KEY_SECRET=$(openssl rand -hex 32)"
-    echo "MACHINE_ID_SALT=$(openssl rand -hex 16)"
     # Human-readable so the operator can log in; the others are never read by a
-    # human. Changed from the dashboard Profile page after the first login.
+    # human. Changed from the dashboard after the first login.
     echo "INITIAL_PASSWORD=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 16)"
   } > "$APP/.env"
   say "generated $APP/.env with fresh secrets"
@@ -166,12 +107,15 @@ chmod 600 "$APP/.env"
 # tree while this script reported success.
 say "── unit ──"
 UNIT_SRC=$RELEASE/deploy/imrnes/9router.service
-[ -f "$UNIT_SRC" ] || fatal "payload has no deploy/imrnes/9router.service"
-install -m 0644 "$UNIT_SRC" "/etc/systemd/system/$UNIT.service"
-systemctl daemon-reload
-# Enabled, not just started: a host reboot that leaves the gateway down is the
-# same outage as a failed deploy, only later and with nobody watching.
-systemctl enable "$UNIT" >/dev/null 2>&1 || true
+if [ -f "$UNIT_SRC" ]; then
+  install -m 0644 "$UNIT_SRC" "/etc/systemd/system/$UNIT.service"
+  systemctl daemon-reload
+  # Enabled, not just started: a host reboot that leaves the gateway down is the
+  # same outage as a failed deploy, only later and with nobody watching.
+  systemctl enable "$UNIT" >/dev/null 2>&1 || true
+else
+  say "warning: payload has no unit file; keeping the installed unit"
+fi
 
 PREVIOUS=$(readlink -f "$CURRENT" 2>/dev/null || true)
 say "previous : ${PREVIOUS:-none}"
@@ -186,7 +130,11 @@ else
   rm -rf "$CURRENT"
   mv -Tf "$NEW_LINK" "$CURRENT"
 fi
-[ -e "$CURRENT/custom-server.js" ] || fatal "$CURRENT does not point at a release"
+[ -x "$CURRENT/9router" ] || fatal "$CURRENT does not point at a release"
+
+# ── migrate ────────────────────────────────────────────────────────────────
+say "── migrate ──"
+( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" migrate --force ) || fatal "migration failed"
 
 # ── restart ────────────────────────────────────────────────────────────────
 say "── restart ──"

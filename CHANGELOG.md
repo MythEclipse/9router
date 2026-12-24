@@ -1,3 +1,12 @@
+# v37.4.0 (2026-12-24) · 4 commits
+
+## Features
+- **Migration**: port 9router to a single Laravel for Rust crate
+
+  The repository root is now the full `laravel new example-app --rust` starter (package `nine-router`, lib `app`, binary `9router`) with the legacy Bun/Next.js/Hono monorepo removed to git history. SQLite replaces Postgres: a single idempotent migration creates the 22 legacy tables (`settings`, `providerConnections`, `apiKeys`, `combos`, `usageHistory`, `requestDetails`, `securityEvents`, …) with matching indexes, and the storage layer covers settings, API keys, combos, provider connections/nodes, proxy pools, usage and observability.
+
+  The dashboard authenticates with an HS256 JWT `auth_token` cookie (`INITIAL_PASSWORD`/bcrypt, `REQUIRE_LOGIN`) and exposes the management API: `/api/health`, `/api/version`, `/api/settings`, `/api/keys`, `/api/combos`, `/api/providers`, `/api/provider-nodes`, `/api/proxy-pools`, `/api/usage`, `/api/metrics`, `/api/models`, request-details, security/access events, error logs, tags and backup export/import. The gateway embeds the 149-provider registry, translates OpenAI↔Claude↔Gemini and Responses formats, streams SSE, resolves combos/model aliases and records usage on `/api/v1/{models,chat/completions,messages,responses,embeddings,images/generations,audio/speech,audio/transcriptions}`. The Inertia dashboard ships Login, Dashboard, Providers, Combos, Keys, Usage and Settings pages; the binary defaults to port 20128 and adds `keys:create`, `keys:list`, `providers:list`, `combos:list`. A multi-stage Dockerfile, SQLite CI workflow, GHCR image workflow and a native-binary imrnes deploy script (migrate, health checks, rollback) replace the old Node deploy path.
+
 # v37.3.0 (2026-12-24) · 1 commit
 
 ## Docs
