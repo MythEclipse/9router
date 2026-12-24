@@ -1,3 +1,10 @@
+# v37.10.0 (2026-12-24) · 1 commit
+
+## Features
+- **Gateway API**: add video, stream, code session and chat compatibility endpoints
+
+  New `/v1` routes: `videos/generations|edits|extensions` (proxied through OpenAI-compatible providers and tracked in `kv/videoJobs`), `videos/{id}`, `streams/{id}`, `code/sessions/{id}/worker/{worker}`, `systemone`, and `api/chat`. `/v1/models` now accepts a `kind` query filter.
+
 # v37.9.0 (2026-12-24) · 1 commit
 
 ## Features
