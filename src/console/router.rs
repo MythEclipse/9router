@@ -222,3 +222,47 @@ pub async fn serve(
         Err(error) => Err(std::io::Error::other(error).into()),
     }
 }
+
+/// Generate or inspect the MITM root CA certificate.
+#[command("mitm:cert")]
+pub async fn mitm_cert(
+    /// Generate a CA-signed certificate for this hostname.
+    #[arg(long)]
+    host: Option<String>,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    if let Some(host) = host {
+        match crate::services::mitm::ensure_host_cert(&host) {
+            Ok(info) => console.line(format!("host certificate: {}", info["certPath"].as_str().unwrap_or(""))),
+            Err(error) => console.line(format!("failed: {error}")),
+        }
+        return Ok(());
+    }
+    match crate::services::mitm::ensure_ca() {
+        Ok(info) => console.line(format!(
+            "root CA: {} ({}), fingerprint {}",
+            info["certPath"].as_str().unwrap_or(""),
+            info["expiresAt"].as_str().unwrap_or("unknown expiry"),
+            info["fingerprint"].as_str().unwrap_or("unknown")
+        )),
+        Err(error) => console.line(format!("failed: {error}")),
+    }
+    Ok(())
+}
+
+/// Show MITM proxy state and certificate status.
+#[command("mitm:status")]
+pub async fn mitm_status(console: &mut Console) -> laravel::Result<()> {
+    let status = crate::services::mitm::status().await?;
+    console.line(format!(
+        "enabled={} port={} ca={}",
+        status["enabled"],
+        status["port"],
+        if status["ca"]["exists"].as_bool().unwrap_or(false) {
+            "present"
+        } else {
+            "missing"
+        }
+    ));
+    Ok(())
+}

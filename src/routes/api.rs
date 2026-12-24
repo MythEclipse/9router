@@ -209,6 +209,13 @@ pub fn routes(route: &mut Router) {
         route.post("/mcp", extras::mcp_update);
         route.get("/config/{group}", extras::config_show);
         route.post("/config/{group}", extras::config_update);
+        route.get("/mitm", crate::http::handlers::mitm::status);
+        route.post("/mitm", crate::http::handlers::mitm::update);
+        route.get("/mitm/cert", crate::http::handlers::mitm::cert_download);
+        route.delete("/mitm/cert", crate::http::handlers::mitm::cert_delete);
+        route.post("/mitm/cert/generate", crate::http::handlers::mitm::cert_generate);
+        route.post("/mitm/cert/host", crate::http::handlers::mitm::cert_host);
+        route.post("/mitm/cert/host/{host}", crate::http::handlers::mitm::cert_host_path);
         route.get("/memory", extras::memory_index);
         route.post("/memory", extras::memory_store);
         route.delete("/memory/{id}", extras::memory_destroy);
