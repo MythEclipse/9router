@@ -47,8 +47,9 @@ jobs:
                   node scripts/release-version.mjs --write
                   test "$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" = "$VERSION"
                   test "$(node -p 'require("./npm/package.json").version')" = "$VERSION"
-                  cargo generate-lockfile --offline
-                  # Restore the exact release version after lockfile resolution.
+                  # Regenerate Cargo.lock with the new version to capture all dependencies
+                  cargo generate-lockfile
+                  # Restore the exact release version in Cargo.lock after resolution
                   node -e 'const fs=require("fs"); const p="Cargo.lock"; const s=fs.readFileSync(p,"utf8"); const n=s.replace(/(name = "nine-router"\nversion = ")[^"]+(\")/, `$1${process.env.VERSION}$2`); if(n===s) throw Error("nine-router lock entry missing"); fs.writeFileSync(p,n);'
 
             - name: Commit version increment and create tag
