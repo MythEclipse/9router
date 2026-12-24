@@ -1,3 +1,10 @@
+# v37.8.0 (2026-12-24) · 1 commit
+
+## Features
+- **Dashboard**: add 31 resource pages wired to management APIs
+
+  New Inertia routes and sidebar entries: analytics, logs, errors, security, access events, endpoints, CLI tools, translator, media providers, plugins, MCP, memory, OAuth, notifications, cloud, tunnel, headroom, pxpipe, models, pricing, proxy pools, provider nodes, dashboard jobs, queue, backup, diagnostics, tray, MITM, skills, settings history, and tags. Each renders live API data via a shared `Resource` page with refresh.
+
 # v37.7.0 (2026-12-24) · 1 commit
 
 ## Features
