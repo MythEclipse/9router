@@ -403,6 +403,96 @@ fn extract_api_key(request: &Request) -> Option<String> {
     request.header("x-api-key").map(str::trim).map(str::to_string)
 }
 
+fn deny(status: u16, message: &str, code: &str) -> Response {
+    Response::new(Json(json!({
+        "error": { "message": message, "type": "invalid_request_error", "code": code }
+    })))
+    .with_status(status)
+}
+
+fn wildcard_match(pattern: &str, value: &str) -> bool {
+    let pattern = pattern.trim().to_ascii_lowercase();
+    let value = value.to_ascii_lowercase();
+    if pattern == "*" || pattern.is_empty() {
+        return true;
+    }
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        return value.starts_with(prefix);
+    }
+    if let Some(suffix) = pattern.strip_prefix('*') {
+        return value.ends_with(suffix);
+    }
+    value == pattern || value.rsplit('/').next() == Some(pattern.as_str())
+}
+
+pub fn model_allowed(record: &Value, model: &str) -> bool {
+    let raw = record.get("allowedModels").and_then(Value::as_str).unwrap_or("*");
+    if raw.trim().is_empty() || raw.trim() == "*" {
+        return true;
+    }
+    raw.split(',').any(|pattern| wildcard_match(pattern, model))
+}
+
+fn endpoint_allowed(record: &Value, path: &str) -> bool {
+    let raw = record.get("allowedEndpoints").and_then(Value::as_str).unwrap_or("[]");
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "*" {
+        return true;
+    }
+    let list: Vec<String> = match serde_json::from_str::<Value>(trimmed) {
+        Ok(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .collect(),
+        _ => trimmed
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect(),
+    };
+    if list.is_empty() || list.iter().any(|item| item == "*") {
+        return true;
+    }
+    let path_lower = path.to_ascii_lowercase();
+    list.iter()
+        .any(|item| path_lower.ends_with(item) || path_lower.contains(item.as_str()))
+}
+
+fn expiry_passed(record: &Value) -> bool {
+    let Some(raw) = record.get("expiresAt").and_then(Value::as_str) else {
+        return false;
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    let parsed = chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .ok()
+        .or_else(|| {
+            raw.parse::<i64>().ok().map(|value| {
+                let millis = if value > 100_000_000_000 { value } else { value * 1000 };
+                chrono::DateTime::from_timestamp_millis(millis).unwrap_or_else(chrono::Utc::now)
+            })
+        });
+    match parsed {
+        Some(at) => at <= chrono::Utc::now(),
+        None => false,
+    }
+}
+
+fn client_ip(request: &Request) -> String {
+    request
+        .header("x-forwarded-for")
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| request.header("x-real-ip").map(str::trim))
+        .unwrap_or("127.0.0.1")
+        .to_string()
+}
+
 async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
     let Some(key) = extract_api_key(request) else {
         return Ok(None);
@@ -411,18 +501,109 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
         Ok(Some(record)) => {
             let active = record.get("isActive").and_then(Value::as_bool).unwrap_or(true);
             if !active {
-                return Err(Response::new(Json(json!({
-                    "error": { "message": "API key is inactive.", "type": "invalid_request_error", "code": "invalid_api_key" }
-                })))
-                .with_status(401));
+                return Err(deny(401, "API key is inactive.", "invalid_api_key"));
+            }
+            if expiry_passed(&record) {
+                return Err(deny(401, "API key has expired.", "invalid_api_key"));
+            }
+            let whitelist = record.get("ipWhitelist").and_then(Value::as_str).unwrap_or("").trim();
+            if !whitelist.is_empty() {
+                let ip = client_ip(request);
+                let allowed = whitelist
+                    .split([',', '\n'])
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .any(|entry| wildcard_match(entry, &ip));
+                if !allowed {
+                    return Err(deny(
+                        403,
+                        "IP address is not allowed for this API key.",
+                        "ip_not_allowed",
+                    ));
+                }
+            }
+            if !endpoint_allowed(&record, request.path()) {
+                return Err(deny(
+                    403,
+                    "Endpoint is not allowed for this API key.",
+                    "endpoint_not_allowed",
+                ));
+            }
+            let id = record.get("id").and_then(Value::as_str).unwrap_or("");
+            let used_tokens = record.get("usedTokens").and_then(Value::as_i64).unwrap_or(0);
+            let token_limit = record.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
+            if token_limit > 0 && used_tokens >= token_limit {
+                return Err(deny(429, "API key token limit exceeded.", "token_limit_exceeded"));
+            }
+            let used_requests = record.get("usedRequests").and_then(Value::as_i64).unwrap_or(0);
+            let request_limit = record.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
+            if request_limit > 0 && used_requests >= request_limit {
+                return Err(deny(429, "API key request limit exceeded.", "request_limit_exceeded"));
+            }
+            let daily_cost_limit = record.get("dailyCostLimit").and_then(Value::as_f64).unwrap_or(0.0);
+            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            let cost_spent = if record.get("costDay").and_then(Value::as_str) == Some(today.as_str()) {
+                record.get("costSpent").and_then(Value::as_f64).unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            if daily_cost_limit > 0.0 && cost_spent >= daily_cost_limit {
+                return Err(deny(
+                    429,
+                    "API key daily cost limit exceeded.",
+                    "daily_cost_limit_exceeded",
+                ));
+            }
+            let rpm_limit = record.get("rpmLimit").and_then(Value::as_i64).unwrap_or(0);
+            let tpm_limit = record.get("tpmLimit").and_then(Value::as_i64).unwrap_or(0);
+            if (rpm_limit > 0 || tpm_limit > 0) && !id.is_empty() {
+                let (requests, tokens) = usage::window_usage(id, 60).await.unwrap_or((0, 0));
+                if rpm_limit > 0 && requests >= rpm_limit {
+                    return Err(deny(429, "API key rate limit (RPM) exceeded.", "rate_limit_exceeded"));
+                }
+                if tpm_limit > 0 && tokens >= tpm_limit {
+                    return Err(deny(429, "API key rate limit (TPM) exceeded.", "rate_limit_exceeded"));
+                }
             }
             Ok(Some(record))
         }
-        Ok(None) => Err(Response::new(Json(json!({
-            "error": { "message": "Invalid or expired API key.", "type": "invalid_request_error", "code": "invalid_api_key" }
-        })))
-        .with_status(401)),
+        Ok(None) => Err(deny(401, "Invalid or expired API key.", "invalid_api_key")),
         Err(_) => Ok(None),
+    }
+}
+
+fn inject_system_prompt(body: &mut Value, client: ClientFormat, prompt: &str) {
+    if prompt.trim().is_empty() {
+        return;
+    }
+    let Some(map) = body.as_object_mut() else { return };
+    match client {
+        ClientFormat::OpenAi | ClientFormat::Gemini => {
+            if let Some(messages) = map.get_mut("messages").and_then(Value::as_array_mut) {
+                messages.insert(0, json!({ "role": "system", "content": prompt }));
+            }
+        }
+        ClientFormat::Claude => {
+            if let Some(system) = map.get_mut("system") {
+                match system {
+                    Value::String(existing) => *existing = format!("{prompt}\n\n{existing}"),
+                    Value::Array(blocks) => blocks.insert(0, json!({ "type": "text", "text": prompt })),
+                    _ => {}
+                }
+            } else {
+                map.insert("system".into(), json!(prompt));
+            }
+        }
+        ClientFormat::Responses => {
+            if let Some(instructions) = map.get_mut("instructions") {
+                match instructions {
+                    Value::String(existing) => *existing = format!("{prompt}\n\n{existing}"),
+                    _ => *instructions = json!(prompt),
+                }
+            } else {
+                map.insert("instructions".into(), json!(prompt));
+            }
+        }
     }
 }
 
@@ -431,7 +612,7 @@ pub async fn handle(request: Request, client: ClientFormat) -> laravel::Result<R
     handle_value(request, client, body).await
 }
 
-pub async fn handle_value(request: Request, client: ClientFormat, body: Value) -> laravel::Result<Response> {
+pub async fn handle_value(request: Request, client: ClientFormat, mut body: Value) -> laravel::Result<Response> {
     let key_record = match authorize(&request).await {
         Ok(record) => record,
         Err(response) => return Ok(response),
@@ -440,6 +621,15 @@ pub async fn handle_value(request: Request, client: ClientFormat, body: Value) -
     let Some(model_str) = body.get("model").and_then(Value::as_str).map(str::to_string) else {
         return Ok(error_response(client, 400, "Missing model"));
     };
+    if let Some(record) = &key_record
+        && !model_allowed(record, &model_str)
+    {
+        return Ok(error_response(client, 403, "Model is not allowed for this API key."));
+    }
+    if let Some(record) = &key_record {
+        let prompt = record.get("systemPrompt").and_then(Value::as_str).unwrap_or("");
+        inject_system_prompt(&mut body, client, prompt);
+    }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let endpoint = request.path().to_string();
     let started = std::time::Instant::now();
@@ -582,6 +772,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, body: Value) -
         .await;
         if let Some(key_id) = &api_key_id {
             let _ = api_keys::add_usage(key_id, prompt_tokens + completion_tokens, 1).await;
+            let _ = api_keys::add_cost(key_id, 0.0).await;
         }
 
         let client_json = response_to_client(upstream.format, client, upstream_json, &model_name);

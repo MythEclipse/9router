@@ -76,6 +76,10 @@ Added: Gemini-compatible `/api/v1beta/models` and `:generateContent` / `:streamG
 `/v1/responses/compact`, `/v1/models/info`, `/v1/audio/voices`, `/v1/files` CRUD,
 `/v1/batches` CRUD+cancel, `/v1/search`, `/v1/web/fetch`, `/v1` root metadata.
 
+Added: API key enforcement in gateway authorize: active/expiry, IP whitelist, allowed endpoints,
+allowed models (wildcards), token/request limits, daily cost limit, RPM/TPM sliding window from
+usage history, per-key system prompt injection, cost accounting reset by day.
+
 Not done: `/v1/models` kind filter, `/v1/videos/*`, `/v1/streams/*`, `/v1/code/sessions/*`,
 `/v1/systemone`, `/v1/api/chat`, provider-specific endpoints.
 
@@ -89,9 +93,13 @@ settings history/rollback/export/auto-backup/require-login/proxy-test, theme, lo
 notifications (+alerts/scan), oauth credential import endpoints (`/api/oauth/{provider}/{action}`
 for import-token/api-key/pat/cookie/auto-import/bulk-import).
 
+Added: usage sub-endpoints (stats, chart, forecast, leaderboard, logs, history, errors, latency,
+model-comparison, pools, providers, sparks, token-savings, api-keys, available-models, ceiling,
+anomalies, request-logs, request-details), provider client/suggested-models/validate/test plus
+connection models/test/overrides, provider-node validate, proxy-pool bulk create and test.
+
 Not done: interactive OAuth flows (authorize/callback/exchange/poll), key validation/test,
-usage sub-endpoints (stats/chart/forecast/leaderboard/logs/stream/pools/...), proxy pool test,
-provider test/validate/models/overrides endpoints, cli-tools config writers, cloud sync,
+proxy pool test on upstream providers, cli-tools config writers, cloud sync,
 headroom/pxpipe/tunnel/plugins/mcp/memory/translator/media-providers/dashboard-jobs/queue,
 settings password change, login rate limiting, access event recording middleware,
 legacy import from `DATA_DIR` files.

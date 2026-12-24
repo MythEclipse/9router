@@ -103,3 +103,22 @@ pub async fn totals() -> laravel::Result<serde_json::Value> {
         None => Ok(json!({ "requests": 0, "promptTokens": 0, "completionTokens": 0, "cost": 0.0 })),
     }
 }
+
+/// Requests and total tokens recorded for an API key in the last `seconds`.
+pub async fn window_usage(api_key_id: &str, seconds: i64) -> laravel::Result<(i64, i64)> {
+    let cutoff =
+        (chrono::Utc::now() - chrono::Duration::seconds(seconds)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let row = db::query!(
+        "SELECT COUNT(*) AS requests, COALESCE(SUM(promptTokens), 0) + COALESCE(SUM(completionTokens), 0) AS tokens FROM usageHistory WHERE apiKey = {api_key_id} AND timestamp >= {cutoff}"
+    )
+    .select_one()
+    .await?;
+    match row {
+        Some(row) => {
+            let requests: i64 = row.try_get::<Option<i64>>("requests")?.unwrap_or(0);
+            let tokens: i64 = row.try_get::<Option<i64>>("tokens")?.unwrap_or(0);
+            Ok((requests, tokens))
+        }
+        None => Ok((0, 0)),
+    }
+}
