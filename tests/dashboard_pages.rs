@@ -23,7 +23,6 @@ async fn dashboard_resource_pages_render(app: Application) {
         "/dashboard-jobs",
         "/queue",
         "/backup",
-        "/tray",
         "/skills",
         "/settings/history",
         "/tags",
@@ -38,5 +37,6 @@ async fn dashboard_resource_pages_render(app: Application) {
     app.get("/mitm").await.assert_ok().assert_see("Mitm");
     app.get("/security").await.assert_ok().assert_see("Security");
     app.get("/diagnostics").await.assert_ok().assert_see("Diagnostics");
+    app.get("/tray").await.assert_ok().assert_see("Tray");
     app.get("/access-events").await.assert_ok().assert_see("AccessEvents");
 }

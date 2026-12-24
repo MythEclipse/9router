@@ -123,9 +123,9 @@ against real `DATA_DIR`.
 ## Phase 6 — Dashboard (Inertia + React) — partially done
 
 Done: `AppLayout` + `Login`, `Dashboard`, `Providers`, `Combos`, `Keys`, `Usage`, `Settings`,
-`Logs`, `Analytics`, `Errors`, `Mitm`, `Security`, `AccessEvents`, `Diagnostics` pages wired to
-`/`, `/login`, `/providers`, `/combos`, `/keys`, `/usage`, `/settings`, `/logs`, `/analytics`,
-`/errors`, `/mitm`, `/security`, `/access-events`, `/diagnostics`; `Logs` fetches `usage::recent(200)`
+`Logs`, `Analytics`, `Errors`, `Mitm`, `Security`, `AccessEvents`, `Diagnostics`, `Tray` pages
+wired to `/`, `/login`, `/providers`, `/combos`, `/keys`, `/usage`, `/settings`, `/logs`,
+`/analytics`, `/errors`, `/mitm`, `/security`, `/access-events`, `/diagnostics`, `/tray`; `Logs` fetches `usage::recent(200)`
 server-side and offers client-side search, status and provider filters plus an expandable request
 detail row; `Analytics` uses shared `usage::stats_payload()` (totals + byProvider + byModel
 breakdowns with sortable tables and request-share bars); `Errors` lists non-success usage rows
@@ -135,7 +135,11 @@ generates host certificates; `Security` lists `securityEvents` with severity chi
 search and expandable details (raw `detail` shown as preformatted block); `AccessEvents` lists
 `accessEvents` with role filter, errors-only toggle and search; `Diagnostics` shows latency
 percentiles (`usage::latency_payload`), per-model comparison sorted by average latency
-(`usage::model_comparison_payload`) and searchable error logs with expandable stack/payload.
+(`usage::model_comparison_payload`) and searchable error logs with expandable stack/payload;
+`Tray` shows platform, session tray mode, autostart path/installed state and installs/removes the
+Linux autostart entry via `GET /api/config/tray`, `POST /api/config/tray/install` and
+`POST /api/config/tray/uninstall` (backed by the new `services::tray` module, also used by the
+`tray` console command).
 
 Not done: rich forms/detail views for the resource pages (read-only JSON views), changelog modal,
 i18n, dark mode polish.

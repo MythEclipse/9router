@@ -69,6 +69,11 @@ pub async fn usage_page() -> laravel::Result<Page> {
     Ok(inertia::render("Usage", props! { totals, history }))
 }
 
+pub async fn tray_page() -> laravel::Result<Page> {
+    let status = crate::services::tray::status();
+    Ok(inertia::render("Tray", props! { status }))
+}
+
 pub async fn diagnostics_page() -> laravel::Result<Page> {
     let latency = crate::http::handlers::usage::latency_payload().await?;
     let comparison = crate::http::handlers::usage::model_comparison_payload().await?;
@@ -167,7 +172,6 @@ resource_page!(
     dashboard_jobs_page => ("Dashboard Jobs", "/api/dashboard-jobs"),
     queue_page => ("Queue", "/api/queue"),
     backup_page => ("Backup", "/api/backup"),
-    tray_page => ("Tray", "/api/config/tray"),
     skills_page => ("Skills", "/api/config/skills"),
     settings_history_page => ("Settings History", "/api/settings/history"),
     tags_page => ("Tags", "/api/tags"),

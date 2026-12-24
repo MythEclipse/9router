@@ -13,6 +13,7 @@ pub mod provider_nodes;
 pub mod providers;
 pub mod proxy_pools;
 pub mod settings;
+pub mod tray;
 pub mod usage;
 pub mod v1;
 pub mod v1_compat;
