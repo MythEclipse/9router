@@ -35,6 +35,7 @@ struct UpstreamAuth {
     url: String,
     format: UpstreamFormat,
     connection_id: Option<String>,
+    proxy: Option<String>,
 }
 
 fn strip_marker(model: &str) -> &str {
@@ -329,11 +330,36 @@ async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
     }
     apply_auth(&mut headers, entry, &secret, format);
 
+    let mut proxy = connection
+        .as_ref()
+        .and_then(|c| c.get("proxyUrl").and_then(Value::as_str))
+        .or_else(|| {
+            connection
+                .as_ref()
+                .and_then(|c| c.get("providerSpecificData"))
+                .and_then(|d| d.get("proxyUrl"))
+                .and_then(Value::as_str)
+        })
+        .map(str::to_string);
+    if proxy.is_none()
+        && let Some(pool_id) = connection
+            .as_ref()
+            .and_then(|c| c.get("proxyPoolId"))
+            .and_then(Value::as_str)
+        && let Ok(Some(pool)) = crate::services::storage::proxy_pools::get(pool_id).await
+    {
+        proxy = pool
+            .get("url")
+            .or_else(|| pool.get("proxy"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+    }
     Some(UpstreamAuth {
         headers,
         url,
         format,
         connection_id,
+        proxy,
     })
 }
 
@@ -646,7 +672,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             continue;
         };
         let upstream_body = build_upstream_body(upstream.format, client, &body, &target, stream);
-        let client_http = reqwest::Client::new();
+        let client_http = match upstream.proxy.as_deref().and_then(|url| reqwest::Proxy::all(url).ok()) {
+            Some(proxy) => reqwest::Client::builder().proxy(proxy).build().unwrap_or_default(),
+            None => reqwest::Client::new(),
+        };
         let request_builder = client_http
             .post(&upstream.url)
             .headers(upstream.headers.clone())
@@ -753,6 +782,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             UpstreamFormat::Gemini => translator::gemini_to_openai_response(&upstream_json, &model_name),
         };
         let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
+        let request_id = uuid::Uuid::new_v4().to_string();
         let _ = usage::record(&usage::UsageEntry {
             provider: &target.provider_alias,
             model: &model_name,
@@ -763,12 +793,27 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             completion_tokens,
             cost: 0.0,
             status: "success",
-            request_id: &uuid::Uuid::new_v4().to_string(),
+            request_id: &request_id,
             latency_ms: Some(started.elapsed().as_millis() as i64),
             ttft_ms: None,
             cached: false,
             meta: None,
         })
+        .await;
+        let _ = crate::services::storage::observability::insert_request_detail(&json!({
+            "id": request_id,
+            "provider": target.provider_alias,
+            "model": model_name,
+            "connectionId": upstream.connection_id,
+            "status": "success",
+            "endpoint": endpoint,
+            "client": match client { ClientFormat::OpenAi => "openai", ClientFormat::Claude => "claude", ClientFormat::Responses => "responses", ClientFormat::Gemini => "gemini" },
+            "promptTokens": prompt_tokens,
+            "completionTokens": completion_tokens,
+            "latencyMs": started.elapsed().as_millis() as i64,
+            "request": body,
+            "response": openai_equivalent,
+        }))
         .await;
         if let Some(key_id) = &api_key_id {
             let _ = api_keys::add_usage(key_id, prompt_tokens + completion_tokens, 1).await;
@@ -1512,7 +1557,11 @@ async fn passthrough_inner(request: Request, suffix: &str, track_video: bool) ->
         if let Some(map) = forward.as_object_mut() {
             map.insert("model".into(), json!(target.model_id));
         }
-        match shared_client()
+        let proxy_client = match upstream.proxy.as_deref().and_then(|url| reqwest::Proxy::all(url).ok()) {
+            Some(proxy) => reqwest::Client::builder().proxy(proxy).build().unwrap_or_default(),
+            None => (*shared_client()).clone(),
+        };
+        match proxy_client
             .post(&url)
             .headers(upstream.headers)
             .json(&forward)

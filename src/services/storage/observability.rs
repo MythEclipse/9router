@@ -214,3 +214,24 @@ pub async fn insert_error_log(input: &Value) -> laravel::Result<()> {
     .await?;
     Ok(())
 }
+
+/// Record a dashboard access event.
+pub async fn insert_access_event(input: &Value) -> laravel::Result<()> {
+    let at = input
+        .get("at")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(now_iso);
+    let method = input.get("method").and_then(Value::as_str).unwrap_or("");
+    let path = input.get("path").and_then(Value::as_str).unwrap_or("");
+    let status = input.get("status").and_then(Value::as_i64).unwrap_or(0);
+    let ms = input.get("ms").and_then(Value::as_i64).unwrap_or(0);
+    let ip = input.get("ip").and_then(Value::as_str).unwrap_or("");
+    let role = input.get("role").and_then(Value::as_str).unwrap_or("");
+    db::query!(
+        "INSERT INTO accessEvents (at, method, path, status, ms, ip, role) VALUES ({at}, {method}, {path}, {status}, {ms}, {ip}, {role})"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
