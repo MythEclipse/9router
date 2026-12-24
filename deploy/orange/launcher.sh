@@ -8,6 +8,9 @@ set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/9router/current}"
 BIN="$APP_DIR/9router"
+HOST="${SERVER_HOST:-127.0.0.1}"
+PORT="${PORT:-4014}"
+export APP_URL="${APP_URL:-https://9router.asepharyana.my.id}"
 
 if [ ! -x "$BIN" ]; then
   echo "9router launcher: binary not found at $BIN" >&2
@@ -15,4 +18,4 @@ if [ ! -x "$BIN" ]; then
 fi
 
 cd "$APP_DIR"
-exec "$BIN" "$@"
+exec "$BIN" --host "$HOST" --port "$PORT" "$@"

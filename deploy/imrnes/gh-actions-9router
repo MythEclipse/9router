@@ -102,8 +102,8 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
       chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"
       systemctl restart 9router
       for attempt in $(seq 1 30); do
-        health=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "http://127.0.0.1:$PORT/api/health" || echo 000)
-        auth=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "http://127.0.0.1:$PORT/api/auth/status" || echo 000)
+        health=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -H "Host: omniroute.imrnes.team" "http://127.0.0.1:$PORT/api/health" || echo 000)
+        auth=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -H "Host: omniroute.imrnes.team" "http://127.0.0.1:$PORT/api/auth/status" || echo 000)
         if [ "$health" = "200" ] && [ "$auth" = "200" ]; then
           echo "healthy: sha=$SHA /api/health=$health /api/auth/status=$auth"
           exit 0
