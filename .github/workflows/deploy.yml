@@ -107,7 +107,7 @@ jobs:
                   chmod 600 ~/.ssh/orange_key
                   ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
                   ssh -i ~/.ssh/orange_key "$VPS_USER@$VPS_HOST" \
-                      "DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$SHA' sudo -n bash -s" <<'EOF'
+                      "sudo -n env DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$SHA' bash -s" <<'EOF'
                   set -euo pipefail
                   APP=/opt/9router
                   RELEASES=$APP/releases
