@@ -45,12 +45,17 @@ jobs:
                   git add Cargo.toml Cargo.lock npm/package.json
                   if ! git diff --cached --quiet; then
                       git commit -m "chore(release): v$VERSION [skip ci]"
-                      git push origin HEAD:master
                   fi
                   if ! git rev-parse "v$VERSION" >/dev/null 2>&1; then
                       git tag -a "v$VERSION" -m "v$VERSION"
-                      git push origin "v$VERSION"
                   fi
+                  # Create the tag before the manifest commit; then push the commit with a bounded retry.
+                  git push origin "v$VERSION" 2>/dev/null || true
+                  git push origin HEAD:master || {
+                      git fetch origin master
+                      git rebase origin/master
+                      git push origin HEAD:master
+                  }
 
                   gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
                     || gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
@@ -150,7 +155,7 @@ jobs:
               with:
                   bin: 9router
                   target: aarch64-unknown-linux-gnu
-                  archive: 9router-linux-arm64.tar.gz
+                  archive: 9router-linux-arm64
                   include: resources/views,public,database/migrations
                   ref: refs/tags/${{ needs.version.outputs.tag }}
                   token: ${{ secrets.GITHUB_TOKEN }}
