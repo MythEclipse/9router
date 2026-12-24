@@ -1,7 +1,7 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useState } from "react"
 import { CardSkeleton, SegmentedControl } from "@/shared/components"
 import UsageStats from "@/shared/components/UsageStats"
@@ -45,6 +45,7 @@ export default function UsagePage() {
 }
 
 function UsageContent() {
+	const router = useRouter()
 	const searchParams = useSearchParams()
 
 	const [period, setPeriod] = useState("today")
@@ -60,8 +61,9 @@ function UsageContent() {
 		if (value === activeTab) return
 		const params = new URLSearchParams(searchParams)
 		params.set("tab", value)
-		// Tabs are client state: sync the URL without requesting a new RSC payload.
-		window.history.pushState(null, "", `?${params.toString()}${window.location.hash}`)
+		router.push(`${window.location.pathname}?${params.toString()}${window.location.hash}`, {
+			scroll: false,
+		})
 	}
 
 	return (
