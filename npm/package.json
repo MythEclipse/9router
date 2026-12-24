@@ -1,6 +1,6 @@
 {
     "name": "9router",
-    "version": "38.1.0",
+    "version": "38.1.2",
     "description": "9router AI gateway launcher",
     "bin": {
         "9router": "bin/9router.js"
