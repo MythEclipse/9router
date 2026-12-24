@@ -71,19 +71,30 @@ Done: `/api/v1/models`, `/api/v1/models/{provider}/{model}`, `/api/v1/chat/compl
 `/api/v1/messages`, `/api/v1/responses`, `/api/v1/embeddings`, `/api/v1/images/generations`,
 `/api/v1/audio/speech`, `/api/v1/audio/transcriptions`.
 
-Not done: `/v1beta/models/{model}:generateContent` and `:streamGenerateContent` Gemini-compatible
-client surface, `/v1/messages/count_tokens`, `/v1/responses` streaming parity, `/v1/models` filters
-(kind query), provider-specific endpoints.
+Added: Gemini-compatible `/api/v1beta/models` and `:generateContent` / `:streamGenerateContent`
+(with Gemini client translator and SSE frame conversion), `/v1/messages/count_tokens`,
+`/v1/responses/compact`, `/v1/models/info`, `/v1/audio/voices`, `/v1/files` CRUD,
+`/v1/batches` CRUD+cancel, `/v1/search`, `/v1/web/fetch`, `/v1` root metadata.
+
+Not done: `/v1/models` kind filter, `/v1/videos/*`, `/v1/streams/*`, `/v1/code/sessions/*`,
+`/v1/systemone`, `/v1/api/chat`, provider-specific endpoints.
 
 ## Phase 5 — Management API parity — partially done
 
 Done: auth, settings, keys, combos, providers, provider-nodes, proxy-pools, usage, metrics,
 models, request-details, security events, access events, error logs, tags, backup export/import.
 
-Not done: OAuth provider endpoints (start/callback/poll), key validation/test endpoints,
-model aliases/disabled models/custom models endpoints, usage stats/aggregations beyond daily,
-proxy pool test, provider node test, settings password change, login rate limiting,
-access event recording middleware, legacy import from `DATA_DIR` files.
+Added: models alias/custom/disabled/availability/test/catalog-sync, model-editor, pricing,
+settings history/rollback/export/auto-backup/require-login/proxy-test, theme, locale, shutdown,
+notifications (+alerts/scan), oauth credential import endpoints (`/api/oauth/{provider}/{action}`
+for import-token/api-key/pat/cookie/auto-import/bulk-import).
+
+Not done: interactive OAuth flows (authorize/callback/exchange/poll), key validation/test,
+usage sub-endpoints (stats/chart/forecast/leaderboard/logs/stream/pools/...), proxy pool test,
+provider test/validate/models/overrides endpoints, cli-tools config writers, cloud sync,
+headroom/pxpipe/tunnel/plugins/mcp/memory/translator/media-providers/dashboard-jobs/queue,
+settings password change, login rate limiting, access event recording middleware,
+legacy import from `DATA_DIR` files.
 
 ## Phase 6 — Dashboard (Inertia + React) — partially done
 
@@ -102,11 +113,17 @@ frontend), `.github/workflows/image.yml` (GHCR build/push), rewritten `deploy/im
 (native binary release, migrate step, health checks, rollback), updated `9router.service`,
 `deploy/orange/launcher.sh`.
 
+Added: `.github/workflows/release.yml` (linux amd64/arm64 binary releases + npm publish),
+`npm/` wrapper package (`9router` bin downloads matching release), rewritten `README.md` and
+`docs/ARCHITECTURE.md`.
+
 Not done: system tray, MITM proxy + certificate management, CLI commands for proxy/mitm/tray
-modes, GitHub release workflow for binaries, deploy payload workflow wiring, hook-driven semver
-(`lefthook.yml` was removed with the monorepo), `scripts/bump-version`.
+modes, interactive launcher menu, deploy payload workflow wiring, hook-driven semver
+(`lefthook.yml` removed with the monorepo), `scripts/bump-version`.
 
 ## Phase 8 — Cutover and post-migration cleanup — not started
 
+Done: README and `docs/ARCHITECTURE.md` rewritten for the Rust single-crate architecture.
+
 Not done: legacy data import verification against a real `DATA_DIR`, production cutover on
-imrnes/orange, docs rewrite (`docs/ARCHITECTURE.md`, README), removing migration baseline files.
+imrnes/orange, removing migration baseline files (`docs/migration/*` snapshots).

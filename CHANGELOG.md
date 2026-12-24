@@ -1,3 +1,18 @@
+# v37.5.0 (2026-12-24) · 1 commit
+
+## Features
+- **Gateway**: add Gemini `v1beta` client surface and compatibility endpoints
+
+  `/api/v1beta/models` plus `:generateContent` / `:streamGenerateContent` now translate Gemini client requests into the OpenAI pivot and stream Gemini frames back. Added `/v1/messages/count_tokens`, `/v1/responses/compact`, `/v1/models/info`, `/v1/audio/voices`, `/v1/files` CRUD, `/v1/batches` CRUD + cancel, `/v1/search`, `/v1/web/fetch`, and `/v1` metadata. Files and batches persist in the `kv` table.
+
+- **Management API**: add model, settings and notification endpoints
+
+  Models alias/custom/disabled/availability/test/catalog-sync, model-editor, pricing, settings history/rollback/export/auto-backup/require-login/proxy-test, theme, locale, shutdown, notifications (+alerts/scan), and `/api/oauth/{provider}/{action}` credential imports. Settings merges now record history snapshots for rollback.
+
+- **Release**: add binary release workflow and npm wrapper
+
+  `.github/workflows/release.yml` builds linux amd64/arm64 archives via tagged releases and publishes the `npm/` wrapper that downloads the matching binary. Rewrote `README.md` and `docs/ARCHITECTURE.md` for the Rust single-crate architecture and updated `docs/migration/STATUS.md`.
+
 # v37.4.0 (2026-12-24) · 4 commits
 
 ## Features

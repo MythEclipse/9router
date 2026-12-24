@@ -1,9 +1,11 @@
+pub mod admin;
 pub mod auth;
 pub mod changelog;
 pub mod combos;
 pub mod dashboard;
 pub mod health;
 pub mod keys;
+pub mod models;
 pub mod observability;
 pub mod provider_nodes;
 pub mod providers;
@@ -11,4 +13,5 @@ pub mod proxy_pools;
 pub mod settings;
 pub mod usage;
 pub mod v1;
+pub mod v1_compat;
 pub mod welcome;

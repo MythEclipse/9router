@@ -1,0 +1,244 @@
+use laravel::http::Request;
+use laravel::prelude::*;
+use serde_json::{Map, Value, json};
+
+use crate::services::gateway::providers;
+use crate::services::storage::{combos, kv, now_iso, providers as provider_store, settings};
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Some(Value::String(text)) => text
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `GET /api/models/alias` — model alias map.
+pub async fn alias_index() -> laravel::Result<Json<Value>> {
+    let settings = settings::read().await?;
+    let aliases = settings.get("modelAliases").cloned().unwrap_or_else(|| json!({}));
+    Ok(Json(json!({ "aliases": aliases })))
+}
+
+/// `PUT /api/models/alias` — replace or merge aliases (`{ alias: "provider/model" }`).
+pub async fn alias_update(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let incoming = body
+        .get("aliases")
+        .or_else(|| body.get("map"))
+        .cloned()
+        .unwrap_or_else(|| body.clone());
+    let mut current = settings::read().await?;
+    let mut aliases = current
+        .get("modelAliases")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(map) = incoming.as_object() {
+        for (alias, target) in map {
+            if target.is_null() {
+                aliases.remove(alias);
+            } else if let Some(target) = target.as_str() {
+                aliases.insert(alias.clone(), json!(target));
+            }
+        }
+    }
+    if let Some(object) = current.as_object_mut() {
+        object.insert("modelAliases".into(), Value::Object(aliases.clone()));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "aliases": aliases })))
+}
+
+/// `GET /api/models/custom` — custom model definitions.
+pub async fn custom_index() -> laravel::Result<Json<Value>> {
+    let settings = settings::read().await?;
+    let models = settings.get("customModels").cloned().unwrap_or_else(|| json!([]));
+    Ok(Json(json!({ "models": models })))
+}
+
+/// `POST /api/models/custom` — append a custom model.
+pub async fn custom_store(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let Some(id) = body.get("id").and_then(Value::as_str).map(str::to_string) else {
+        return Ok(Response::new(Json(json!({ "error": "Missing model id" }))).with_status(400));
+    };
+    let mut current = settings::read().await?;
+    let mut models = current
+        .get("customModels")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut entry = body.clone();
+    if let Some(map) = entry.as_object_mut() {
+        map.entry("id").or_insert_with(|| json!(id));
+    }
+    models.retain(|model| model.get("id").and_then(Value::as_str) != Some(id.as_str()));
+    models.push(entry.clone());
+    if let Some(object) = current.as_object_mut() {
+        object.insert("customModels".into(), Value::Array(models));
+    }
+    settings::write(&current).await?;
+    Ok(Response::new(Json(json!({ "model": entry }))).with_status(201))
+}
+
+/// `DELETE /api/models/custom` — remove a custom model by `id` body or query-less field.
+pub async fn custom_destroy(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let mut current = settings::read().await?;
+    let mut models = current
+        .get("customModels")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let before = models.len();
+    models.retain(|model| model.get("id").and_then(Value::as_str) != Some(id));
+    if let Some(object) = current.as_object_mut() {
+        object.insert("customModels".into(), Value::Array(models.clone()));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "ok": true, "removed": before != models.len() })))
+}
+
+/// `GET /api/models/disabled` — disabled model ids.
+pub async fn disabled_index() -> laravel::Result<Json<Value>> {
+    let settings = settings::read().await?;
+    let models = settings.get("disabledModels").cloned().unwrap_or_else(|| json!([]));
+    Ok(Json(json!({ "models": models })))
+}
+
+/// `POST /api/models/disabled` — replace the disabled model list.
+pub async fn disabled_update(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let models = string_list(body.get("models").or_else(|| body.get("disabled")));
+    let mut current = settings::read().await?;
+    if let Some(object) = current.as_object_mut() {
+        object.insert("disabledModels".into(), json!(models));
+    }
+    settings::write(&current).await?;
+    Ok(Json(json!({ "models": models })))
+}
+
+/// `GET /api/models/availability` — provider/model availability from active connections.
+pub async fn availability() -> laravel::Result<Json<Value>> {
+    let connections = provider_store::list().await?;
+    let active: Vec<String> = connections
+        .iter()
+        .filter(|c| c.get("isActive").and_then(Value::as_bool).unwrap_or(true))
+        .filter_map(|c| c.get("provider").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let mut providers_out = Vec::new();
+    for entry in providers::all() {
+        let id = providers::id_of(entry);
+        let alias = providers::alias_of(entry);
+        let available = active.iter().any(|p| p == id || p == alias);
+        providers_out.push(json!({
+            "id": id,
+            "alias": alias,
+            "available": available,
+            "connections": active.iter().filter(|p| p.as_str() == id || p.as_str() == alias).count(),
+            "models": providers::models(entry).len(),
+        }));
+    }
+    Ok(Json(json!({ "providers": providers_out })))
+}
+
+/// `POST /api/models/test` — check whether a model id resolves to a provider or combo.
+pub async fn test_model(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    if model.is_empty() {
+        return Ok(Json(json!({ "ok": false, "error": "Missing model" })));
+    }
+    if combos::find_by_name(model).await?.is_some() {
+        return Ok(Json(json!({ "ok": true, "kind": "combo", "model": model })));
+    }
+    let (provider, model_id) = model.split_once('/').unwrap_or(("", model));
+    if !provider.is_empty() {
+        if let Some(entry) = providers::find(provider) {
+            return Ok(Json(json!({
+                "ok": true,
+                "kind": "provider",
+                "provider": providers::id_of(entry),
+                "model": model_id,
+            })));
+        }
+        if provider_store::list_by_provider(provider).await?.is_empty() {
+            return Ok(Json(
+                json!({ "ok": false, "error": "Provider not configured", "provider": provider }),
+            ));
+        }
+        return Ok(Json(
+            json!({ "ok": true, "kind": "connection", "provider": provider, "model": model_id }),
+        ));
+    }
+    for entry in providers::all() {
+        if providers::models(entry)
+            .iter()
+            .any(|m| m.get("id").and_then(Value::as_str) == Some(model))
+        {
+            return Ok(Json(json!({
+                "ok": true,
+                "kind": "registry",
+                "provider": providers::id_of(entry),
+                "model": model,
+            })));
+        }
+    }
+    Ok(Json(json!({ "ok": false, "error": "Model not found" })))
+}
+
+/// `POST /api/models/catalog-sync` — refresh the catalogue metadata from the registry.
+pub async fn catalog_sync() -> laravel::Result<Json<Value>> {
+    let entries = providers::all();
+    let model_count: usize = entries.iter().map(|entry| providers::models(entry).len()).sum();
+    let snapshot = json!({
+        "providers": entries.len(),
+        "models": model_count,
+        "syncedAt": now_iso(),
+    });
+    kv::put("meta", "catalog_sync", &snapshot).await?;
+    Ok(Json(
+        json!({ "ok": true, "providers": entries.len(), "models": model_count, "syncedAt": snapshot["syncedAt"] }),
+    ))
+}
+
+/// `GET /api/pricing` — per-model pricing from the registry.
+pub async fn pricing() -> Json<Value> {
+    let mut models = Map::new();
+    for entry in providers::all() {
+        let alias = providers::alias_of(entry);
+        for model in providers::models(entry) {
+            let Some(id) = model.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let key = format!("{alias}/{id}");
+            let price = model.get("pricing").cloned().unwrap_or_else(|| json!({}));
+            models.insert(key, price);
+        }
+    }
+    Json(json!({ "pricing": models }))
+}
+
+/// `GET /api/model-editor` — stored model editor configuration.
+pub async fn editor_show() -> laravel::Result<Json<Value>> {
+    let settings = settings::read().await?;
+    Ok(Json(settings.get("modelEditor").cloned().unwrap_or_else(|| json!({}))))
+}
+
+/// `PUT /api/model-editor` — persist model editor configuration.
+pub async fn editor_update(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let mut current = settings::read().await?;
+    if let Some(object) = current.as_object_mut() {
+        object.insert("modelEditor".into(), body.clone());
+    }
+    settings::write(&current).await?;
+    Ok(Json(body))
+}
