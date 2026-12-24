@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod auth;
 pub mod changelog;
+pub mod cli_tools;
 pub mod combos;
 pub mod dashboard;
 pub mod extras;
@@ -11,8 +12,10 @@ pub mod models;
 pub mod observability;
 pub mod provider_nodes;
 pub mod providers;
+pub mod proxy_import_jobs;
 pub mod proxy_pools;
 pub mod settings;
+pub mod translator_dumps;
 pub mod tray;
 pub mod usage;
 pub mod v1;

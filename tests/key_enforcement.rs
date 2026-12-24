@@ -50,7 +50,7 @@ async fn key_enforces_allowed_models_and_endpoints(app: Application) {
     let key = app::services::storage::api_keys::create(&json!({
         "name": "restricted",
         "allowedModels": "openai/gpt-4o-mini",
-        "allowedEndpoints": "[\"/v1/chat/completions\"]",
+        "allowedEndpoints": ["/v1/chat/completions"],
     }))
     .await
     .unwrap();

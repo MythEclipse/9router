@@ -193,6 +193,34 @@ pub async fn list_error_logs(limit: i64) -> laravel::Result<Vec<Value>> {
     Ok(out)
 }
 
+pub async fn get_error_log(id: i64) -> laravel::Result<Option<Value>> {
+    let row = db::query!(
+        "SELECT id, timestamp, provider, model, endpoint, statusCode, errorMessage, errorType, stack, payload FROM errorLogs WHERE id = {id}"
+    )
+    .select_one()
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(Some(json!({
+        "id": row.try_get::<i64>("id")?,
+        "timestamp": row.try_get::<String>("timestamp")?,
+        "provider": row.try_get::<Option<String>>("provider")?,
+        "model": row.try_get::<Option<String>>("model")?,
+        "endpoint": row.try_get::<Option<String>>("endpoint")?,
+        "statusCode": row.try_get::<Option<i64>>("statusCode")?,
+        "errorMessage": row.try_get::<String>("errorMessage")?,
+        "errorType": row.try_get::<Option<String>>("errorType")?,
+        "stack": row.try_get::<Option<String>>("stack")?,
+        "payload": row.try_get::<Option<String>>("payload")?,
+    })))
+}
+
+pub async fn clear_error_logs() -> laravel::Result<u64> {
+    let deleted = db::query!("DELETE FROM errorLogs").delete().await?;
+    Ok(deleted)
+}
+
 pub async fn insert_error_log(input: &Value) -> laravel::Result<()> {
     let timestamp = input
         .get("timestamp")

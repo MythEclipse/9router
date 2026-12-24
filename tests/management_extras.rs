@@ -139,6 +139,10 @@ async fn notifications_oauth_import_and_pricing(app: Application) {
         .with_cookies_from(&session)
         .await
         .assert_ok();
+    app.get("/api/notifications/scan")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
 
     app.post("/api/oauth/codex/import-token")
         .with_cookies_from(&session)
@@ -149,6 +153,213 @@ async fn notifications_oauth_import_and_pricing(app: Application) {
         .assert_json_path("connection.provider", json!("codex"));
 
     app.get("/api/pricing").with_cookies_from(&session).await.assert_ok();
+}
+
+#[laravel::test]
+async fn dashboard_settings_plugins_and_translator_contracts(app: Application) {
+    let session = login(&app).await;
+
+    let backup = app
+        .patch("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({
+            "enabled": true,
+            "channel": "telegram",
+            "intervalHours": 24,
+            "tgChatId": "12345",
+            "tgBotToken": "test-token"
+        }))
+        .await;
+    backup.assert_ok().assert_json_path("config.hasTgToken", json!(true));
+    let backup_body: serde_json::Value = backup.json();
+    assert!(backup_body["config"].get("tgBotToken").is_none());
+
+    app.patch("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({ "intervalHours": 0 }))
+        .await
+        .assert_ok()
+        .assert_json_path("config.intervalHours", json!(1));
+    app.patch("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({ "tgChatId": "not-a-chat-id" }))
+        .await
+        .assert_status(400);
+
+    app.patch("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({ "intervalHours": 48 }))
+        .await
+        .assert_ok()
+        .assert_json_path("config.hasTgToken", json!(true))
+        .assert_json_path("config.intervalHours", json!(48));
+    app.post("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({ "action": "test", "password": "wrong-password" }))
+        .await
+        .assert_status(401);
+}
+
+#[laravel::test]
+async fn auto_backup_test_requires_password_and_reports_missing_delivery_config(app: Application) {
+    let session = login(&app).await;
+
+    app.post("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({ "action": "test", "password": "wrong-password" }))
+        .await
+        .assert_status(401);
+
+    app.post("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({ "action": "test", "password": "123456" }))
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(false))
+        .assert_json_path("error", json!("Telegram backup not configured (bot token / chat id)"));
+
+    app.patch("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({
+            "channel": "github",
+            "ghRepo": "not-a-repository",
+            "ghToken": "test-token"
+        }))
+        .await
+        .assert_ok();
+    app.post("/api/settings/auto-backup")
+        .with_cookies_from(&session)
+        .json(json!({ "action": "test", "password": "123456" }))
+        .await
+        .assert_ok()
+        .assert_json_path("ok", json!(false))
+        .assert_json_path("error", json!("GitHub repo must be in owner/repo format"));
+
+    app.tick("auto-backup").await.unwrap();
+
+    app.put("/api/plugins")
+        .with_cookies_from(&session)
+        .json(json!({ "customPlugins": { "adaptiveThinking": { "enabled": true, "models": ["openai/gpt-4o"] } } }))
+        .await
+        .assert_ok();
+    app.get("/api/plugins")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("customPlugins.adaptiveThinking.enabled", json!(true));
+
+    app.get("/api/translator/load?file=../../Cargo.toml")
+        .with_cookies_from(&session)
+        .await
+        .assert_status(400);
+}
+
+#[laravel::test]
+async fn error_logs_and_proxy_pool_legacy_actions(app: Application) {
+    let session = login(&app).await;
+
+    app.post("/api/error-logs")
+        .with_cookies_from(&session)
+        .json(json!({ "errorMessage": "test error", "stack": "trace" }))
+        .await
+        .assert_created();
+    let logs = app.get("/api/error-logs").with_cookies_from(&session).await;
+    logs.assert_ok();
+    let id = logs.json()["logs"][0]["id"].as_i64().expect("error log id");
+    app.get(format!("/api/error-logs/{id}"))
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("errorMessage", json!("test error"));
+    app.delete("/api/error-logs")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("deletedCount", json!(1));
+
+    let node = app
+        .post("/api/provider-nodes")
+        .with_cookies_from(&session)
+        .json(json!({ "name": "custom", "baseUrl": "https://example.com/v1" }))
+        .await;
+    let node_id = node.json()["node"]["id"]
+        .as_str()
+        .expect("provider node id")
+        .to_string();
+    app.patch("/api/provider-nodes")
+        .with_cookies_from(&session)
+        .json(json!({ "id": node_id, "name": "updated" }))
+        .await
+        .assert_ok()
+        .assert_json_path("node.name", json!("updated"));
+
+    let pool = app
+        .post("/api/proxy-pools")
+        .with_cookies_from(&session)
+        .json(json!({ "name": "pool", "proxyUrl": "http://127.0.0.1:8000" }))
+        .await;
+    let pool_id = pool.json()["proxyPool"]["id"]
+        .as_str()
+        .expect("proxy pool id")
+        .to_string();
+    app.put(format!("/api/proxy-pools/{pool_id}"))
+        .with_cookies_from(&session)
+        .json(json!({ "isActive": false }))
+        .await
+        .assert_ok()
+        .assert_json_path("isActive", json!(false));
+    app.delete("/api/proxy-pools/bulk")
+        .with_cookies_from(&session)
+        .json(json!({ "ids": [pool_id] }))
+        .await
+        .assert_ok()
+        .assert_json_path("deletedCount", json!(1));
+
+    app.post("/api/proxy-pools/netlify-deploy")
+        .with_cookies_from(&session)
+        .json(json!({ "projectName": "relay" }))
+        .await
+        .assert_status(400)
+        .assert_json_path("error", json!("Netlify API token is required"));
+}
+
+#[laravel::test]
+async fn proxy_import_jobs_are_available_to_dashboard_and_notification_pollers(app: Application) {
+    let session = login(&app).await;
+    let started = app
+        .post("/api/proxy-pools/import-jobs")
+        .with_cookies_from(&session)
+        .json(json!({
+            "entries": [{ "name": "imported", "proxyUrl": "http://proxy.example:8080" }]
+        }))
+        .await;
+    started.assert_created();
+    started.assert_json_path("status", json!("queued"));
+    let job_id = started.json()["jobId"].as_str().expect("job id").to_string();
+
+    let mut completed = false;
+    for _ in 0..50 {
+        let status = app
+            .get(format!("/api/proxy-pools/import-jobs?id={job_id}"))
+            .with_cookies_from(&session)
+            .await;
+        status.assert_ok();
+        if status.json()["job"]["status"] == "done" {
+            status
+                .assert_json_path("job.counts.created", json!(1))
+                .assert_json_path("job.progress", json!(100));
+            completed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(completed, "proxy import job did not finish");
+
+    app.get("/api/proxy-pools/import-jobs")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("jobs.0.jobId", json!(job_id));
 }
 
 #[laravel::test]
@@ -223,6 +434,32 @@ async fn extras_cli_tools_tunnel_memory_translator_and_queue(app: Application) {
     let session = login(&app).await;
 
     app.get("/api/cli-tools").with_cookies_from(&session).await.assert_ok();
+    app.get("/api/cli-tools/codex-settings")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_json_path("installed", json!(false));
+    app.post("/api/cli-tools/codex-settings")
+        .with_cookies_from(&session)
+        .json(json!({
+            "baseUrl": "http://127.0.0.1:20128/v1",
+            "apiKey": "test-key",
+            "model": "openai/gpt-4o-mini"
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("success", json!(true));
+    let status = app
+        .get("/api/cli-tools/codex-settings")
+        .with_cookies_from(&session)
+        .await;
+    status.assert_ok().assert_json_path("settings.hasApiKey", json!(true));
+    assert!(status.json()["config"].get("apiKey").is_none());
+    app.delete("/api/cli-tools/codex-settings")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+
     app.post("/api/cli-tools/claude/configure")
         .with_cookies_from(&session)
         .json(json!({ "apiKey": "k" }))

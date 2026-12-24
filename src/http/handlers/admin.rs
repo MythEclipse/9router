@@ -26,24 +26,91 @@ pub async fn settings_export() -> laravel::Result<Json<Value>> {
 
 /// `GET /api/settings/auto-backup` — auto-backup configuration.
 pub async fn auto_backup_show() -> laravel::Result<Json<Value>> {
-    let settings = settings::read().await?;
+    let current = settings::read().await?;
     Ok(Json(
-        settings
-            .get("autoBackup")
-            .cloned()
-            .unwrap_or_else(|| json!({ "enabled": false })),
+        crate::services::auto_backup::view(current.get("autoBackup")).await?,
     ))
 }
 
-/// `PUT /api/settings/auto-backup` — update auto-backup configuration.
-pub async fn auto_backup_update(request: Request) -> laravel::Result<Json<Value>> {
+/// `PATCH /api/settings/auto-backup` — update auto-backup configuration.
+pub async fn auto_backup_update(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let mut current = settings::read().await?;
+    let mut config = current
+        .get("autoBackup")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(patch) = body.as_object() {
+        if let Some(enabled) = patch.get("enabled").and_then(Value::as_bool) {
+            config.insert("enabled".into(), json!(enabled));
+        }
+        if let Some(channel) = patch
+            .get("channel")
+            .and_then(Value::as_str)
+            .filter(|channel| matches!(*channel, "telegram" | "github"))
+        {
+            config.insert("channel".into(), json!(channel));
+        }
+        if let Some(interval) = patch.get("intervalHours").and_then(Value::as_f64) {
+            let interval = if interval.is_finite() {
+                interval.floor().clamp(1.0, 8760.0) as u64
+            } else {
+                1
+            };
+            config.insert("intervalHours".into(), json!(interval));
+        }
+        if let Some(chat_id) = patch.get("tgChatId").and_then(Value::as_str) {
+            let digits: String = chat_id.chars().filter(char::is_ascii_digit).collect();
+            if !chat_id.trim().is_empty() && digits.is_empty() {
+                return Ok(Response::new(Json(json!({
+                    "error": "Owner chat id must be the numeric Telegram id"
+                })))
+                .with_status(400));
+            }
+            if !digits.is_empty() {
+                config.insert("tgChatId".into(), json!(digits));
+            }
+        }
+        if let Some(repo) = patch
+            .get("ghRepo")
+            .and_then(Value::as_str)
+            .filter(|repo| !repo.trim().is_empty())
+        {
+            config.insert("ghRepo".into(), json!(repo.trim()));
+        }
+        for key in ["tgBotToken", "ghToken"] {
+            if let Some(value) = patch
+                .get(key)
+                .filter(|value| value.as_str().is_some_and(|token| !token.trim().is_empty()))
+            {
+                config.insert(key.to_string(), value.clone());
+            }
+        }
+    }
+    let config = Value::Object(config);
     if let Some(object) = current.as_object_mut() {
-        object.insert("autoBackup".into(), body.clone());
+        object.insert("autoBackup".into(), config.clone());
     }
     settings::write(&current).await?;
-    Ok(Json(body))
+    Ok(Response::new(Json(
+        crate::services::auto_backup::view(Some(&config)).await?,
+    )))
+}
+
+pub async fn auto_backup_test(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if body.get("action").and_then(Value::as_str) != Some("test") {
+        return Ok(Response::new(Json(json!({ "error": "Unsupported action" }))).with_status(400));
+    }
+    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    if !crate::auth::password_matches(password).await {
+        return Ok(Response::new(Json(json!({ "error": "Invalid password" }))).with_status(401));
+    }
+    match crate::services::auto_backup::send_now().await {
+        Ok(result) => Ok(Response::new(Json(result))),
+        Err(error) => Ok(Response::new(Json(json!({ "ok": false, "error": error })))),
+    }
 }
 
 /// `GET /api/settings/require-login` — dashboard login requirement.

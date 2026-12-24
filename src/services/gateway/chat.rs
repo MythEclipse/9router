@@ -972,22 +972,26 @@ pub fn model_allowed(record: &Value, model: &str) -> bool {
 }
 
 fn endpoint_allowed(record: &Value, path: &str) -> bool {
-    let raw = record.get("allowedEndpoints").and_then(Value::as_str).unwrap_or("[]");
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "*" {
-        return true;
-    }
-    let list: Vec<String> = match serde_json::from_str::<Value>(trimmed) {
-        Ok(Value::Array(items)) => items
+    let list: Vec<String> = match record.get("allowedEndpoints") {
+        Some(Value::Array(items)) => items
             .iter()
             .filter_map(Value::as_str)
             .map(|s| s.trim().to_ascii_lowercase())
             .collect(),
-        _ => trimmed
-            .split(',')
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect(),
+        Some(Value::String(raw)) if raw.trim() == "*" || raw.trim().is_empty() => return true,
+        Some(Value::String(raw)) => match serde_json::from_str::<Value>(raw) {
+            Ok(Value::Array(items)) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect(),
+            _ => raw
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        },
+        _ => Vec::new(),
     };
     if list.is_empty() || list.iter().any(|item| item == "*") {
         return true;

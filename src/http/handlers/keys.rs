@@ -39,6 +39,22 @@ pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Response> {
 
 pub async fn bulk(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let (Some(ids), Some(patch)) = (
+        body.get("ids").and_then(Value::as_array),
+        body.get("patch").and_then(Value::as_object),
+    ) {
+        let patch = Value::Object(patch.clone());
+        let mut updated = 0;
+        let mut missing = Vec::new();
+        for id in ids.iter().filter_map(Value::as_str) {
+            if api_keys::update(id, &patch).await?.is_some() {
+                updated += 1;
+            } else {
+                missing.push(id);
+            }
+        }
+        return Ok(Response::new(Json(json!({ "updated": updated, "missing": missing }))));
+    }
     if let Some(ids) = body.get("deleteIds").and_then(Value::as_array) {
         for id in ids.iter().filter_map(Value::as_str) {
             api_keys::delete(id).await?;

@@ -47,6 +47,21 @@ pub async fn error_logs() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "logs": observability::list_error_logs(200).await? })))
 }
 
+pub async fn error_log_show(Params(id): Params<String>) -> laravel::Result<Response> {
+    let Ok(id) = id.parse::<i64>() else {
+        return Ok(Response::new(Json(json!({ "error": "Error log not found" }))).with_status(404));
+    };
+    match observability::get_error_log(id).await? {
+        Some(log) => Ok(Response::new(Json(log))),
+        None => Ok(Response::new(Json(json!({ "error": "Error log not found" }))).with_status(404)),
+    }
+}
+
+pub async fn clear_error_logs() -> laravel::Result<Json<Value>> {
+    let deleted = observability::clear_error_logs().await?;
+    Ok(Json(json!({ "success": true, "deletedCount": deleted })))
+}
+
 pub async fn store_error_log(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     observability::insert_error_log(&body).await?;
@@ -66,7 +81,11 @@ pub async fn tags() -> laravel::Result<Json<Value>> {
 }
 
 pub async fn export_backup() -> laravel::Result<Json<Value>> {
-    Ok(Json(json!({
+    Ok(Json(export_backup_value().await?))
+}
+
+pub async fn export_backup_value() -> laravel::Result<Value> {
+    Ok(json!({
         "version": 1,
         "exportedAt": crate::services::storage::now_iso(),
         "settings": settings::read().await?,
@@ -75,7 +94,7 @@ pub async fn export_backup() -> laravel::Result<Json<Value>> {
         "combos": combos::list().await?,
         "providerNodes": provider_nodes::list().await?,
         "proxyPools": proxy_pools::list().await?,
-    })))
+    }))
 }
 
 pub async fn import_backup(request: Request) -> laravel::Result<Response> {

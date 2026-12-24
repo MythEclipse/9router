@@ -1,6 +1,9 @@
+pub mod auto_backup;
+pub mod cli_tools;
 pub mod console_log;
 pub mod gateway;
 pub mod mitm;
 pub mod mitm_proxy;
+pub mod netlify_relay;
 pub mod storage;
 pub mod tray;

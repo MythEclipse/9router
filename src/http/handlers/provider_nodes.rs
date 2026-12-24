@@ -34,6 +34,17 @@ pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Re
     }
 }
 
+pub async fn update_from_body(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let Some(id) = body.get("id").and_then(Value::as_str) else {
+        return Ok(Response::new(Json(json!({ "error": "Provider node id is required" }))).with_status(400));
+    };
+    match store::update(id, &body).await? {
+        Some(node) => Ok(Response::new(Json(json!({ "node": node })))),
+        None => Ok(Response::new(Json(json!({ "error": "Provider node not found" }))).with_status(404)),
+    }
+}
+
 pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Response> {
     if store::delete(&id).await? {
         Ok(Response::new(Json(json!({ "ok": true }))))

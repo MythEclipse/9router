@@ -3,6 +3,35 @@ use serde_json::{Value, json};
 
 use super::{new_id, now_iso};
 
+fn allowed_endpoint_items(value: &Value) -> Vec<String> {
+    let parsed = match value {
+        Value::String(raw) => serde_json::from_str::<Value>(raw).unwrap_or_else(|_| value.clone()),
+        _ => value.clone(),
+    };
+    match parsed {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Value::String(item) if !item.trim().is_empty() => vec![item.trim().to_string()],
+        _ => Vec::new(),
+    }
+}
+
+fn allowed_endpoints_value(raw: Option<String>) -> Value {
+    let value = raw
+        .map(|raw| serde_json::from_str::<Value>(&raw).unwrap_or(Value::String(raw)))
+        .unwrap_or_else(|| json!([]));
+    json!(allowed_endpoint_items(&value))
+}
+
+fn allowed_endpoints_storage(value: Option<&Value>) -> String {
+    json!(value.map(allowed_endpoint_items).unwrap_or_default()).to_string()
+}
+
 fn row_to_json(row: &laravel::db::Row) -> laravel::Result<Value> {
     let get_str = |name: &str| -> laravel::Result<Option<String>> { row.try_get::<Option<String>>(name) };
     let get_i64 = |name: &str| -> laravel::Result<Option<i64>> { row.try_get::<Option<i64>>(name) };
@@ -19,7 +48,7 @@ fn row_to_json(row: &laravel::db::Row) -> laravel::Result<Value> {
         "resetInterval": get_str("resetInterval")?.unwrap_or_else(|| "never".to_string()),
         "lastResetAt": get_str("lastResetAt")?,
         "allowedModels": get_str("allowedModels")?.unwrap_or_else(|| "*".to_string()),
-        "allowedEndpoints": get_str("allowedEndpoints")?.unwrap_or_else(|| "[]".to_string()),
+        "allowedEndpoints": allowed_endpoints_value(get_str("allowedEndpoints")?),
         "rpmLimit": get_i64("rpmLimit")?.unwrap_or(0),
         "tpmLimit": get_i64("tpmLimit")?.unwrap_or(0),
         "ipWhitelist": get_str("ipWhitelist")?.unwrap_or_default(),
@@ -87,7 +116,7 @@ pub async fn create(input: &Value) -> laravel::Result<Value> {
     let token_limit = input.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
     let reset_interval = input.get("resetInterval").and_then(Value::as_str).unwrap_or("never");
     let allowed_models = input.get("allowedModels").and_then(Value::as_str).unwrap_or("*");
-    let allowed_endpoints = input.get("allowedEndpoints").and_then(Value::as_str).unwrap_or("[]");
+    let allowed_endpoints = allowed_endpoints_storage(input.get("allowedEndpoints"));
     let rpm_limit = input.get("rpmLimit").and_then(Value::as_i64).unwrap_or(0);
     let tpm_limit = input.get("tpmLimit").and_then(Value::as_i64).unwrap_or(0);
     let ip_whitelist = input.get("ipWhitelist").and_then(Value::as_str).unwrap_or("");
@@ -133,7 +162,7 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
     let token_limit = merged.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
     let reset_interval = merged.get("resetInterval").and_then(Value::as_str).unwrap_or("never");
     let allowed_models = merged.get("allowedModels").and_then(Value::as_str).unwrap_or("*");
-    let allowed_endpoints = merged.get("allowedEndpoints").and_then(Value::as_str).unwrap_or("[]");
+    let allowed_endpoints = allowed_endpoints_storage(merged.get("allowedEndpoints"));
     let rpm_limit = merged.get("rpmLimit").and_then(Value::as_i64).unwrap_or(0);
     let tpm_limit = merged.get("tpmLimit").and_then(Value::as_i64).unwrap_or(0);
     let ip_whitelist = merged.get("ipWhitelist").and_then(Value::as_str).unwrap_or("");

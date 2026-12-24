@@ -60,6 +60,78 @@ pub async fn bulk(request: Request) -> laravel::Result<Response> {
     Ok(Response::new(Json(json!({ "created": created, "count": created.len() }))).with_status(201))
 }
 
+pub async fn bulk_destroy(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let pools = store::list().await?;
+    let ids: Vec<String> = if body.get("all").and_then(Value::as_bool) == Some(true) {
+        pools
+            .iter()
+            .filter_map(|pool| pool.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    } else {
+        body.get("ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    };
+    if ids.is_empty() {
+        return Ok(Response::new(Json(json!({ "error": "No proxy pools selected" }))).with_status(400));
+    }
+    let mut deleted_count = 0;
+    for id in ids {
+        if store::delete(&id).await? {
+            deleted_count += 1;
+        }
+    }
+    Ok(Response::new(Json(json!({ "deletedCount": deleted_count }))))
+}
+
+pub async fn netlify_deploy(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let token = body.get("netlifyToken").and_then(Value::as_str).unwrap_or("").trim();
+    if token.is_empty() {
+        return Ok(Response::new(Json(json!({ "error": "Netlify API token is required" }))).with_status(400));
+    }
+    let requested_name = body
+        .get("projectName")
+        .or_else(|| body.get("siteName"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let name = sanitize_netlify_name(requested_name);
+    match crate::services::netlify_relay::deploy(token, &name).await {
+        Ok(deployment) => Ok(Response::new(Json(json!({
+            "proxyPool": deployment.proxy_pool,
+            "deployUrl": deployment.deploy_url,
+        })))
+        .with_status(201)),
+        Err(error) => Ok(Response::new(Json(json!({ "error": error.message }))).with_status(error.status)),
+    }
+}
+
+fn sanitize_netlify_name(raw: &str) -> String {
+    let cleaned = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    let cleaned = cleaned.trim_matches('-').to_string();
+    if cleaned.is_empty() {
+        format!("relay-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+    } else {
+        cleaned
+    }
+}
+
 /// `POST /api/proxy-pools/{id}/test` — test a stored proxy pool URL against an upstream endpoint.
 pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
