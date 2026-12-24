@@ -1,3 +1,10 @@
+# v37.26.0 (2026-12-24) · 1 commit
+
+## Features
+- **Dashboard**: rich server-side views for all remaining resource pages
+
+  All 22 resource routes now load their payload server-side via a `data_page!` macro in `src/http/handlers/dashboard.rs` that calls the same handler the `/api/*` route uses (`v1_compat::root`, `extras::cli_tools_index`, `extras::translator_status`, `extras::media_providers`, `extras::plugins_show`, `extras::mcp_show`, `extras::memory_index`, `admin::notifications_index`, `extras::cloud_status`, `extras::tunnel_status`, `extras::headroom_show`, `extras::pxpipe_show`, `v1_compat::models_info`, `models::pricing`, `proxy_pools::index`, `provider_nodes::index`, `extras::dashboard_jobs_index`, `extras::queue_status`, `observability::export_backup`, `extras::config_show_for("skills")`, `admin::settings_history`, `observability::tags`) and pass `title`, `endpoint`, `editable`, `actions` and `data` to the shared `Resource` page. `translator_status`, `models::pricing`, `observability::tags`, `v1_compat::models_info` and `v1_compat::root` now return `laravel::Result<Json<Value>>`, and `extras::config_show_for` is public. `Resource.tsx` (about 380 lines) renders scalar summary cards, searchable/sortable tables with expandable row JSON, key-value sections and a raw JSON toggle; editable pages (`/media-providers`, `/plugins`, `/mcp`, `/headroom`, `/pxpipe`, `/skills`) offer an Edit JSON panel that POSTs the endpoint, and `/notifications`, `/cloud`, `/tunnel` expose action buttons. Files: `src/http/handlers/dashboard.rs`, `src/http/handlers/extras.rs`, `src/http/handlers/models.rs`, `src/http/handlers/observability.rs`, `src/http/handlers/v1_compat.rs`, `resources/js/pages/Resource.tsx`, `docs/migration/STATUS.md`.
+
 # v37.25.0 (2026-12-24) · 1 commit
 
 ## Features
