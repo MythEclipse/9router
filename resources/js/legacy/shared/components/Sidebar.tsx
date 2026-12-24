@@ -122,6 +122,10 @@ export default function Sidebar({ onClose }: SidebarProps) {
 	}
 
 	useEffect(() => {
+		if (pathname.startsWith("/dashboard/media-providers/")) setMediaOpen(true)
+	}, [pathname])
+
+	useEffect(() => {
 		let cancelled = false
 		fetch("/api/auth/status")
 			.then((res) => (res.ok ? res.json() : null))

@@ -237,6 +237,9 @@ pub fn routes(route: &mut Router) {
             route.get("/cli-tools", extras::cli_tools_index);
             route.get("/cli-tools/all-statuses", cli_tools::all_statuses);
             route.get("/cli-tools/hermes-profiles", cli_tools::hermes_profiles);
+            route.get("/cli-tools/codex-profiles", cli_tools::codex_profiles);
+            route.post("/cli-tools/codex-profiles", cli_tools::codex_profile_store);
+            route.delete("/cli-tools/codex-profiles", cli_tools::codex_profile_destroy);
             route.get("/cli-tools/provider-catalogue", extras::cli_tools_provider_catalogue);
             route.get("/audit-log", extras::audit_log);
             route.get("/settings/database", observability::export_backup);

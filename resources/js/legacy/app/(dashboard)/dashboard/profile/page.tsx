@@ -596,7 +596,7 @@ export default function ProfilePage() {
 			setTgStatus({
 				type: "success",
 				message: data.config.enabled
-					? "Configuration saved, backups run automatically"
+					? "Configuration saved; automatic delivery is unavailable in this Rust build"
 					: "Configuration saved",
 			})
 			await loadAutoBackup()
@@ -728,8 +728,7 @@ export default function ProfilePage() {
 		}
 	}
 
-	// Direct (synchronous) import, used as the fallback when the background
-	// job endpoint from agent B is not available yet.
+	// Keep imports working against older servers that predate the job endpoint.
 	const runDirectImport = async (body) => {
 		const res = await fetch("/api/settings/database", {
 			method: "POST",

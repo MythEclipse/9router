@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use app::services::cli_tools::CliTools;
-use serde_json::json;
+use serde_json::{Value, json};
 
 static NEXT_HOME: AtomicUsize = AtomicUsize::new(0);
 
@@ -319,4 +319,347 @@ async fn applying_openclaw_updates_agent_models_and_backs_up_existing_file() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn codebuddy_updates_only_its_catalogue_and_reset_preserves_other_product_data() {
+    let home = IsolatedHome::new();
+    let directory = home.path().join(".codebuddy");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("product.json");
+    let original = json!({
+        "products": ["existing"],
+        "models": [{ "id": "openai/gpt-4o-mini", "name": "Existing name", "credits": "2" }]
+    });
+    std::fs::write(&path, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+    let tools = CliTools::new(home.path());
+
+    tools
+        .apply(
+            "codebuddy",
+            &json!({ "baseUrl": "http://127.0.0.1:20128", "models": ["openai/gpt-4o-mini"] }),
+        )
+        .await
+        .unwrap();
+    let updated: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(updated["products"], json!(["existing"]));
+    assert_eq!(updated["models"][0]["name"], "Existing name");
+    assert_eq!(updated["models"][0]["isDefault"], true);
+    assert_eq!(
+        std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".bak"))
+            .count(),
+        1
+    );
+
+    tools.reset("codebuddy").await.unwrap();
+    let reset: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(reset, json!({ "products": ["existing"] }));
+}
+
+#[tokio::test]
+async fn grok_build_apply_and_reset_restore_prior_default_without_losing_other_config() {
+    let home = IsolatedHome::new();
+    let directory = home.path().join(".grok");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("config.toml");
+    let original = "[models]\ndefault = \"grok-3\"\n\n[ui]\ntheme = \"dark\"\n";
+    std::fs::write(&path, original).unwrap();
+    let tools = CliTools::new(home.path());
+
+    let response = tools
+        .apply(
+            "grok-build",
+            &json!({
+                "baseUrl": "http://127.0.0.1:20128",
+                "apiKey": "grok-test-key",
+                "model": "openai/gpt-4o-mini"
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(!response.to_string().contains("grok-test-key"));
+    let applied = std::fs::read_to_string(&path).unwrap();
+    assert!(applied.contains("# 9router-prev-default = \"grok-3\""));
+    assert!(applied.contains("[model.9router]"));
+    assert!(applied.contains("theme = \"dark\""));
+    assert!(applied.contains("api_key = \"grok-test-key\""));
+    assert_eq!(
+        std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".bak"))
+            .count(),
+        1
+    );
+
+    tools.reset("grok-build").await.unwrap();
+    let reset = std::fs::read_to_string(path).unwrap();
+    assert!(reset.contains("default = \"grok-3\""));
+    assert!(reset.contains("theme = \"dark\""));
+    assert!(!reset.contains("[model.9router]"));
+}
+
+#[tokio::test]
+async fn jcode_preserves_existing_env_values_and_reset_removes_only_its_entries() {
+    let home = IsolatedHome::new();
+    let config_dir = home.path().join(".jcode");
+    let env_dir = home.path().join(".config/jcode");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    std::fs::create_dir_all(&env_dir).unwrap();
+    let config_path = config_dir.join("config.toml");
+    let env_path = env_dir.join("provider-9router.env");
+    std::fs::write(&config_path, "[providers.other]\ntype = \"native\"\n").unwrap();
+    std::fs::write(&env_path, "OTHER_KEY=keep-me\nJCODE_9ROUTER_API_KEY=old-key\n").unwrap();
+    let tools = CliTools::new(home.path());
+
+    tools
+        .apply(
+            "jcode",
+            &json!({
+                "baseUrl": "http://127.0.0.1:20128",
+                "apiKey": "jcode-test-key",
+                "model": "openai/gpt-4o-mini"
+            }),
+        )
+        .await
+        .unwrap();
+    let config = std::fs::read_to_string(&config_path).unwrap();
+    assert!(config.contains("[providers.other]"));
+    assert!(config.contains("[providers.9router]"));
+    let env = std::fs::read_to_string(&env_path).unwrap();
+    assert!(env.contains("OTHER_KEY=\"keep-me\""));
+    assert!(env.contains("JCODE_9ROUTER_API_KEY=\"jcode-test-key\""));
+    assert!(!env.contains("old-key"));
+
+    tools.reset("jcode").await.unwrap();
+    assert!(
+        std::fs::read_to_string(&config_path)
+            .unwrap()
+            .contains("[providers.other]")
+    );
+    let env = std::fs::read_to_string(&env_path).unwrap();
+    assert!(env.contains("OTHER_KEY=\"keep-me\""));
+    assert!(!env.contains("JCODE_9ROUTER_API_KEY"));
+}
+
+#[tokio::test]
+async fn omp_merges_provider_yaml_without_creating_a_missing_credentials_database() {
+    let home = IsolatedHome::new();
+    let directory = home.path().join(".omp/agent");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("models.yml");
+    std::fs::write(&path, "providers:\n  other:\n    baseUrl: https://other.example/v1\n").unwrap();
+    let tools = CliTools::new(home.path());
+
+    let response = tools
+        .apply(
+            "omp",
+            &json!({
+                "baseUrl": "http://127.0.0.1:20128",
+                "apiKey": "omp-test-key"
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(!response.to_string().contains("omp-test-key"));
+    let yaml = std::fs::read_to_string(&path).unwrap();
+    assert!(yaml.contains("other.example"));
+    assert!(yaml.contains("9router"));
+    assert!(yaml.contains("omp-test-key"));
+    assert!(!directory.join("agent.db").exists());
+    assert_eq!(
+        std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".bak"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn omp_updates_its_existing_credentials_row_without_replacing_other_providers() {
+    let home = IsolatedHome::new();
+    let directory = home.path().join(".omp/agent");
+    std::fs::create_dir_all(&directory).unwrap();
+    let database = rusqlite::Connection::open(directory.join("agent.db")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TABLE auth_credentials (
+                provider TEXT,
+                credential_type TEXT,
+                data TEXT,
+                disabled_cause TEXT,
+                identity_key TEXT,
+                created_at INTEGER,
+                updated_at INTEGER
+            );
+            INSERT INTO auth_credentials
+                (provider, credential_type, data, created_at, updated_at)
+            VALUES ('other', 'api_key', '{}', 1, 1);",
+        )
+        .unwrap();
+    drop(database);
+
+    let tools = CliTools::new(home.path());
+    let response = tools
+        .apply(
+            "omp",
+            &json!({
+                "baseUrl": "http://127.0.0.1:20128",
+                "apiKey": "omp-db-test-key"
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(!response.to_string().contains("omp-db-test-key"));
+
+    let database = rusqlite::Connection::open(directory.join("agent.db")).unwrap();
+    let credentials: String = database
+        .query_row(
+            "SELECT data FROM auth_credentials WHERE provider = '9router'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let credentials: Value = serde_json::from_str(&credentials).unwrap();
+    assert_eq!(credentials["apiKey"], "omp-db-test-key");
+    let other_providers: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM auth_credentials WHERE provider = 'other'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(other_providers, 1);
+}
+
+#[tokio::test]
+async fn codex_profiles_validate_names_backup_replacements_and_delete_safely() {
+    let home = IsolatedHome::new();
+    let directory = home.path().join(".codex");
+    std::fs::create_dir_all(&directory).unwrap();
+    let tools = CliTools::new(home.path());
+
+    assert!(
+        tools
+            .codex_profile_store(&json!({ "name": "../escape", "model": "openai/gpt-4o-mini" }))
+            .await
+            .is_err()
+    );
+    tools
+        .codex_profile_store(&json!({ "name": "Work", "model": "openai/gpt-4o-mini" }))
+        .await
+        .unwrap();
+    tools
+        .codex_profile_store(&json!({ "name": "work", "model": "openai/gpt-4.1" }))
+        .await
+        .unwrap();
+
+    let profile = std::fs::read_to_string(directory.join("work.config.toml")).unwrap();
+    assert!(profile.contains("model = \"openai/gpt-4.1\""));
+    assert_eq!(
+        std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".bak"))
+            .count(),
+        1
+    );
+    let listed = tools.codex_profiles().await.unwrap();
+    assert_eq!(listed["profiles"][0]["name"], "work");
+    assert_eq!(
+        tools.codex_profile_destroy(&json!({ "name": "work" })).await.unwrap().0,
+        200
+    );
+    assert!(!directory.join("work.config.toml").exists());
+    assert_eq!(
+        std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".bak"))
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn hermes_audio_and_bulk_updates_only_touch_owned_custom_profiles() {
+    let home = IsolatedHome::new();
+    let default_dir = home.path().join(".hermes");
+    let profile_dir = default_dir.join("profiles/work");
+    std::fs::create_dir_all(&profile_dir).unwrap();
+    std::fs::write(
+        default_dir.join("config.yaml"),
+        "model:\n  default: \"old/model\"\n  provider: \"custom\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        profile_dir.join("config.yaml"),
+        "model:\n  default: \"foreign/model\"\n  provider: \"openai\"\n",
+    )
+    .unwrap();
+    let tools = CliTools::new(home.path());
+
+    let response = tools
+        .apply(
+            "hermes",
+            &json!({
+                "profile": "default",
+                "baseUrl": "http://127.0.0.1:20128",
+                "apiKey": "hermes-test-key",
+                "model": "openai/gpt-4o-mini",
+                "audio": { "enabled": true, "model": "openai/whisper-1" }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response["stt9Router"], true);
+    let default_yaml = std::fs::read_to_string(default_dir.join("config.yaml")).unwrap();
+    assert!(default_yaml.contains("provider: \"openai\""));
+    assert!(default_yaml.contains("whisper-1"));
+    assert!(!default_yaml.contains("hermes-test-key"));
+
+    let bulk = tools
+        .apply(
+            "hermes",
+            &json!({
+                "applyToAll": true,
+                "baseUrl": "http://127.0.0.1:20129",
+                "apiKey": "bulk-test-key",
+                "model": "openai/gpt-4.1"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bulk["bulk"], true);
+    assert_eq!(bulk["updated"], 1);
+    assert_eq!(bulk["results"][1]["status"], "skipped");
+    let default_yaml = std::fs::read_to_string(default_dir.join("config.yaml")).unwrap();
+    let profile_yaml = std::fs::read_to_string(profile_dir.join("config.yaml")).unwrap();
+    assert!(default_yaml.contains("http://127.0.0.1:20129"));
+    assert!(profile_yaml.contains("provider: \"openai\""));
+    assert!(profile_yaml.contains("foreign/model"));
+
+    tools.reset_for("hermes", Some("default")).await.unwrap();
+    let reset_yaml = std::fs::read_to_string(default_dir.join("config.yaml")).unwrap();
+    assert!(!reset_yaml.contains("stt:"));
+    assert!(!reset_yaml.contains("9router"));
+}
+
+#[tokio::test]
+async fn devin_detection_checks_only_isolated_paths_and_never_runs_the_cli() {
+    let home = IsolatedHome::new();
+    let binary = home.path().join(".local/bin/devin");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::write(&binary, "not an executable").unwrap();
+    let tools = CliTools::new(home.path());
+
+    let status = tools.status_for("devin", None).await.unwrap();
+    assert_eq!(status["installed"], true);
+    assert_eq!(status["version"], Value::Null);
+    assert!(tools.apply("devin", &json!({})).await.is_err());
 }

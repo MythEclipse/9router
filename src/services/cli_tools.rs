@@ -5,20 +5,35 @@ use serde_json::{Map, Value, json};
 use tokio::fs;
 
 const JSON_TOOLS: &[&str] = &[
-    "claude", "cline", "copilot", "crush", "droid", "kilo", "openclaw", "opencode", "pi", "smelt",
+    "claude",
+    "cline",
+    "codebuddy",
+    "copilot",
+    "crush",
+    "droid",
+    "kilo",
+    "openclaw",
+    "opencode",
+    "pi",
+    "smelt",
 ];
 const SUPPORTED_TOOLS: &[&str] = &[
     "claude",
     "cline",
+    "codebuddy",
     "codex",
     "codewhale",
     "copilot",
     "crush",
     "deepseek-tui",
+    "devin",
     "droid",
     "forge",
+    "grok-build",
     "hermes",
+    "jcode",
     "kilo",
+    "omp",
     "openclaw",
     "opencode",
     "pi",
@@ -28,11 +43,15 @@ const SUPPORTED_TOOLS: &[&str] = &[
 #[derive(Clone, Debug)]
 pub struct CliTools {
     home: PathBuf,
+    allow_host_paths: bool,
 }
 
 impl CliTools {
     pub fn new(home: impl Into<PathBuf>) -> Self {
-        Self { home: home.into() }
+        Self {
+            home: home.into(),
+            allow_host_paths: false,
+        }
     }
 
     pub fn for_host() -> Result<Self, String> {
@@ -44,7 +63,10 @@ impl CliTools {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .ok_or_else(|| "Host home directory is unavailable".to_string())?;
-        Ok(Self::new(home))
+        Ok(Self {
+            home,
+            allow_host_paths: true,
+        })
     }
 
     fn integration_test_home() -> Result<Option<PathBuf>, String> {
@@ -130,6 +152,9 @@ impl CliTools {
     }
 
     pub async fn status_for(&self, tool: &str, profile: Option<&str>) -> Result<Value, String> {
+        if tool == "devin" {
+            return Ok(self.devin_status().await);
+        }
         let path = self.config_path_for(tool, profile)?;
         let contents = match fs::read_to_string(&path).await {
             Ok(contents) => Some(contents),
@@ -138,7 +163,8 @@ impl CliTools {
         };
         let config = match (tool, contents.as_deref()) {
             ("hermes", Some(yaml)) => hermes_summary(yaml),
-            ("codex" | "codewhale" | "forge", Some(toml)) => toml_summary(tool, toml),
+            ("codex" | "codewhale" | "forge" | "grok-build" | "jcode", Some(toml)) => toml_summary(tool, toml),
+            ("omp", Some(yaml)) => omp_summary(yaml),
             ("deepseek-tui", Some(toml)) => json!({ "toml": toml }),
             ("copilot", Some(raw)) => parse_jsonc(raw).unwrap_or(Value::Null),
             (_, Some(raw)) if JSON_TOOLS.contains(&tool) => {
@@ -153,6 +179,19 @@ impl CliTools {
                 .is_some_and(|env| env.lines().any(|line| line.starts_with("OPENAI_API_KEY=")))
         } else if tool == "codex" {
             contents.as_deref().is_some_and(|raw| raw.contains("Authorization"))
+        } else if tool == "jcode" {
+            self.jcode_env_path()
+                .ok()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .is_some_and(|env| env.lines().any(|line| line.starts_with("JCODE_9ROUTER_API_KEY=")))
+        } else if tool == "omp" {
+            contents
+                .as_deref()
+                .is_some_and(|yaml| yaml.lines().any(|line| line.trim_start().starts_with("apiKey:")))
+        } else if tool == "grok-build" {
+            contents
+                .as_deref()
+                .is_some_and(|toml| toml_value(toml, "model.9router", "api_key").is_some_and(|key| !key.is_empty()))
         } else {
             contains_secret(&config)
         };
@@ -165,7 +204,7 @@ impl CliTools {
         });
         let path_text = path.to_string_lossy().into_owned();
         let mut response = json!({
-            "installed": path.exists(),
+            "installed": self.is_installed(tool, &path),
             "config": public_config.clone(),
             "settings": { "hasApiKey": has_api_key },
             "has9Router": has_9router,
@@ -185,6 +224,7 @@ impl CliTools {
             settings["hasApiKey"] = json!(has_api_key);
             response["settings"] = settings;
             response["has9Router"] = json!(hermes_has_9router(&config));
+            response["has9RouterStt"] = json!(is_hermes_9router_stt(config.get("stt").unwrap_or(&Value::Null)));
         }
         Ok(response)
     }
@@ -200,6 +240,10 @@ impl CliTools {
             "hermes" => return self.apply_hermes(input, &path, profile).await,
             "deepseek-tui" => return self.apply_deepseek(input, &path).await,
             "codex" | "codewhale" | "forge" => return self.apply_toml(tool, input, &path).await,
+            "grok-build" => return self.apply_grok_build(input, &path).await,
+            "jcode" => return self.apply_jcode(input, &path).await,
+            "omp" => return self.apply_omp(input, &path).await,
+            "devin" => return Err("Devin settings are detection-only".into()),
             _ => {}
         }
         let existing = read_json_for_update(&path).await?;
@@ -209,6 +253,7 @@ impl CliTools {
         }
 
         match tool {
+            "codebuddy" => apply_codebuddy(&mut config, input)?,
             "claude" => apply_claude(&mut config, input)?,
             "cline" => apply_cline(&mut config, input)?,
             "copilot" => apply_copilot(&mut config, input)?,
@@ -241,7 +286,11 @@ impl CliTools {
         }
         Ok(json!({
             "success": true,
-            "message": format!("{} settings applied successfully!", display_name(tool)),
+            "message": if tool == "codebuddy" {
+                "CodeBuddy model catalogue written successfully!".to_string()
+            } else {
+                format!("{} settings applied successfully!", display_name(tool))
+            },
             "authPath": path.to_string_lossy(),
         }))
     }
@@ -251,9 +300,43 @@ impl CliTools {
     }
 
     pub async fn reset_for(&self, tool: &str, profile: Option<&str>) -> Result<Value, String> {
+        if tool == "devin" {
+            return Err("Devin settings are detection-only".into());
+        }
         let path = self.config_path_for(tool, profile)?;
         if tool == "hermes" {
-            return self.reset_hermes(&path).await;
+            return self.reset_hermes(&path, profile).await;
+        }
+        if tool == "codebuddy" {
+            let Some(mut config) = read_json_for_update(&path).await? else {
+                return Ok(json!({ "success": true, "message": "No settings file to reset" }));
+            };
+            if let Some(object) = config.as_object_mut() {
+                object.remove("models");
+            }
+            write_json(&path, &config).await?;
+            return Ok(json!({ "success": true, "message": "9Router models removed from CodeBuddy" }));
+        }
+        if tool == "grok-build" {
+            let Some(raw) = read_text_optional(&path).await? else {
+                return Ok(json!({ "success": true, "message": "No settings file to reset" }));
+            };
+            write_text(&path, &reset_grok_build_config(&raw)).await?;
+            return Ok(json!({ "success": true, "message": "9router model slots removed from Grok Build" }));
+        }
+        if tool == "jcode" {
+            if let Some(raw) = read_text_optional(&path).await? {
+                write_text(&path, &remove_jcode_provider(&raw)).await?;
+            }
+            self.reset_jcode_env().await?;
+            return Ok(json!({ "success": true, "message": "9router configuration removed from jcode" }));
+        }
+        if tool == "omp" {
+            let Some(raw) = read_text_optional(&path).await? else {
+                return Ok(json!({ "success": true, "message": "No settings file to reset" }));
+            };
+            write_text(&path, &remove_omp_provider(&raw)).await?;
+            return Ok(json!({ "success": true, "message": "9Router settings removed from Oh My Pi" }));
         }
         if tool == "deepseek-tui" {
             if let Err(error) = fs::symlink_metadata(&path).await {
@@ -373,6 +456,109 @@ impl CliTools {
         Ok(json!({ "profiles": profiles }))
     }
 
+    pub async fn codex_profiles(&self) -> Result<Value, String> {
+        let directory = self.safe_path(Path::new(".codex"))?;
+        let mut entries = match fs::read_dir(directory).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(json!({ "profiles": [] }));
+            }
+            Err(_) => return Err("Codex profiles could not be read".into()),
+        };
+        let mut names = Vec::new();
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|_| "Codex profiles could not be read".to_string())?
+        {
+            let filename = entry.file_name().to_string_lossy().into_owned();
+            let Some(name) = codex_profile_name_from_file(&filename) else {
+                continue;
+            };
+            if !valid_codex_profile_name(name) {
+                continue;
+            }
+            let path = self.safe_path(&Path::new(".codex").join(&filename))?;
+            let model = fs::read_to_string(path)
+                .await
+                .ok()
+                .map(|raw| codex_profile_model(&raw))
+                .unwrap_or_default();
+            names.push((name.to_string(), model));
+        }
+        names.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(json!({
+            "profiles": names.into_iter().map(|(name, model)| json!({
+                "name": name,
+                "model": model,
+                "command": format!("codex -p {name}")
+            })).collect::<Vec<_>>()
+        }))
+    }
+
+    pub async fn codex_profile_store(&self, body: &Value) -> Result<Value, String> {
+        let name = body
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !valid_codex_profile_name(&name) {
+            return Err(
+                "Profile name can only contain alphanumeric characters, dashes, underscores and cannot be 'config'"
+                    .into(),
+            );
+        }
+        let model = body.get("model").and_then(Value::as_str).unwrap_or("").trim();
+        if !valid_codex_model(model) {
+            return Err("Invalid model name".into());
+        }
+        let filename = format!("{name}.config.toml");
+        let path = self.safe_path(&Path::new(".codex").join(&filename))?;
+        let contents = format!(
+            "# codex -p {name}\nmodel = {}\nmodel_provider = \"9router\"\n",
+            toml_string(model)
+        );
+        write_text(&path, &contents).await?;
+        Ok(json!({
+            "success": true,
+            "profile": {
+                "name": name,
+                "model": model,
+                "command": format!("codex -p {name}")
+            }
+        }))
+    }
+
+    pub async fn codex_profile_destroy(&self, body: &Value) -> Result<(u16, Value), String> {
+        let name = body
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !valid_codex_profile_name(&name) {
+            return Ok((400, json!({ "error": "Invalid profile name" })));
+        }
+        let path = self.safe_path(&Path::new(".codex").join(format!("{name}.config.toml")))?;
+        match fs::symlink_metadata(&path).await {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => return Err("Codex profile is not a regular file".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((404, json!({ "error": "Profile not found" })));
+            }
+            Err(_) => return Err("Codex profile could not be inspected".into()),
+        }
+        backup_existing(&path).await?;
+        fs::remove_file(path)
+            .await
+            .map_err(|_| "Codex profile could not be removed".to_string())?;
+        Ok((
+            200,
+            json!({ "success": true, "message": format!("Profile {name} deleted") }),
+        ))
+    }
+
     async fn hermes_profile_names(&self) -> Result<Vec<String>, String> {
         let root = self.safe_path(Path::new(".hermes/profiles"))?;
         let mut entries = match fs::read_dir(root).await {
@@ -403,19 +589,145 @@ impl CliTools {
         Ok(profiles)
     }
 
+    async fn devin_status(&self) -> Value {
+        let executable = if cfg!(windows) { "devin.exe" } else { "devin" };
+        if self.allow_host_paths
+            && let Some(path) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .map(|directory| directory.join(executable))
+                .find(|path| path.is_file())
+        {
+            let version = match tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                tokio::process::Command::new(path).arg("--version").output(),
+            )
+            .await
+            {
+                Ok(Ok(output)) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .next()
+                    .map(str::trim)
+                    .filter(|version| !version.is_empty())
+                    .map(str::to_string),
+                _ => None,
+            };
+            return json!({
+                "installed": true,
+                "source": "path",
+                "version": version,
+                "message": "Devin CLI detected. Make sure `devin auth login` has been run."
+            });
+        }
+
+        let mut candidates = Vec::new();
+        if cfg!(windows) {
+            let local_app_data = if self.allow_host_paths {
+                std::env::var_os("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.home.join("AppData/Local"))
+            } else {
+                self.home.join("AppData/Local")
+            };
+            candidates.extend([
+                local_app_data.join("devin/cli/bin/devin.exe"),
+                self.home.join(".local/bin/devin.exe"),
+                self.home.join("scoop/shims/devin.exe"),
+                local_app_data.join("Programs/devin/devin.exe"),
+            ]);
+        } else {
+            candidates.extend([
+                self.home.join(".local/share/devin/bin/devin"),
+                self.home.join(".devin/bin/devin"),
+                self.home.join(".local/bin/devin"),
+            ]);
+            if self.allow_host_paths {
+                candidates.extend([
+                    PathBuf::from("/opt/homebrew/bin/devin"),
+                    PathBuf::from("/usr/local/bin/devin"),
+                    PathBuf::from("/usr/bin/devin"),
+                ]);
+            }
+        }
+        if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
+            return json!({
+                "installed": true,
+                "source": path.to_string_lossy(),
+                "version": null,
+                "message": "Devin CLI detected. Make sure `devin auth login` has been run."
+            });
+        }
+        json!({
+            "installed": false,
+            "message": "Devin CLI is not installed. Install it from https://cli.devin.ai and run `devin auth login`.",
+            "installUrl": "https://cli.devin.ai"
+        })
+    }
+
+    fn is_installed(&self, tool: &str, config_path: &Path) -> bool {
+        if config_path.exists() || (self.allow_host_paths && binary_in_path(tool_command(tool))) {
+            return true;
+        }
+        let candidates = match tool {
+            "codebuddy" => vec![self.home.join(".codebuddy")],
+            "grok-build" => vec![self.home.join(".grok/bin/grok")],
+            "jcode" => vec![self.home.join(".jcode")],
+            "omp" => vec![
+                self.home.join(".omp/agent/agent.db"),
+                self.home.join(".omp/agent/models.yml"),
+            ],
+            _ => Vec::new(),
+        };
+        candidates.iter().any(|path| path.exists())
+    }
+
+    fn xdg_config_dir(&self) -> Result<PathBuf, String> {
+        if self.allow_host_paths
+            && let Some(path) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+            && path.is_absolute()
+        {
+            return safe_absolute_path(&path);
+        }
+        self.safe_path(Path::new(".config"))
+    }
+
+    fn jcode_env_path(&self) -> Result<PathBuf, String> {
+        self.xdg_path(Path::new("jcode/provider-9router.env"))
+    }
+
+    fn xdg_path(&self, relative: &Path) -> Result<PathBuf, String> {
+        let path = self.xdg_config_dir()?.join(relative);
+        let home = std::fs::canonicalize(&self.home).map_err(|_| "Host home directory is unavailable".to_string())?;
+        if let Ok(relative) = path.strip_prefix(home) {
+            self.safe_path(relative)
+        } else {
+            safe_absolute_path(&path)
+        }
+    }
+
     fn config_path_for(&self, tool: &str, profile: Option<&str>) -> Result<PathBuf, String> {
         let relative = match tool {
             "claude" => ".claude/settings.json",
             "cline" => ".cline/data/globalState.json",
+            "codebuddy" => {
+                if self.allow_host_paths
+                    && let Some(path) = std::env::var_os("ACC_PRODUCT_CONFIG_PATH").map(PathBuf::from)
+                {
+                    return safe_absolute_path(&path);
+                }
+                return self.safe_path(Path::new(".codebuddy/product.json"));
+            }
             "codex" => ".codex/config.toml",
             "codewhale" => ".codewhale/config.toml",
             "copilot" => ".config/Code/User/chatLanguageModels.json",
-            "crush" => ".config/crush/crush.json",
+            "crush" => return self.xdg_path(Path::new("crush/crush.json")),
             "deepseek-tui" => ".deepseek/config.toml",
+            "devin" => return Err("Devin settings are detection-only".into()),
             "droid" => ".factory/settings.json",
             "forge" => ".forge/config.toml",
+            "grok-build" => ".grok/config.toml",
             "hermes" => return self.hermes_config_path(profile),
+            "jcode" => ".jcode/config.toml",
             "kilo" => ".local/share/kilo/auth.json",
+            "omp" => ".omp/agent/models.yml",
             "openclaw" => ".openclaw/openclaw.json",
             "opencode" => ".config/opencode/opencode.json",
             "pi" => {
@@ -547,6 +859,35 @@ impl CliTools {
         Ok(())
     }
 
+    async fn reset_jcode_env(&self) -> Result<(), String> {
+        let path = self.jcode_env_path()?;
+        let Some(raw) = read_text_optional(&path).await? else {
+            return Ok(());
+        };
+        write_text(&path, &remove_jcode_env(&raw)).await
+    }
+
+    fn write_omp_credentials(&self, base_url: &str, api_key: &str) -> Result<(), String> {
+        let database = self.safe_path(Path::new(".omp/agent/agent.db"))?;
+        if !database.is_file() {
+            return Ok(());
+        }
+        let connection = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|_| "Oh My Pi credentials could not be updated".to_string())?;
+        let now = chrono::Utc::now().timestamp();
+        let data = json!({ "apiKey": api_key, "baseUrl": base_url }).to_string();
+        connection
+            .execute("DELETE FROM auth_credentials WHERE provider = ?1", ["9router"])
+            .map_err(|_| "Oh My Pi credentials could not be updated".to_string())?;
+        connection
+            .execute(
+                "INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at) VALUES (?1, ?2, ?3, NULL, NULL, ?4, ?5)",
+                rusqlite::params!["9router", "api_key", data, now, now],
+            )
+            .map_err(|_| "Oh My Pi credentials could not be updated".to_string())?;
+        Ok(())
+    }
+
     async fn write_openclaw_agent_models(&self, input: &Value) -> Result<(), String> {
         let config_path = self.config_path_for("openclaw", None)?;
         let Some(config) = read_json_for_update(&config_path).await? else {
@@ -634,6 +975,63 @@ impl CliTools {
         }))
     }
 
+    async fn apply_grok_build(&self, input: &Value, path: &Path) -> Result<Value, String> {
+        let base = normalise_base_url(string_field(input, "baseUrl")?, true);
+        let api_key = string_field(input, "apiKey")?;
+        let model = string_field(input, "model")?;
+        let raw = read_text_optional(path).await?.unwrap_or_default();
+        let context_window = context_window_for_model(model).unwrap_or(128_000);
+        let updated = apply_grok_build_config(&raw, &base, api_key, model, context_window);
+        write_text(path, &updated).await?;
+        Ok(json!({
+            "success": true,
+            "message": "Grok Build settings applied successfully!",
+            "authPath": path.to_string_lossy(),
+            "hasApiKey": !api_key.is_empty(),
+        }))
+    }
+
+    async fn apply_jcode(&self, input: &Value, path: &Path) -> Result<Value, String> {
+        let base = normalise_base_url(string_field(input, "baseUrl")?, true);
+        let api_key = string_field(input, "apiKey")?;
+        if api_key.contains(['\n', '\r']) {
+            return Err("apiKey contains an invalid line break".into());
+        }
+        let model = input
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or("cc/claude-opus-4-7");
+        let raw = read_text_optional(path).await?.unwrap_or_default();
+        write_text(path, &with_jcode_provider(&raw, &base, model)).await?;
+
+        let env_path = self.jcode_env_path()?;
+        let env = read_text_optional(&env_path).await?.unwrap_or_default();
+        write_text(&env_path, &upsert_jcode_env(&env, api_key)).await?;
+        Ok(json!({
+            "success": true,
+            "message": "jcode configured successfully. Use: jcode --provider-profile 9router",
+            "authPath": path.to_string_lossy(),
+        }))
+    }
+
+    async fn apply_omp(&self, input: &Value, path: &Path) -> Result<Value, String> {
+        let base = normalise_base_url(string_field(input, "baseUrl")?, true);
+        let api_key = input.get("apiKey").and_then(Value::as_str).unwrap_or("");
+        let raw = read_text_optional(path).await?.unwrap_or_default();
+        let updated = with_omp_provider(&raw, &base, api_key);
+        write_text(path, &updated).await?;
+        if !api_key.is_empty() {
+            let _ = self.write_omp_credentials(&base, api_key);
+        }
+        Ok(json!({
+            "success": true,
+            "message": "Oh My Pi settings applied successfully!",
+            "authPath": path.to_string_lossy(),
+            "hasApiKey": !api_key.is_empty(),
+        }))
+    }
+
     async fn apply_deepseek(&self, input: &Value, path: &Path) -> Result<Value, String> {
         let base = normalise_base_url(string_field(input, "baseUrl")?, true);
         let key = string_field(input, "apiKey")?;
@@ -653,44 +1051,59 @@ impl CliTools {
     }
 
     async fn apply_hermes(&self, input: &Value, path: &Path, profile: Option<&str>) -> Result<Value, String> {
-        if input.get("applyToAll").and_then(Value::as_bool) == Some(true) {
-            return Err("Hermes bulk apply is not supported by this handler".into());
-        }
-        if input.get("audio").is_some() {
-            return Err("Hermes audio transcription settings are not supported by this handler".into());
-        }
         let base = normalise_base_url(string_field(input, "baseUrl")?, true);
         let key = input.get("apiKey").and_then(Value::as_str).unwrap_or("");
-        if key.contains(['\n', '\r']) {
-            return Err("apiKey contains an invalid line break".into());
+        if key.contains(['\n', '\r']) || base.contains(['\n', '\r', '"']) {
+            return Err("Hermes settings contain an invalid line break".into());
+        }
+        let selections = hermes_selections(input)?;
+        let has_audio = input.get("audio").is_some();
+        if selections.iter().all(|(role, _)| role != "default") && !has_audio {
+            return Err("baseUrl and model are required".into());
+        }
+        let audio_enabled = input.pointer("/audio/enabled").is_some_and(truthy);
+        let audio_model = input
+            .pointer("/audio/model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if audio_enabled && (!valid_hermes_model(audio_model) || audio_model.is_empty()) {
+            return Err("audio.model is required when enabling audio transcription".into());
+        }
+        if truthy(input.get("applyToAll").unwrap_or(&Value::Null)) {
+            return self
+                .apply_hermes_to_all(
+                    &base,
+                    key,
+                    selections
+                        .iter()
+                        .find(|(role, _)| role == "default")
+                        .map(|(_, model)| model.as_str()),
+                )
+                .await;
         }
         let raw = read_text_optional(path).await?.unwrap_or_default();
-        let updated = if let Some(selections) = input.get("selections").and_then(Value::as_array) {
-            let mut updated = raw;
-            for selection in selections {
-                let role = selection.get("role").and_then(Value::as_str).unwrap_or("");
-                let model = selection
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| "model is required".to_string())?;
-                updated = match role {
-                    "default" => upsert_hermes_model(&updated, model, &base),
-                    "delegation" => upsert_hermes_named_block(&updated, "delegation", None, model, &base),
-                    role if valid_hermes_role(role) => {
-                        upsert_hermes_named_block(&updated, "auxiliary", Some(role), model, &base)
-                    }
-                    _ => return Err("Invalid Hermes model role".into()),
-                };
+        let mut updated = raw;
+        for (role, model) in selections {
+            if !valid_hermes_model(&model) {
+                return Err("Invalid Hermes model name".into());
             }
-            if selections.is_empty() {
-                return Err("model is required".into());
+            updated = match role.as_str() {
+                "default" => upsert_hermes_model(&updated, &model, &base),
+                "delegation" => upsert_hermes_named_block(&updated, "delegation", None, &model, &base),
+                role if valid_hermes_role(role) => {
+                    upsert_hermes_named_block(&updated, "auxiliary", Some(role), &model, &base)
+                }
+                _ => return Err("Invalid Hermes model role".into()),
+            };
+        }
+        if has_audio {
+            if audio_enabled {
+                updated = upsert_hermes_stt(&updated, audio_model, &base);
+            } else if is_hermes_9router_stt(&yaml_stt(&updated)) {
+                updated = remove_hermes_stt(&updated);
             }
-            updated
-        } else {
-            let model = string_field(input, "model")?;
-            upsert_hermes_model(&raw, model, &base)
-        };
+        }
         write_text(path, &updated).await?;
         if !key.is_empty() {
             let env_path = self.hermes_env_path(profile)?;
@@ -699,12 +1112,123 @@ impl CliTools {
         }
         Ok(json!({
             "success": true,
-            "message": "Hermes settings applied successfully!",
+            "message": if profile.unwrap_or("default") == "default" {
+                "Hermes settings applied successfully!".to_string()
+            } else {
+                format!("Hermes settings applied to profile \"{}\"!", profile.unwrap_or_default())
+            },
+            "profile": profile.unwrap_or("default"),
+            "stt9Router": is_hermes_9router_stt(&yaml_stt(&updated)),
             "configPath": path.to_string_lossy(),
         }))
     }
 
-    async fn reset_hermes(&self, path: &Path) -> Result<Value, String> {
+    async fn apply_hermes_to_all(
+        &self,
+        base_url: &str,
+        api_key: &str,
+        fallback_model: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut profile_names = vec!["default".to_string()];
+        profile_names.extend(self.hermes_profile_names().await?);
+        let mut results = Vec::new();
+        for name in profile_names {
+            let profile = (name != "default").then_some(name.as_str());
+            let path = match self.hermes_config_path(profile) {
+                Ok(path) => path,
+                Err(error) => {
+                    results.push(json!({ "profile": name, "status": "failed", "reason": error }));
+                    continue;
+                }
+            };
+            let mut yaml = match read_text_optional(&path).await {
+                Ok(yaml) => yaml.unwrap_or_default(),
+                Err(error) => {
+                    results.push(json!({ "profile": name, "status": "failed", "reason": error }));
+                    continue;
+                }
+            };
+            let main = yaml_value(&yaml, "model");
+            let model = main
+                .get("default")
+                .and_then(Value::as_str)
+                .filter(|model| !model.is_empty());
+            let provider = main.get("provider").and_then(Value::as_str).unwrap_or("unknown");
+            if let Some(model) = model.filter(|_| provider == "custom") {
+                yaml = upsert_hermes_model(&yaml, model, base_url);
+                let delegation = yaml_value(&yaml, "delegation");
+                if delegation.get("provider").and_then(Value::as_str) == Some("custom")
+                    && let Some(model) = delegation.get("model").and_then(Value::as_str)
+                {
+                    yaml = upsert_hermes_named_block(&yaml, "delegation", None, model, base_url);
+                }
+                for (role, config) in yaml_auxiliary(&yaml)
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(_, config)| config.get("provider").and_then(Value::as_str) == Some("custom"))
+                {
+                    if let Some(model) = config.get("model").and_then(Value::as_str) {
+                        yaml = upsert_hermes_named_block(&yaml, "auxiliary", Some(role), model, base_url);
+                    }
+                }
+                if let Err(error) = write_text(&path, &yaml).await {
+                    results.push(json!({ "profile": name, "status": "failed", "reason": error }));
+                    continue;
+                }
+                if !api_key.is_empty()
+                    && let Ok(env_path) = self.hermes_env_path(profile)
+                {
+                    let env = read_text_optional(&env_path).await?.unwrap_or_default();
+                    if let Err(error) = write_text(&env_path, &upsert_env(&env, "OPENAI_API_KEY", api_key)).await {
+                        results.push(json!({ "profile": name, "status": "failed", "reason": error }));
+                        continue;
+                    }
+                }
+                results.push(json!({ "profile": name, "status": "updated", "model": model }));
+            } else if model.is_some() {
+                results.push(json!({
+                    "profile": name,
+                    "status": "skipped",
+                    "reason": format!("main model uses provider \"{provider}\" — configure this profile individually")
+                }));
+            } else if let Some(model) = fallback_model {
+                yaml = upsert_hermes_model(&yaml, model, base_url);
+                if let Err(error) = write_text(&path, &yaml).await {
+                    results.push(json!({ "profile": name, "status": "failed", "reason": error }));
+                    continue;
+                }
+                if !api_key.is_empty()
+                    && let Ok(env_path) = self.hermes_env_path(profile)
+                {
+                    let env = read_text_optional(&env_path).await?.unwrap_or_default();
+                    if let Err(error) = write_text(&env_path, &upsert_env(&env, "OPENAI_API_KEY", api_key)).await {
+                        results.push(json!({ "profile": name, "status": "failed", "reason": error }));
+                        continue;
+                    }
+                }
+                results.push(json!({ "profile": name, "status": "updated", "model": model }));
+            } else {
+                results.push(json!({
+                    "profile": name,
+                    "status": "skipped",
+                    "reason": "no main model configured"
+                }));
+            }
+        }
+        let updated = results.iter().filter(|result| result["status"] == "updated").count();
+        let skipped = results.len() - updated;
+        Ok(json!({
+            "success": updated > 0,
+            "bulk": true,
+            "results": results,
+            "updated": updated,
+            "skipped": skipped,
+            "message": format!("Updated endpoint on {updated} profile(s)")
+        }))
+    }
+
+    async fn reset_hermes(&self, path: &Path, profile: Option<&str>) -> Result<Value, String> {
         let raw = match fs::read_to_string(path).await {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -716,7 +1240,12 @@ impl CliTools {
         if updated != raw {
             write_text(path, &updated).await?;
         }
-        Ok(json!({ "success": true, "message": "Hermes settings reset successfully" }))
+        Ok(json!({
+            "success": true,
+            "profile": profile.unwrap_or("default"),
+            "removed": { "stt": is_hermes_9router_stt(&yaml_stt(&raw)) },
+            "message": "9Router model blocks removed"
+        }))
     }
 }
 
@@ -735,6 +1264,85 @@ fn apply_claude(config: &mut Value, input: &Value) -> Result<(), String> {
             env.insert(key.clone(), json!(value));
         }
     }
+    Ok(())
+}
+
+fn apply_codebuddy(config: &mut Value, input: &Value) -> Result<(), String> {
+    string_field(input, "baseUrl")?;
+    let requested = input
+        .get("models")
+        .and_then(Value::as_array)
+        .filter(|models| !models.is_empty())
+        .ok_or_else(|| "models are required".to_string())?;
+    let prior_models: Map<String, Value> = config
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| Some((model.get("id")?.as_str()?.to_string(), model.clone())))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let models = requested
+        .iter()
+        .filter_map(|requested| {
+            if let Some(entry) = requested.as_object() {
+                let id = entry.get("id")?.as_str()?;
+                if !seen.insert(id.to_string()) {
+                    return None;
+                }
+                let mut entry = entry.clone();
+                entry.insert("isDefault".into(), json!(seen.len() == 1));
+                return Some(Value::Object(entry));
+            }
+            let id = requested.as_str()?.trim();
+            if id.is_empty() || !seen.insert(id.to_string()) {
+                return None;
+            }
+            let prior = prior_models.get(id).and_then(Value::as_object);
+            let provider = id.split_once('/').map(|(provider, _)| provider).unwrap_or(id);
+            let model_id = id.split_once('/').map(|(_, model)| model).unwrap_or(id);
+            let registry_model = crate::services::gateway::providers::find(provider)
+                .and_then(|provider| {
+                    crate::services::gateway::providers::models(provider)
+                        .iter()
+                        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
+                });
+            let context_window = prior
+                .and_then(|model| model.get("contextWindow"))
+                .and_then(|context| context.get("defaultLength"))
+                .or_else(|| prior.and_then(|model| model.get("maxInputTokens")))
+                .or_else(|| registry_model.and_then(|model| model.get("contextLength")))
+                .and_then(Value::as_u64)
+                .filter(|value| *value > 0)
+                .unwrap_or(176_000);
+            let output_window = prior
+                .and_then(|model| model.get("maxOutputTokens"))
+                .or_else(|| registry_model.and_then(|model| model.get("maxOutputTokens")))
+                .and_then(Value::as_u64)
+                .filter(|value| *value > 0)
+                .unwrap_or(24_000);
+            Some(json!({
+                "id": id,
+                "name": prior.and_then(|model| model.get("name")).and_then(Value::as_str)
+                    .or_else(|| registry_model.and_then(|model| model.get("name")).and_then(Value::as_str))
+                    .unwrap_or(id),
+                "credits": prior.and_then(|model| model.get("credits")).and_then(Value::as_str).unwrap_or("unknown"),
+                "maxInputTokens": context_window,
+                "maxOutputTokens": output_window,
+                "supportsToolCall": prior.and_then(|model| model.get("supportsToolCall")).and_then(Value::as_bool).unwrap_or(true),
+                "supportsImages": prior.and_then(|model| model.get("supportsImages")).and_then(Value::as_bool).unwrap_or(false),
+                "supportsReasoning": prior.and_then(|model| model.get("supportsReasoning")).and_then(Value::as_bool).unwrap_or(false),
+                "isDefault": seen.len() == 1
+            }))
+        })
+        .collect::<Vec<_>>();
+    if models.is_empty() {
+        return Err("models are required".into());
+    }
+    config
+        .as_object_mut()
+        .expect("validated JSON object")
+        .insert("models".into(), Value::Array(models));
     Ok(())
 }
 
@@ -1235,9 +1843,35 @@ fn toml_summary(tool: &str, raw: &str) -> Value {
             },
             "agents": { "default_subagent_model": toml_value(raw, "agents", "default_subagent_model") }
         })
+    } else if tool == "grok-build" {
+        json!({
+            "models": { "default": toml_value(raw, "models", "default") },
+            "model": {
+                "model": toml_value(raw, "model.9router", "model"),
+                "base_url": toml_value(raw, "model.9router", "base_url"),
+                "name": toml_value(raw, "model.9router", "name")
+            }
+        })
+    } else if tool == "jcode" {
+        json!({
+            "providers": {
+                "9router": {
+                    "base_url": toml_value(raw, "providers.9router", "base_url"),
+                    "default_model": toml_value(raw, "providers.9router", "default_model"),
+                    "env_file": toml_value(raw, "providers.9router", "env_file")
+                }
+            }
+        })
     } else {
         json!({ "openai": { "base_url": toml_value(raw, "openai", "base_url"), "model": toml_value(raw, "openai", "model") } })
     }
+}
+
+fn omp_summary(raw: &str) -> Value {
+    json!({
+        "yaml": redact_omp_api_key(raw),
+        "has9Router": omp_has_install(raw)
+    })
 }
 
 fn patch_codex_toml(raw: &str, input: &Value) -> Result<(String, String), String> {
@@ -1411,6 +2045,210 @@ fn toml_string(value: &str) -> String {
     )
 }
 
+fn context_window_for_model(model: &str) -> Option<u64> {
+    let (provider_name, model_id) = model.split_once('/').unwrap_or((model, model));
+    let provider = crate::services::gateway::providers::find(provider_name)?;
+    crate::services::gateway::providers::models(provider)
+        .iter()
+        .find(|candidate| candidate.get("id").and_then(Value::as_str) == Some(model_id))?
+        .get("contextLength")
+        .and_then(Value::as_u64)
+}
+
+fn apply_grok_build_config(raw: &str, base_url: &str, api_key: &str, model: &str, context_window: u64) -> String {
+    let marker = raw
+        .lines()
+        .any(|line| line.trim_start().starts_with("# 9router-prev-default ="));
+    let mut output = raw.to_string();
+    if !marker
+        && let Some(previous) = toml_value(raw, "models", "default")
+        && previous != "9router"
+    {
+        output = format!("# 9router-prev-default = {}\n{}", toml_string(&previous), output);
+    }
+    output = remove_toml_section(&output, "model.9router");
+    let block = format!(
+        "[model.9router]\nmodel = {}\nbase_url = {}\nname = \"9Router\"\ndescription = \"Routed via 9Router gateway\"\napi_backend = \"chat_completions\"\napi_key = {}\ncontext_window = {context_window}\n",
+        toml_string(model),
+        toml_string(base_url),
+        toml_string(api_key),
+    );
+    output = format!("{}\n{block}", output.trim_end());
+    output = patch_toml_key(&output, "models", "default", &toml_string("9router"));
+    output
+}
+
+fn reset_grok_build_config(raw: &str) -> String {
+    let mut previous = "grok-build".to_string();
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        if let Some(value) = line.trim().strip_prefix("# 9router-prev-default =") {
+            previous = value.trim().trim_matches('"').to_string();
+        } else {
+            lines.push(line);
+        }
+    }
+    let mut output = lines.join("\n");
+    if toml_value(&output, "models", "default").as_deref() == Some("9router") {
+        output = patch_toml_key(&output, "models", "default", &toml_string(&previous));
+    }
+    output = remove_toml_section(&output, "model.9router");
+    while output.contains("\n\n\n") {
+        output = output.replace("\n\n\n", "\n\n");
+    }
+    output
+}
+
+fn with_jcode_provider(raw: &str, base_url: &str, model: &str) -> String {
+    let cleaned = remove_jcode_provider(raw);
+    let cleaned = cleaned.trim_end();
+    let block = format!(
+        "[providers.9router]\ntype = \"openai-compatible\"\nbase_url = {}\nauth = \"bearer\"\napi_key_env = \"JCODE_9ROUTER_API_KEY\"\nenv_file = \"provider-9router.env\"\ndefault_model = {}\nrequires_api_key = true\n",
+        toml_string(base_url),
+        toml_string(model)
+    );
+    if cleaned.is_empty() {
+        block
+    } else {
+        format!("{cleaned}\n\n{block}")
+    }
+}
+
+fn remove_jcode_provider(raw: &str) -> String {
+    let lines: Vec<_> = raw.lines().collect();
+    let Some(start) = lines.iter().position(|line| line.trim() == "[providers.9router]") else {
+        return raw.to_string();
+    };
+    let end = (start + 1..lines.len())
+        .find(|index| lines[*index].trim_start().starts_with('['))
+        .unwrap_or(lines.len());
+    lines[..start]
+        .iter()
+        .chain(lines[end..].iter())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn parse_jcode_env(raw: &str) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let value = value.trim().trim_matches('"').trim_matches('\'').to_string();
+        if let Some((_, previous)) = env.iter_mut().find(|(existing, _)| existing == key) {
+            *previous = value;
+        } else {
+            env.push((key.to_string(), value));
+        }
+    }
+    env
+}
+
+fn serialise_jcode_env(env: &[(String, String)]) -> String {
+    let entries = env
+        .iter()
+        .map(|(key, value)| format!("{key}=\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("# jcode provider environment variables\n{entries}\n")
+}
+
+fn upsert_jcode_env(raw: &str, api_key: &str) -> String {
+    let mut env = parse_jcode_env(raw);
+    if let Some((_, value)) = env.iter_mut().find(|(key, _)| key == "JCODE_9ROUTER_API_KEY") {
+        *value = api_key.to_string();
+    } else {
+        env.push(("JCODE_9ROUTER_API_KEY".into(), api_key.to_string()));
+    }
+    serialise_jcode_env(&env)
+}
+
+fn remove_jcode_env(raw: &str) -> String {
+    let mut env = parse_jcode_env(raw);
+    env.retain(|(key, _)| key != "JCODE_9ROUTER_API_KEY");
+    serialise_jcode_env(&env)
+}
+
+fn with_omp_provider(raw: &str, base_url: &str, api_key: &str) -> String {
+    let cleaned = remove_omp_provider(raw);
+    let block = format!(
+        "  9router:\n    baseUrl: {}\n    apiKey: {}\n    api: openai-completions\n    authHeader: true\n    disableStrictTools: true\n    discovery:\n      type: proxy",
+        yaml_quote(base_url),
+        yaml_quote(api_key)
+    );
+    if !cleaned.trim().is_empty() {
+        let mut lines: Vec<String> = cleaned.lines().map(str::to_string).collect();
+        if let Some(index) = lines.iter().position(|line| line.trim_start() == "providers:") {
+            lines.insert(index + 1, block);
+            return format!("{}\n", lines.join("\n"));
+        }
+        return format!("{}\n\nproviders:\n{block}\n", cleaned.trim_end());
+    }
+    format!("providers:\n{block}\n")
+}
+
+fn remove_omp_provider(raw: &str) -> String {
+    let lines: Vec<_> = raw.lines().collect();
+    let mut kept = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let depth = line.len() - line.trim_start().len();
+        let is_provider = line
+            .trim()
+            .strip_prefix("9router:")
+            .is_some_and(|tail| tail.trim().is_empty());
+        if !is_provider {
+            kept.push(line);
+            index += 1;
+            continue;
+        }
+        index += 1;
+        while index < lines.len() {
+            let next = lines[index];
+            let next_depth = next.len() - next.trim_start().len();
+            if !next.trim().is_empty() && next_depth <= depth {
+                break;
+            }
+            index += 1;
+        }
+    }
+    kept.join("\n")
+}
+
+fn omp_has_install(yaml: &str) -> bool {
+    yaml.contains("localhost:20128")
+        || yaml
+            .lines()
+            .any(|line| line.trim() == "9router:" || line.trim() == "9router: #")
+}
+
+fn redact_omp_api_key(yaml: &str) -> String {
+    yaml.lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("apiKey:") {
+                let indent = &line[..line.len() - trimmed.len()];
+                format!("{indent}apiKey: <redacted>")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + if yaml.ends_with('\n') { "\n" } else { "" }
+}
+
 fn upsert_hermes_model(raw: &str, model: &str, base_url: &str) -> String {
     let block = format!(
         "model:\n  default: {}\n  provider: \"custom\"\n  base_url: {}\n  api_key: ${{OPENAI_API_KEY}}\n",
@@ -1500,6 +2338,73 @@ fn valid_hermes_role(role: &str) -> bool {
     !role.is_empty() && role.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+fn truthy(value: &Value) -> bool {
+    value.as_bool() == Some(true) || value.as_str().is_some_and(|value| matches!(value, "true" | "1"))
+}
+
+fn valid_hermes_model(model: &str) -> bool {
+    !model.trim().is_empty() && !model.contains(['\r', '\n', '"'])
+}
+
+fn hermes_selections(input: &Value) -> Result<Vec<(String, String)>, String> {
+    let selections = input
+        .get("selections")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|selection| {
+            let role = selection.get("role").and_then(Value::as_str)?.trim();
+            let model = selection.get("model").and_then(Value::as_str)?.trim();
+            (!role.is_empty() && !model.is_empty()).then(|| (role.to_string(), model.to_string()))
+        })
+        .collect::<Vec<_>>();
+    if !selections.is_empty() {
+        return Ok(selections);
+    }
+    match input.get("model").and_then(Value::as_str).map(str::trim) {
+        Some(model) if !model.is_empty() => Ok(vec![("default".into(), model.to_string())]),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn valid_codex_profile_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name != "config"
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn codex_profile_name_from_file(filename: &str) -> Option<&str> {
+    if filename == "config.toml" {
+        return None;
+    }
+    filename.strip_suffix(".config.toml").filter(|name| !name.is_empty())
+}
+
+fn valid_codex_model(model: &str) -> bool {
+    !model.trim().is_empty() && model.len() <= 256 && !model.contains(['\r', '\n', '"'])
+}
+
+fn codex_profile_model(raw: &str) -> String {
+    raw.lines()
+        .find_map(|line| {
+            let (key, value) = line.trim().split_once('=')?;
+            if key.trim() != "model" {
+                return None;
+            }
+            let value = value.trim();
+            let quote = value.chars().next()?;
+            if !matches!(quote, '"' | '\'') || !value.ends_with(quote) || value.len() < 2 {
+                return None;
+            }
+            let model = &value[1..value.len() - 1];
+            (!model.is_empty()).then(|| model.to_string())
+        })
+        .unwrap_or_default()
+}
+
 fn remove_hermes_model(raw: &str) -> String {
     let model = raw.lines().collect::<Vec<_>>();
     let Some(start) = model.iter().position(|line| line.starts_with("model:")) else {
@@ -1528,52 +2433,57 @@ fn remove_hermes_custom_blocks(raw: &str) -> String {
         updated = remove_yaml_block(&updated, "delegation");
     }
     let lines: Vec<_> = updated.lines().collect();
-    let Some(start) = lines.iter().position(|line| line.trim() == "auxiliary:") else {
-        return updated;
-    };
-    let end = (start + 1..lines.len())
-        .find(|index| is_yaml_top_level(lines[*index]))
-        .unwrap_or(lines.len());
-    let mut kept = Vec::new();
-    let mut index = start + 1;
-    while index < end {
-        if is_yaml_role_start(lines[index]) {
-            let role_end = (index + 1..end)
-                .find(|next| is_yaml_role_start(lines[*next]))
-                .unwrap_or(end);
-            if !lines[index + 1..role_end]
-                .iter()
-                .any(|line| line.trim() == "provider: \"custom\"")
-            {
-                kept.extend_from_slice(&lines[index..role_end]);
+    if let Some(start) = lines.iter().position(|line| line.trim() == "auxiliary:") {
+        let end = (start + 1..lines.len())
+            .find(|index| is_yaml_top_level(lines[*index]))
+            .unwrap_or(lines.len());
+        let mut kept = Vec::new();
+        let mut index = start + 1;
+        while index < end {
+            if is_yaml_role_start(lines[index]) {
+                let role_end = (index + 1..end)
+                    .find(|next| is_yaml_role_start(lines[*next]))
+                    .unwrap_or(end);
+                if !lines[index + 1..role_end]
+                    .iter()
+                    .any(|line| line.trim() == "provider: \"custom\"")
+                {
+                    kept.extend_from_slice(&lines[index..role_end]);
+                }
+                index = role_end;
+            } else {
+                kept.push(lines[index]);
+                index += 1;
             }
-            index = role_end;
+        }
+
+        if kept.iter().all(|line| line.trim().is_empty()) {
+            let mut result = lines[..start].join("\n");
+            if end < lines.len() {
+                if !result.is_empty() {
+                    result.push('\n');
+                }
+                result.push_str(&lines[end..].join("\n"));
+            }
+            updated = result;
         } else {
-            kept.push(lines[index]);
-            index += 1;
-        }
-    }
-    if kept.iter().all(|line| line.trim().is_empty()) {
-        let mut result = lines[..start].join("\n");
-        if end < lines.len() {
-            if !result.is_empty() {
+            let mut result = lines[..=start].join("\n");
+            result.push('\n');
+            result.push_str(&kept.join("\n"));
+            if end < lines.len() {
                 result.push('\n');
+                result.push_str(&lines[end..].join("\n"));
             }
-            result.push_str(&lines[end..].join("\n"));
+            updated = result;
         }
-        return result;
     }
-    let mut result = lines[..=start].join("\n");
-    result.push('\n');
-    result.push_str(&kept.join("\n"));
-    if end < lines.len() {
-        result.push('\n');
-        result.push_str(&lines[end..].join("\n"));
+    if is_hermes_9router_stt(&yaml_stt(&updated)) {
+        updated = remove_hermes_stt(&updated);
     }
-    if raw.ends_with('\n') && !result.ends_with('\n') {
-        result.push('\n');
+    if raw.ends_with('\n') && !updated.ends_with('\n') {
+        updated.push('\n');
     }
-    result
+    updated
 }
 
 fn block_has_custom_provider(raw: &str, key: &str) -> bool {
@@ -1655,6 +2565,201 @@ fn upsert_env(raw: &str, key: &str, value: &str) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
+fn yaml_stt(yaml: &str) -> Value {
+    let lines: Vec<_> = yaml.lines().collect();
+    let Some(start) = lines.iter().position(|line| line.starts_with("stt:")) else {
+        return Value::Null;
+    };
+    let end = (start + 1..lines.len())
+        .find(|index| is_yaml_top_level(lines[*index]))
+        .unwrap_or(lines.len());
+    let block = &lines[start + 1..end];
+    let mut direct = Map::new();
+    let mut openai = Map::new();
+    let mut in_openai = false;
+    for line in block {
+        if let Some(rest) = line.strip_prefix("  ")
+            && !rest.starts_with([' ', '\t'])
+            && let Some((key, value)) = rest.split_once(':')
+        {
+            in_openai = key == "openai" && value.trim().is_empty();
+            if !value.trim().is_empty() {
+                direct.insert(key.to_string(), json!(yaml_scalar(value)));
+            }
+        } else if in_openai
+            && let Some(rest) = line.strip_prefix("    ")
+            && let Some((key, value)) = rest.split_once(':')
+            && !value.trim().is_empty()
+        {
+            openai.insert(key.to_string(), json!(yaml_scalar(value)));
+        }
+    }
+    json!({
+        "enabled": direct.get("enabled").cloned().unwrap_or(Value::Null),
+        "provider": direct.get("provider").cloned().unwrap_or(Value::Null),
+        "model": openai.get("model").cloned().unwrap_or(Value::Null),
+        "base_url": openai.get("base_url").cloned().unwrap_or(Value::Null),
+        "api_key": openai.get("api_key").cloned().unwrap_or(Value::Null)
+    })
+}
+
+fn yaml_scalar(value: &str) -> String {
+    value.trim().trim_matches('"').trim_matches('\'').to_string()
+}
+
+fn is_hermes_9router_stt(stt: &Value) -> bool {
+    stt.get("provider").and_then(Value::as_str) == Some("openai")
+        && stt
+            .get("base_url")
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.is_empty())
+        && stt.get("api_key").and_then(Value::as_str) == Some("${OPENAI_API_KEY}")
+}
+
+fn upsert_hermes_stt(raw: &str, model: &str, base_url: &str) -> String {
+    let lines: Vec<_> = raw.lines().collect();
+    let start = lines.iter().position(|line| line.starts_with("stt:"));
+    let Some(start) = start else {
+        let prefix = if raw.is_empty() || raw.ends_with('\n') {
+            raw.to_string()
+        } else {
+            format!("{raw}\n")
+        };
+        return format!(
+            "{prefix}stt:\n  enabled: true\n  provider: \"openai\"\n  openai:\n    model: {}\n    base_url: {}\n    api_key: ${{OPENAI_API_KEY}}\n",
+            yaml_quote(model),
+            yaml_quote(base_url)
+        );
+    };
+    let end = (start + 1..lines.len())
+        .find(|index| is_yaml_top_level(lines[*index]))
+        .unwrap_or(lines.len());
+    let mut block = lines[start + 1..end]
+        .iter()
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>();
+    set_yaml_direct_field(&mut block, "enabled", "true");
+    set_yaml_direct_field(&mut block, "provider", "\"openai\"");
+    let openai = block.iter().position(|line| line.trim() == "openai:");
+    let openai_start = match openai {
+        Some(index) => index,
+        None => {
+            block.push("  openai:".to_string());
+            block.len() - 1
+        }
+    };
+    let openai_end = (openai_start + 1..block.len())
+        .find(|index| block[*index].starts_with("  ") && !block[*index].starts_with("    "))
+        .unwrap_or(block.len());
+    set_yaml_nested_field(&mut block, openai_start + 1, openai_end, "model", &yaml_quote(model));
+    let openai_end = (openai_start + 1..block.len())
+        .find(|index| block[*index].starts_with("  ") && !block[*index].starts_with("    "))
+        .unwrap_or(block.len());
+    set_yaml_nested_field(
+        &mut block,
+        openai_start + 1,
+        openai_end,
+        "base_url",
+        &yaml_quote(base_url),
+    );
+    let openai_end = (openai_start + 1..block.len())
+        .find(|index| block[*index].starts_with("  ") && !block[*index].starts_with("    "))
+        .unwrap_or(block.len());
+    set_yaml_nested_field(&mut block, openai_start + 1, openai_end, "api_key", "${OPENAI_API_KEY}");
+
+    let mut updated = lines[..=start].join("\n");
+    if !block.is_empty() {
+        updated.push('\n');
+        updated.push_str(&block.join("\n"));
+    }
+    if end < lines.len() {
+        updated.push('\n');
+        updated.push_str(&lines[end..].join("\n"));
+    }
+    if raw.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated
+}
+
+fn set_yaml_direct_field(lines: &mut Vec<String>, key: &str, value: &str) {
+    let prefix = format!("  {key}:");
+    if let Some(line) = lines.iter_mut().find(|line| line.starts_with(&prefix)) {
+        *line = format!("  {key}: {value}");
+    } else {
+        let index = lines
+            .iter()
+            .position(|line| line.starts_with("  ") && !line.starts_with("    "))
+            .unwrap_or(lines.len());
+        lines.insert(index, format!("  {key}: {value}"));
+    }
+}
+
+fn set_yaml_nested_field(lines: &mut Vec<String>, start: usize, end: usize, key: &str, value: &str) {
+    let prefix = format!("    {key}:");
+    if let Some(line) = lines[start..end].iter_mut().find(|line| line.starts_with(&prefix)) {
+        *line = format!("    {key}: {value}");
+    } else {
+        lines.insert(end, format!("    {key}: {value}"));
+    }
+}
+
+fn yaml_quote(value: &str) -> String {
+    format!(
+        "\"{}\"",
+        value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+    )
+}
+
+fn remove_hermes_stt(raw: &str) -> String {
+    let lines: Vec<_> = raw.lines().collect();
+    let Some(start) = lines.iter().position(|line| line.starts_with("stt:")) else {
+        return raw.to_string();
+    };
+    let end = (start + 1..lines.len())
+        .find(|index| is_yaml_top_level(lines[*index]))
+        .unwrap_or(lines.len());
+    let mut kept = Vec::new();
+    let mut index = start + 1;
+    while index < end {
+        let line = lines[index];
+        if line.starts_with("  enabled:") && yaml_scalar(line.split_once(':').map_or("", |(_, value)| value)) == "true"
+            || line.starts_with("  provider:")
+                && yaml_scalar(line.split_once(':').map_or("", |(_, value)| value)) == "openai"
+        {
+            index += 1;
+            continue;
+        }
+        if line.trim() == "openai:" {
+            let sub_end = (index + 1..end)
+                .find(|next| lines[*next].starts_with("  ") && !lines[*next].starts_with("    "))
+                .unwrap_or(end);
+            for nested in &lines[index + 1..sub_end] {
+                let key = nested.trim_start().split_once(':').map(|(key, _)| key).unwrap_or("");
+                if !matches!(key, "model" | "base_url" | "api_key") {
+                    kept.push(*nested);
+                }
+            }
+            index = sub_end;
+            continue;
+        }
+        kept.push(line);
+        index += 1;
+    }
+
+    let mut output = lines[..start].to_vec();
+    if kept.iter().any(|line| !line.trim().is_empty()) {
+        output.push(lines[start]);
+        output.extend(kept);
+    }
+    output.extend_from_slice(&lines[end..]);
+    let mut result = output.join("\n");
+    if raw.ends_with('\n') && !result.is_empty() {
+        result.push('\n');
+    }
+    result
+}
+
 fn hermes_settings(config: &Value) -> Value {
     config.clone()
 }
@@ -1663,7 +2768,8 @@ fn hermes_summary(yaml: &str) -> Value {
     json!({
         "model": yaml_value(yaml, "model"),
         "delegation": yaml_value(yaml, "delegation"),
-        "auxiliary": yaml_auxiliary(yaml)
+        "auxiliary": yaml_auxiliary(yaml),
+        "stt": yaml_stt(yaml)
     })
 }
 
@@ -1760,10 +2866,20 @@ fn stored_base_url(tool: &str, config: &Value) -> Option<String> {
         "pi" => "/providers/9router/baseUrl",
         "smelt" => "/baseUrl",
         "codex" => "/model_providers/9router/base_url",
+        "grok-build" => "/model/base_url",
+        "jcode" => "/providers/9router/base_url",
         "codewhale" | "forge" => "/openai/base_url",
+        "omp" => "",
         _ => "",
     };
     if pointer.is_empty() {
+        if tool == "omp" {
+            return config
+                .get("has9Router")
+                .and_then(Value::as_bool)
+                .filter(|configured| *configured)
+                .map(|_| "9router".to_string());
+        }
         if tool == "hermes" {
             return hermes_settings(config)
                 .pointer("/model/base_url")
@@ -1833,6 +2949,34 @@ fn model_ids(input: &Value) -> Result<Vec<String>, String> {
     } else {
         Ok(models)
     }
+}
+
+fn safe_absolute_path(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+    {
+        return Err("Unsafe CLI config path".into());
+    }
+    let mut current = PathBuf::from(std::path::MAIN_SEPARATOR.to_string());
+    let parts: Vec<_> = path.components().collect();
+    for (index, part) in parts.iter().enumerate() {
+        let Component::Normal(name) = part else { continue };
+        current.push(name);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err("CLI config path contains a symbolic link".into());
+            }
+            Ok(metadata) if index + 1 < parts.len() && !metadata.is_dir() => {
+                return Err("CLI config parent is not a directory".into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("CLI config path cannot be inspected".into()),
+        }
+    }
+    Ok(current)
 }
 
 fn string_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -1990,6 +3134,7 @@ fn display_name(tool: &str) -> &'static str {
     match tool {
         "claude" => "Claude Code",
         "cline" => "Cline",
+        "codebuddy" => "CodeBuddy",
         "codex" => "Codex",
         "codewhale" => "CodeWhale",
         "copilot" => "GitHub Copilot",
@@ -1997,12 +3142,34 @@ fn display_name(tool: &str) -> &'static str {
         "deepseek-tui" => "DeepSeek TUI",
         "droid" => "Droid",
         "forge" => "ForgeCode",
+        "grok-build" => "Grok Build",
         "hermes" => "Hermes",
+        "jcode" => "jcode",
         "kilo" => "Kilo Code",
+        "omp" => "Oh My Pi",
         "openclaw" => "OpenClaw",
         "opencode" => "OpenCode",
         "pi" => "Pi",
         "smelt" => "Smelt",
         _ => "CLI tool",
     }
+}
+
+fn tool_command(tool: &str) -> &str {
+    match tool {
+        "deepseek-tui" => "deepseek",
+        "grok-build" => "grok",
+        "omp" => "omp",
+        _ => tool,
+    }
+}
+
+fn binary_in_path(binary: &str) -> bool {
+    let candidates = if cfg!(windows) {
+        vec![format!("{binary}.exe"), format!("{binary}.cmd"), binary.to_string()]
+    } else {
+        vec![binary.to_string()]
+    };
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .any(|directory| candidates.iter().any(|name| directory.join(name).is_file()))
 }
