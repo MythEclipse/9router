@@ -454,10 +454,14 @@ async function writeErrorDumpToDisk(
 
 		const maxFiles = Math.max(10, Number(process.env.ERROR_PAYLOAD_MAX_FILES) || DEFAULT_MAX_FILES)
 		try {
-			const files = (await fsp.readdir(targetDir)).filter((f) => f.endsWith(".json")).sort()
+			const files = (await fsp.readdir(/*turbopackIgnore: true*/ targetDir))
+				.filter((f) => f.endsWith(".json"))
+				.sort()
 			if (files.length > maxFiles) {
 				const toDelete = files.slice(0, files.length - maxFiles)
-				await Promise.allSettled(toDelete.map((oldFile) => fsp.unlink(path.join(targetDir, oldFile))))
+				await Promise.allSettled(
+					toDelete.map((oldFile) => fsp.unlink(path.join(/*turbopackIgnore: true*/ targetDir, oldFile))),
+				)
 			}
 		} catch {
 			// Best-effort pruning

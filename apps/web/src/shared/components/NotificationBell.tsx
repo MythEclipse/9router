@@ -1,13 +1,15 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSessionStore } from "@/store/sessionStore"
 import { useTaskStore } from "@/store/taskStore"
 import BellMenu from "./BellMenu.tsx"
-import ChangelogModal from "./ChangelogModal.tsx"
 import Icon from "./Icon"
 import NotifToast, { mergeLiveTasks } from "./NotifToast.tsx"
+
+const ChangelogModal = dynamic(() => import("./ChangelogModal.tsx"))
 
 const POLL_MS = 60000
 
@@ -352,7 +354,7 @@ export default function NotificationBell() {
 				)}
 			</BellMenu>
 
-			<ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
+			{changelogOpen && <ChangelogModal isOpen onClose={() => setChangelogOpen(false)} />}
 		</div>
 	)
 }

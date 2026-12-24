@@ -1,12 +1,14 @@
 "use client"
 
 import { Star } from "lucide-react"
+import dynamic from "next/dynamic"
 import Image from "next/image"
 import { useState, useSyncExternalStore } from "react"
 import { GITHUB_CONFIG } from "@/shared/constants/config"
 import Button from "./Button.tsx"
-import ChangelogModal from "./ChangelogModal.tsx"
 import Modal from "./Modal.tsx"
+
+const ChangelogModal = dynamic(() => import("./ChangelogModal.tsx"))
 
 // Post-login welcome dialog.
 //
@@ -149,7 +151,7 @@ export default function WelcomeModal() {
 					</a>
 				</div>
 			</Modal>
-			<ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
+			{changelogOpen && <ChangelogModal isOpen onClose={() => setChangelogOpen(false)} />}
 		</>
 	)
 }

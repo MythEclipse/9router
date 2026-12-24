@@ -1,11 +1,13 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { useEffect, useRef, useState } from "react"
 import { useSessionStore } from "@/store/sessionStore"
-import ChangelogModal from "./ChangelogModal.tsx"
 import Icon from "./Icon"
 import { ConfirmModal } from "./Modal.tsx"
 import ThemeModal from "./ThemeModal.tsx"
+
+const ChangelogModal = dynamic(() => import("./ChangelogModal.tsx"))
 
 interface MenuItemProps {
 	icon: string
@@ -129,7 +131,7 @@ export default function HeaderMenu({ onLogout }: HeaderMenuProps) {
 				)}
 			</div>
 
-			<ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
+			{changelogOpen && <ChangelogModal isOpen onClose={() => setChangelogOpen(false)} />}
 			<ThemeModal isOpen={themeModalOpen} onClose={() => setThemeModalOpen(false)} />
 			<ConfirmModal
 				isOpen={shutdownOpen}
