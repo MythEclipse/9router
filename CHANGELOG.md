@@ -3,7 +3,7 @@
 ## Chores
 - **Tooling**: exclude `.github/**` from `vp check` formatting
 
-  The ops-template GitHub workflow and Dependabot YAML files use their own style; ignoring `.github/**` in `fmt.ignorePatterns` keeps `npm run check` green without reformatting those synced files.
+  The ops-template GitHub workflow and Dependabot YAML files use their own style (`vp check` flagged `.github/dependabot.yml`, `.github/workflows/codeql.yml` and `.github/workflows/dependabot-auto-merge.yml`); adding `.github/**` to `fmt.ignorePatterns` in `vite.config.ts` keeps `npm run check` green without reformatting those synced files. Verified: `npm run check` (26 files formatted, 17 lint/type checked), `npm run build`, cargo fmt/clippy/tests.
 
 # v37.13.0 (2026-12-24) · 1 commit
 
