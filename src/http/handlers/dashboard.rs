@@ -77,3 +77,50 @@ pub async fn settings_page() -> laravel::Result<Page> {
     }
     Ok(inertia::render("Settings", props! { settings }))
 }
+
+macro_rules! resource_page {
+    ($($name:ident => ($title:expr, $endpoint:expr)),* $(,)?) => {
+        $(
+            pub async fn $name() -> Page {
+                inertia::render(
+                    "Resource",
+                    props! { title => $title, endpoint => $endpoint },
+                )
+            }
+        )*
+    };
+}
+
+resource_page!(
+    analytics_page => ("Analytics", "/api/usage/stats"),
+    logs_page => ("Logs", "/api/usage/logs"),
+    errors_page => ("Errors", "/api/usage/errors"),
+    security_page => ("Security", "/api/security/events"),
+    access_events_page => ("Access Events", "/api/access-events"),
+    endpoints_page => ("Endpoints", "/api/v1"),
+    cli_tools_page => ("CLI Tools", "/api/cli-tools"),
+    translator_page => ("Translator", "/api/translator/status"),
+    media_providers_page => ("Media Providers", "/api/media-providers"),
+    plugins_page => ("Plugins", "/api/plugins"),
+    mcp_page => ("MCP", "/api/mcp"),
+    memory_page => ("Memory", "/api/memory"),
+    oauth_page => ("OAuth", "/api/providers/client"),
+    notifications_page => ("Notifications", "/api/notifications"),
+    cloud_page => ("Cloud", "/api/cloud/status"),
+    tunnel_page => ("Tunnel", "/api/tunnel/status"),
+    headroom_page => ("Headroom", "/api/headroom"),
+    pxpipe_page => ("Pxpipe", "/api/pxpipe"),
+    models_page => ("Models", "/api/models/info"),
+    pricing_page => ("Pricing", "/api/pricing"),
+    proxy_pools_page => ("Proxy Pools", "/api/proxy-pools"),
+    provider_nodes_page => ("Provider Nodes", "/api/provider-nodes"),
+    dashboard_jobs_page => ("Dashboard Jobs", "/api/dashboard-jobs"),
+    queue_page => ("Queue", "/api/queue"),
+    backup_page => ("Backup", "/api/backup"),
+    diagnostics_page => ("Diagnostics", "/api/usage/latency"),
+    tray_page => ("Tray", "/api/config/tray"),
+    mitm_page => ("MITM", "/api/config/mitm"),
+    skills_page => ("Skills", "/api/config/skills"),
+    settings_history_page => ("Settings History", "/api/settings/history"),
+    tags_page => ("Tags", "/api/tags"),
+);

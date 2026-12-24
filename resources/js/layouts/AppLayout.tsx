@@ -4,10 +4,41 @@ import { type ReactNode, useEffect, useState } from 'react';
 const nav = [
     { href: '/', label: 'Dashboard' },
     { href: '/providers', label: 'Providers' },
+    { href: '/provider-nodes', label: 'Provider Nodes' },
+    { href: '/proxy-pools', label: 'Proxy Pools' },
     { href: '/combos', label: 'Combos' },
+    { href: '/models', label: 'Models' },
+    { href: '/pricing', label: 'Pricing' },
     { href: '/keys', label: 'API Keys' },
     { href: '/usage', label: 'Usage' },
+    { href: '/analytics', label: 'Analytics' },
+    { href: '/logs', label: 'Logs' },
+    { href: '/errors', label: 'Errors' },
+    { href: '/endpoints', label: 'Endpoints' },
+    { href: '/security', label: 'Security' },
+    { href: '/access-events', label: 'Access Events' },
+    { href: '/notifications', label: 'Notifications' },
+    { href: '/tags', label: 'Tags' },
+    { href: '/cli-tools', label: 'CLI Tools' },
+    { href: '/translator', label: 'Translator' },
+    { href: '/media-providers', label: 'Media Providers' },
+    { href: '/plugins', label: 'Plugins' },
+    { href: '/mcp', label: 'MCP' },
+    { href: '/memory', label: 'Memory' },
+    { href: '/oauth', label: 'OAuth' },
+    { href: '/cloud', label: 'Cloud' },
+    { href: '/tunnel', label: 'Tunnel' },
+    { href: '/headroom', label: 'Headroom' },
+    { href: '/pxpipe', label: 'Pxpipe' },
+    { href: '/tray', label: 'Tray' },
+    { href: '/mitm', label: 'MITM' },
+    { href: '/skills', label: 'Skills' },
+    { href: '/dashboard-jobs', label: 'Dashboard Jobs' },
+    { href: '/queue', label: 'Queue' },
+    { href: '/backup', label: 'Backup' },
+    { href: '/diagnostics', label: 'Diagnostics' },
     { href: '/settings', label: 'Settings' },
+    { href: '/settings/history', label: 'Settings History' },
 ];
 
 export default function AppLayout({ title, children }: { title: string; children: ReactNode }) {
@@ -41,7 +72,7 @@ export default function AppLayout({ title, children }: { title: string; children
             <div className="flex min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
                 <aside className="w-56 shrink-0 border-r border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
                     <div className="mb-6 text-lg font-semibold">9router</div>
-                    <nav className="flex flex-col gap-1">
+                    <nav className="flex max-h-[70vh] flex-col gap-1 overflow-y-auto pr-1">
                         {nav.map((item) => (
                             <Link
                                 key={item.href}
