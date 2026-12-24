@@ -195,9 +195,9 @@ arguments in an interactive terminal open a menu (start foreground/background, c
 MITM cert status, tray status).
 
 Not done: system tray process,
-deploy payload workflow wiring,
-hook-driven semver (`lefthook.yml` removed with the monorepo). (`scripts/bump-version` and
-`proxy:enable`/`proxy:disable`/`proxy:status` CLI commands added.)
+hook-driven semver (`lefthook.yml` removed with the monorepo). (`scripts/bump-version`,
+`proxy:enable`/`proxy:disable`/`proxy:status` CLI commands, and `.github/workflows/deploy.yml`
+for `imrnes` payload build + deploy added.)
 
 ## Phase 8 — Cutover and post-migration cleanup — not started
 

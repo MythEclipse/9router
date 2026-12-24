@@ -80,6 +80,11 @@ chown -R "$SERVICE_USER:$SERVICE_USER" "$RELEASE"
 say "── secrets ──"
 if [ -f "$APP/.env" ]; then
   say "reusing existing $APP/.env (secrets preserved)"
+  grep -q '^SERVER_HOST=' "$APP/.env" || echo "SERVER_HOST=127.0.0.1" >> "$APP/.env"
+  grep -q '^APP_ENV=' "$APP/.env" || echo "APP_ENV=production" >> "$APP/.env"
+  grep -q '^APP_KEY=' "$APP/.env" || echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$APP/.env"
+  grep -q '^DB_CONNECTION=' "$APP/.env" || echo "DB_CONNECTION=sqlite" >> "$APP/.env"
+  grep -q '^DATABASE_URL=' "$APP/.env" || echo "DATABASE_URL=sqlite://$DATA_DIR/9router.sqlite?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000" >> "$APP/.env"
 else
   umask 077
   {
@@ -135,6 +140,12 @@ fi
 # ── migrate ────────────────────────────────────────────────────────────────
 say "── migrate ──"
 ( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" migrate --force ) || fatal "migration failed"
+if [ -d "$DATA_DIR/db" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
+  say "importing legacy Bun data from $DATA_DIR"
+  ( cd "$CURRENT" && set -a && . "$APP/.env" && set +a && "./9router" legacy:import "$DATA_DIR" ) || fatal "legacy import failed"
+  touch "$DATA_DIR/.legacy-imported"
+fi
+chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR"
 
 # ── restart ────────────────────────────────────────────────────────────────
 say "── restart ──"

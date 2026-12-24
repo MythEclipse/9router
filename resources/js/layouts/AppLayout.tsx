@@ -72,8 +72,7 @@ export default function AppLayout({ title, children }: { title: string; children
     useEffect(() => {
         const stored = localStorage.getItem('9router-theme');
         const prefersDark =
-            stored === 'dark' ||
-            (stored === null && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+            stored === 'dark' || (stored === null && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
         setDark(prefersDark);
         document.documentElement.classList.toggle('dark', prefersDark);
 

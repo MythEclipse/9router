@@ -1911,7 +1911,11 @@ mod tests {
             }
         });
         assert_eq!(
-            vertex_url("https://aiplatform.googleapis.com", Some(&global_conn), "gemini-2.5-pro"),
+            vertex_url(
+                "https://aiplatform.googleapis.com",
+                Some(&global_conn),
+                "gemini-2.5-pro"
+            ),
             "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/publishers/google/models/gemini-2.5-pro:generateContent"
         );
 

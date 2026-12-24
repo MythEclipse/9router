@@ -1,0 +1,73 @@
+name: Deploy
+
+on:
+    push:
+        branches: [master]
+    workflow_dispatch:
+
+concurrency:
+    group: deploy-imrnes
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    deploy-imrnes:
+        name: Build and deploy to imrnes
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Build frontend assets
+              run: |
+                  npm ci
+                  npm run build
+
+            - name: Build release binary
+              run: cargo build --release --bin 9router
+
+            - name: Assemble deploy payload
+              run: |
+                  rm -rf payload 9router-payload.tar.gz
+                  mkdir -p payload/resources payload/public payload/database payload/deploy/imrnes
+                  git rev-parse --short HEAD > payload/.deploy-sha
+                  cp target/release/9router payload/9router
+                  chmod +x payload/9router
+                  cp -r resources/views payload/resources/
+                  cp -r public/build payload/public/
+                  [ -f public/favicon.ico ] && cp public/favicon.ico payload/public/ || true
+                  cp -r database/migrations payload/database/
+                  cp deploy/imrnes/9router.service payload/deploy/imrnes/
+                  [ -f CHANGELOG.md ] && cp CHANGELOG.md payload/ || true
+                  tar -czf 9router-payload.tar.gz -C payload .
+
+            - name: Upload and deploy to imrnes
+              env:
+                  IMRNES_SSH_KEY: ${{ secrets.IMRNES_SSH_KEY }}
+                  IMRNES_USER: ${{ secrets.IMRNES_USER }}
+                  IMRNES_HOST: ${{ secrets.IMRNES_HOST }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p ~/.ssh
+                  printf '%s\n' "$IMRNES_SSH_KEY" > ~/.ssh/imrnes_key
+                  chmod 600 ~/.ssh/imrnes_key
+                  ssh-keyscan -H "$IMRNES_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" status
+                  scp -O -i ~/.ssh/imrnes_key 9router-payload.tar.gz "$IMRNES_USER@$IMRNES_HOST:upload/9router-payload.tar.gz"
+                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" deploy
