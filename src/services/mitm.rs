@@ -212,7 +212,8 @@ pub async fn status() -> laravel::Result<Value> {
         "port": state.get("port").and_then(Value::as_u64).unwrap_or(20129),
         "updatedAt": state.get("updatedAt").cloned().unwrap_or(Value::Null),
         "ca": ca,
-        "proxyUrl": "http://127.0.0.1:20129",
+        "proxyUrl": format!("http://127.0.0.1:{}", state.get("port").and_then(Value::as_u64).unwrap_or(20129)),
+        "running": super::mitm_proxy::is_running(),
     }))
 }
 
@@ -228,9 +229,22 @@ pub async fn update(input: &Value) -> laravel::Result<Value> {
         if let Some(port) = input.get("port").and_then(Value::as_u64) {
             map.insert("port".into(), json!(port));
         }
+        if let Some(headers) = input.get("injectHeaders").and_then(Value::as_object) {
+            map.insert("injectHeaders".into(), Value::Object(headers.clone()));
+        }
+        if let Some(accept) = input.get("acceptInvalidUpstreamCerts").and_then(Value::as_bool) {
+            map.insert("acceptInvalidUpstreamCerts".into(), json!(accept));
+        }
         map.insert("updatedAt".into(), json!(now_iso()));
     }
     kv::put("mitmState", "state", &state).await?;
+    let enabled = state.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let port = state.get("port").and_then(Value::as_u64).unwrap_or(20129) as u16;
+    if enabled {
+        super::mitm_proxy::start(port);
+    } else {
+        super::mitm_proxy::stop();
+    }
     status().await
 }
 
