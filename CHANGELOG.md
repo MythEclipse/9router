@@ -1,3 +1,14 @@
+# v37.6.0 (2026-12-24) · 1 commit
+
+## Features
+- **Gateway**: enforce API key limits in authorization
+
+  Keys now enforce expiry, IP whitelist, allowed endpoints, allowed models (wildcards), token and request limits, daily cost limit, and RPM/TPM sliding windows from usage history. Keys with a `systemPrompt` get it injected into chat/messages/responses requests, and daily cost accounting resets by day.
+
+- **Management API**: add usage analytics and provider/proxy extras
+
+  Usage endpoints: stats, chart, forecast, leaderboard, logs/history, errors, latency, model-comparison, pools, providers, sparks, token-savings, api-keys, available-models, ceiling, anomalies, request-logs, request-details. Provider extras: client registry, suggested-models, validate, test, connection models/test/overrides. Provider-node validate; proxy-pool bulk create and test.
+
 # v37.5.0 (2026-12-24) · 1 commit
 
 ## Features
