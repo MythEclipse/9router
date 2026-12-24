@@ -10,7 +10,6 @@ async fn dashboard_resource_pages_render(app: Application) {
         "/plugins",
         "/mcp",
         "/memory",
-        "/oauth",
         "/notifications",
         "/cloud",
         "/tunnel",
@@ -38,5 +37,6 @@ async fn dashboard_resource_pages_render(app: Application) {
     app.get("/security").await.assert_ok().assert_see("Security");
     app.get("/diagnostics").await.assert_ok().assert_see("Diagnostics");
     app.get("/tray").await.assert_ok().assert_see("Tray");
+    app.get("/oauth").await.assert_ok().assert_see("OAuth");
     app.get("/access-events").await.assert_ok().assert_see("AccessEvents");
 }
