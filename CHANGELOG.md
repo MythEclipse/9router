@@ -1,3 +1,10 @@
+# v37.20.0 (2026-12-24) · 1 commit
+
+## Features
+- **Dashboard**: rich Analytics and Errors pages
+
+  `/analytics` renders an `Analytics` Inertia page from a new shared `usage::stats_payload()` (also backing `GET /api/usage/stats`) with totals cards and sortable by-provider / by-model tables including request-share bars. `/errors` renders an `Errors` page listing non-success usage rows (recent 1000) with per-status count chips, text filter and expandable request details. Both leave the generic `Resource` viewer. Files: `src/http/handlers/usage.rs`, `src/http/handlers/dashboard.rs`, `resources/js/pages/Analytics.tsx`, `resources/js/pages/Errors.tsx`, `tests/dashboard_pages.rs`, `docs/migration/STATUS.md`.
+
 # v37.19.0 (2026-12-24) · 1 commit
 
 ## Features
