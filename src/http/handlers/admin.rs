@@ -559,14 +559,18 @@ async fn oauth_refresh(provider: &str, body: &Value) -> laravel::Result<Response
 }
 
 /// `GET /api/oauth/{provider}` — OAuth flow configuration status for a provider.
-pub async fn oauth_status(Params(provider): Params<String>) -> laravel::Result<Json<Value>> {
-    let config = oauth_config(&provider, &json!({}));
-    Ok(Json(json!({
+pub fn oauth_status_for(provider: &str) -> Value {
+    let config = oauth_config(provider, &json!({}));
+    json!({
         "provider": provider,
         "configured": !config.client_id.is_empty(),
-        "clientIdEnv": env_key(&provider, "CLIENT_ID"),
-        "clientSecretEnv": env_key(&provider, "CLIENT_SECRET"),
-        "authorizeUrlEnv": env_key(&provider, "AUTHORIZE_URL"),
-        "tokenUrlEnv": env_key(&provider, "TOKEN_URL"),
-    })))
+        "clientIdEnv": env_key(provider, "CLIENT_ID"),
+        "clientSecretEnv": env_key(provider, "CLIENT_SECRET"),
+        "authorizeUrlEnv": env_key(provider, "AUTHORIZE_URL"),
+        "tokenUrlEnv": env_key(provider, "TOKEN_URL"),
+    })
+}
+
+pub async fn oauth_status(Params(provider): Params<String>) -> laravel::Result<Json<Value>> {
+    Ok(Json(oauth_status_for(&provider)))
 }

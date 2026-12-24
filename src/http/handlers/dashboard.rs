@@ -69,6 +69,28 @@ pub async fn usage_page() -> laravel::Result<Page> {
     Ok(inertia::render("Usage", props! { totals, history }))
 }
 
+pub async fn oauth_page() -> laravel::Result<Page> {
+    let providers: Vec<serde_json::Value> = crate::services::gateway::providers::all()
+        .iter()
+        .map(|entry| {
+            let id = crate::services::gateway::providers::id_of(entry);
+            let mut status = crate::http::handlers::admin::oauth_status_for(id);
+            if let Some(map) = status.as_object_mut() {
+                map.insert(
+                    "name".into(),
+                    serde_json::json!(entry.get("name").and_then(serde_json::Value::as_str).unwrap_or(id)),
+                );
+                map.insert(
+                    "alias".into(),
+                    serde_json::json!(crate::services::gateway::providers::alias_of(entry)),
+                );
+            }
+            status
+        })
+        .collect();
+    Ok(inertia::render("OAuth", props! { providers }))
+}
+
 pub async fn tray_page() -> laravel::Result<Page> {
     let status = crate::services::tray::status();
     Ok(inertia::render("Tray", props! { status }))
@@ -159,7 +181,6 @@ resource_page!(
     plugins_page => ("Plugins", "/api/plugins"),
     mcp_page => ("MCP", "/api/mcp"),
     memory_page => ("Memory", "/api/memory"),
-    oauth_page => ("OAuth", "/api/providers/client"),
     notifications_page => ("Notifications", "/api/notifications"),
     cloud_page => ("Cloud", "/api/cloud/status"),
     tunnel_page => ("Tunnel", "/api/tunnel/status"),
