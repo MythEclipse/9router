@@ -187,6 +187,7 @@ pub fn routes(route: &mut Router) {
         route.post("/notifications", admin::notifications_store);
         route.get("/notifications/alerts", admin::notifications_alerts);
         route.post("/notifications/scan", admin::notifications_scan);
+        route.get("/oauth/{provider}", admin::oauth_status);
         route.post("/oauth/{provider}/{action}", admin::oauth_action);
 
         // CLI tools, cloud, tunnel, generic config groups, memory, translator, media, jobs.

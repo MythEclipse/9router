@@ -107,9 +107,14 @@ per 15 min per IP), cli-tools list/configure/config snippets, cloud status/sync,
 status/start/stop, headroom/pxpipe/plugins/mcp config groups, memory CRUD, translator status/test,
 media-providers list/update, dashboard-jobs list/create, queue status.
 
-Not done: interactive OAuth flows (authorize/callback/exchange/poll), proxy pool test on upstream
-providers, cli-tools writing to real home-dir config files, cloud sync to an actual remote,
-tunnel process control (state only), legacy import verification against real `DATA_DIR`.
+Added: interactive OAuth flow endpoints (`GET /api/oauth/{provider}` status, POST
+`authorize`/`start`/`login` with state + authorize URL, `callback`/`exchange` token exchange and
+connection creation, `poll`/`status`, `refresh`); client credentials from env
+`<PROVIDER>_OAUTH_CLIENT_ID/SECRET/AUTHORIZE_URL/TOKEN_URL` or request body.
+
+Not done: proxy pool test on upstream providers, cli-tools writing to real home-dir config files,
+cloud sync to an actual remote, tunnel process control (state only), legacy import verification
+against real `DATA_DIR`.
 
 ## Phase 6 — Dashboard (Inertia + React) — partially done
 
