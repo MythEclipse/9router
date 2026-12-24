@@ -11,6 +11,12 @@ BIN="$APP_DIR/9router"
 HOST="${SERVER_HOST:-127.0.0.1}"
 PORT="${PORT:-4014}"
 export APP_URL="${APP_URL:-https://9router.asepharyana.my.id}"
+export DB_CONNECTION=sqlite
+export DATABASE_URL="sqlite:///var/lib/9router/9router.sqlite?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000"
+if [ -f /var/lib/9router/.app_key ] && [ -z "${APP_KEY:-}" ]; then
+  APP_KEY="$(cat /var/lib/9router/.app_key)"
+  export APP_KEY
+fi
 
 if [ ! -x "$BIN" ]; then
   echo "9router launcher: binary not found at $BIN" >&2
