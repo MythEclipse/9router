@@ -56,7 +56,7 @@ export default function Settings({ settings }: { settings: Record<string, unknow
                     >
                         Download backup
                     </button>
-                    {message && <span className="text-sm text-zinc-500">{message}</span>}
+                    {message && <span className="text-sm text-text-muted">{message}</span>}
                 </div>
             </form>
         </AppLayout>

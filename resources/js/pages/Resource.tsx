@@ -83,7 +83,7 @@ function DataTable({ rows }: { rows: Row[] }) {
                     placeholder={`Search ${rows.length} rows…`}
                     className="w-64 rounded border border-zinc-300 px-3 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-800"
                 />
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-text-muted">
                     {filtered.length} of {rows.length}
                 </span>
             </div>
@@ -121,7 +121,7 @@ function DataTable({ rows }: { rows: Row[] }) {
                         })}
                     </tbody>
                 </table>
-                {filtered.length === 0 && <p className="p-4 text-center text-xs text-zinc-500">No matching rows.</p>}
+                {filtered.length === 0 && <p className="p-4 text-center text-xs text-text-muted">No matching rows.</p>}
             </div>
         </div>
     );
@@ -196,7 +196,7 @@ function Section({ name, value }: { name: string; value: unknown }) {
                             key={key}
                             className="flex justify-between gap-4 border-b border-zinc-100 px-3 py-1.5 last:border-0 dark:border-zinc-800"
                         >
-                            <span className="text-zinc-500">{key}</span>
+                            <span className="text-text-muted">{key}</span>
                             <span className="break-all font-mono">{cellText(item)}</span>
                         </div>
                     ))}
@@ -216,7 +216,7 @@ function SummaryCards({ entries }: { entries: [string, unknown][] }) {
                     key={key}
                     className="rounded-lg border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900"
                 >
-                    <p className="text-[11px] text-zinc-500">{key}</p>
+                    <p className="text-[11px] text-text-muted">{key}</p>
                     <p className="truncate text-sm font-medium">{cellText(value)}</p>
                 </div>
             ))}
@@ -314,7 +314,7 @@ export default function Resource({ title, endpoint, editable = false, actions = 
     return (
         <AppLayout title={title}>
             <div className="mb-4 flex flex-wrap items-center gap-2">
-                <code className="mr-auto text-xs text-zinc-500">{endpoint}</code>
+                <code className="mr-auto text-xs text-text-muted">{endpoint}</code>
                 {actions.map((action) => (
                     <button
                         key={action.url}
@@ -353,7 +353,7 @@ export default function Resource({ title, endpoint, editable = false, actions = 
 
             {message && <p className="mb-4 text-sm text-emerald-600">{message}</p>}
             {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
-            {loading && <p className="text-sm text-zinc-500">Loading…</p>}
+            {loading && <p className="text-sm text-text-muted">Loading…</p>}
 
             {!loading && editing && (
                 <div className="mb-6">

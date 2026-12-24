@@ -58,10 +58,10 @@ export default function Keys({ keys }: { keys: ApiKey[] }) {
                     >
                         <div>
                             <div className="font-medium">{key.name || '(unnamed)'}</div>
-                            <code className="text-xs text-zinc-500">{key.key}</code>
+                            <code className="text-xs text-text-muted">{key.key}</code>
                         </div>
                         <div className="flex items-center gap-4">
-                            <span className="text-zinc-500">
+                            <span className="text-text-muted">
                                 {key.usedTokens} / {key.tokenLimit || '∞'} tokens
                             </span>
                             <button onClick={() => remove(key.id)} className="text-red-600 hover:underline">
@@ -70,7 +70,7 @@ export default function Keys({ keys }: { keys: ApiKey[] }) {
                         </div>
                     </div>
                 ))}
-                {keys.length === 0 && <p className="text-sm text-zinc-500">No API keys yet.</p>}
+                {keys.length === 0 && <p className="text-sm text-text-muted">No API keys yet.</p>}
             </div>
         </AppLayout>
     );

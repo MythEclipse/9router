@@ -67,14 +67,14 @@ export default function Combos({ combos }: { combos: Combo[] }) {
                     >
                         <div>
                             <span className="font-medium">{combo.name}</span>
-                            <span className="ml-2 text-zinc-500">{combo.models.join(', ')}</span>
+                            <span className="ml-2 text-text-muted">{combo.models.join(', ')}</span>
                         </div>
                         <button onClick={() => remove(combo.id)} className="text-red-600 hover:underline">
                             Delete
                         </button>
                     </div>
                 ))}
-                {combos.length === 0 && <p className="text-sm text-zinc-500">No combos yet.</p>}
+                {combos.length === 0 && <p className="text-sm text-text-muted">No combos yet.</p>}
             </div>
         </AppLayout>
     );

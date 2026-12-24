@@ -1,56 +1,72 @@
 import { Head } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
-export default function Login({ appName }: { appName: string }) {
+export default function Login() {
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
-    const [busy, setBusy] = useState(false);
+    const [loading, setLoading] = useState(false);
 
     async function submit(event: FormEvent) {
         event.preventDefault();
-        setBusy(true);
         setError('');
-        const response = await fetch('/api/auth/login', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ password }),
-        });
-        if (response.ok) {
+        setLoading(true);
+        try {
+            const response = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password }),
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                setError(data.error ?? 'Invalid password');
+                return;
+            }
             window.location.href = '/';
-            return;
+        } finally {
+            setLoading(false);
         }
-        const body = await response.json().catch(() => ({}));
-        setError(body.error ?? 'Login failed');
-        setBusy(false);
     }
 
     return (
         <>
-            <Head title={`Login · ${appName}`} />
-            <div className="flex min-h-screen items-center justify-center bg-zinc-50 dark:bg-zinc-950">
+            <Head title="Sign in · 9Router" />
+            <div className="flex min-h-screen items-center justify-center bg-bg p-4 text-text-main">
                 <form
                     onSubmit={submit}
-                    className="w-full max-w-sm rounded-lg border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+                    className="w-full max-w-sm rounded-[14px] border border-border bg-surface p-8 shadow-[0_12px_28px_-4px_rgba(60,50,45,0.08)]"
                 >
-                    <h1 className="mb-6 text-xl font-semibold text-zinc-900 dark:text-zinc-100">{appName}</h1>
-                    <label className="mb-2 block text-sm text-zinc-600 dark:text-zinc-400" htmlFor="password">
-                        Password
-                    </label>
+                    <div className="mb-6 flex items-center gap-3">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-primary text-base font-bold text-white shadow-[0_2px_12px_-2px_rgba(229,106,74,0.45)]">
+                            9R
+                        </span>
+                        <div>
+                            <h1 className="text-xl font-semibold tracking-tight text-text-main">9Router</h1>
+                            <p className="text-xs text-text-muted">AI Routing Gateway</p>
+                        </div>
+                    </div>
+
+                    <label className="mb-1.5 block text-xs font-medium text-text-muted">Dashboard Password</label>
                     <input
-                        id="password"
                         type="password"
                         value={password}
-                        onChange={(event) => setPassword(event.target.value)}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter password"
                         autoFocus
-                        className="mb-4 w-full rounded border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-800"
+                        className="mb-4 w-full rounded-[10px] border border-border bg-bg px-3.5 py-2.5 text-sm text-text-main outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
                     />
-                    {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+
+                    {error && (
+                        <p className="mb-4 rounded-[10px] border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                            {error}
+                        </p>
+                    )}
+
                     <button
                         type="submit"
-                        disabled={busy}
-                        className="w-full rounded bg-zinc-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                        disabled={loading}
+                        className="w-full rounded-[10px] bg-primary px-4 py-2.5 text-sm font-medium text-white shadow-[0_2px_12px_-2px_rgba(229,106,74,0.35)] transition hover:bg-primary-hover disabled:opacity-60"
                     >
-                        {busy ? 'Signing in…' : 'Sign in'}
+                        {loading ? 'Signing in…' : 'Sign in'}
                     </button>
                 </form>
             </div>

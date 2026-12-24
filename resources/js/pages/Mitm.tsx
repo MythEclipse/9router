@@ -95,7 +95,7 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                             Enable MITM proxy
                         </label>
                         <label className="block text-sm">
-                            <span className="text-zinc-500">Port</span>
+                            <span className="text-text-muted">Port</span>
                             <input
                                 type="number"
                                 min={1}
@@ -115,11 +115,11 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                     </form>
                     <dl className="mt-4 space-y-1 text-xs">
                         <div className="flex justify-between">
-                            <dt className="text-zinc-500">Running</dt>
+                            <dt className="text-text-muted">Running</dt>
                             <dd>{status.running ? 'yes' : 'no'}</dd>
                         </div>
                         <div className="flex justify-between">
-                            <dt className="text-zinc-500">Proxy URL</dt>
+                            <dt className="text-text-muted">Proxy URL</dt>
                             <dd>
                                 <code>{status.proxyUrl}</code>
                             </dd>
@@ -132,20 +132,20 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                     {status.ca.exists ? (
                         <dl className="space-y-1 text-xs">
                             <div className="flex justify-between gap-2">
-                                <dt className="text-zinc-500">Subject</dt>
+                                <dt className="text-text-muted">Subject</dt>
                                 <dd className="text-right">{status.ca.subject ?? '—'}</dd>
                             </div>
                             <div className="flex justify-between gap-2">
-                                <dt className="text-zinc-500">Expires</dt>
+                                <dt className="text-text-muted">Expires</dt>
                                 <dd>{status.ca.expiresAt ?? '—'}</dd>
                             </div>
                             <div className="flex justify-between gap-2">
-                                <dt className="text-zinc-500">Fingerprint</dt>
+                                <dt className="text-text-muted">Fingerprint</dt>
                                 <dd className="break-all text-right font-mono">{status.ca.fingerprint ?? '—'}</dd>
                             </div>
                         </dl>
                     ) : (
-                        <p className="text-sm text-zinc-500">No root CA generated yet.</p>
+                        <p className="text-sm text-text-muted">No root CA generated yet.</p>
                     )}
                     <div className="mt-4 flex flex-wrap gap-2">
                         <button
@@ -193,7 +193,7 @@ export default function Mitm({ status }: { status: MitmStatus }) {
                         Generate certificate
                     </button>
                 </form>
-                <p className="mt-2 text-xs text-zinc-500">
+                <p className="mt-2 text-xs text-text-muted">
                     Certificates are signed by the root CA and written under <code>storage/app/mitm/certs</code>.
                 </p>
             </div>

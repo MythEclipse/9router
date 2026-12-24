@@ -66,7 +66,7 @@ export default function Diagnostics({
                         key={card.label}
                         className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
                     >
-                        <div className="text-xs text-zinc-500">{card.label}</div>
+                        <div className="text-xs text-text-muted">{card.label}</div>
                         <div className="mt-1 text-2xl font-semibold">{card.value}</div>
                     </div>
                 ))}
@@ -75,7 +75,7 @@ export default function Diagnostics({
             <h2 className="mb-2 text-sm font-medium">Model latency (fastest first)</h2>
             <div className="mb-8 overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
                 {sortedModels.length === 0 ? (
-                    <p className="p-6 text-center text-sm text-zinc-500">No model usage recorded yet.</p>
+                    <p className="p-6 text-center text-sm text-text-muted">No model usage recorded yet.</p>
                 ) : (
                     <table className="w-full text-left text-sm">
                         <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
@@ -113,13 +113,13 @@ export default function Diagnostics({
                     placeholder="Filter error logs…"
                     className="ml-auto w-72 rounded border border-zinc-300 px-3 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800"
                 />
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-text-muted">
                     {filteredLogs.length} of {logs.length}
                 </span>
             </div>
             <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
                 {filteredLogs.length === 0 ? (
-                    <p className="p-6 text-center text-sm text-zinc-500">No error logs.</p>
+                    <p className="p-6 text-center text-sm text-text-muted">No error logs.</p>
                 ) : (
                     <table className="w-full text-left text-sm">
                         <thead className="border-b border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50">
@@ -139,7 +139,7 @@ export default function Diagnostics({
                                     onClick={() => setSelected(selected?.id === log.id ? null : log)}
                                     className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
                                 >
-                                    <td className="px-4 py-2 text-zinc-500">{log.timestamp}</td>
+                                    <td className="px-4 py-2 text-text-muted">{log.timestamp}</td>
                                     <td className="px-4 py-2 text-red-600">{log.statusCode ?? '—'}</td>
                                     <td className="px-4 py-2">{log.errorType ?? '—'}</td>
                                     <td className="px-4 py-2">{log.provider ?? '—'}</td>
@@ -156,7 +156,7 @@ export default function Diagnostics({
                 <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 text-xs dark:border-zinc-800 dark:bg-zinc-900">
                     <div className="mb-2 flex items-center justify-between">
                         <span className="font-medium">Error log #{selected.id}</span>
-                        <button onClick={() => setSelected(null)} className="text-zinc-500 hover:underline">
+                        <button onClick={() => setSelected(null)} className="text-text-muted hover:underline">
                             Close
                         </button>
                     </div>

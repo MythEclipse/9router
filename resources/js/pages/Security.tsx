@@ -83,7 +83,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                         </option>
                     ))}
                 </select>
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-text-muted">
                     {filtered.length} of {events.length}
                 </span>
             </div>
@@ -108,7 +108,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                                 onClick={() => setSelected(selected?.id === event.id ? null : event)}
                                 className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
                             >
-                                <td className="px-4 py-2 text-zinc-500">{event.at}</td>
+                                <td className="px-4 py-2 text-text-muted">{event.at}</td>
                                 <td className="px-4 py-2">
                                     <span
                                         className={`rounded-full border px-2 py-0.5 text-xs ${severityTone(event.severity)}`}
@@ -119,7 +119,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                                 <td className="px-4 py-2 font-medium">{event.type}</td>
                                 <td className="px-4 py-2">{event.actor ?? '—'}</td>
                                 <td className="px-4 py-2 font-mono text-xs">{event.ip}</td>
-                                <td className="px-4 py-2 text-zinc-500">
+                                <td className="px-4 py-2 text-text-muted">
                                     {event.method ? `${event.method} ` : ''}
                                     {event.path ?? '—'}
                                 </td>
@@ -129,7 +129,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                     </tbody>
                 </table>
                 {filtered.length === 0 && (
-                    <p className="p-6 text-center text-sm text-zinc-500">No matching security events.</p>
+                    <p className="p-6 text-center text-sm text-text-muted">No matching security events.</p>
                 )}
             </div>
 
@@ -137,7 +137,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                 <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 text-xs dark:border-zinc-800 dark:bg-zinc-900">
                     <div className="mb-2 flex items-center justify-between">
                         <span className="font-medium">Event #{selected.id}</span>
-                        <button onClick={() => setSelected(null)} className="text-zinc-500 hover:underline">
+                        <button onClick={() => setSelected(null)} className="text-text-muted hover:underline">
                             Close
                         </button>
                     </div>
@@ -153,7 +153,7 @@ export default function Security({ events }: { events: SecurityEvent[] }) {
                             ['User agent', selected.userAgent],
                         ].map(([label, value]) => (
                             <div key={String(label)}>
-                                <dt className="text-zinc-500">{label}</dt>
+                                <dt className="text-text-muted">{label}</dt>
                                 <dd className="break-all">
                                     {value === null || value === undefined || value === '' ? '—' : String(value)}
                                 </dd>

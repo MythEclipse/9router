@@ -87,7 +87,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                     />
                     Configured only ({configuredCount})
                 </label>
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-text-muted">
                     {filtered.length} of {providers.length}
                 </span>
             </div>
@@ -110,9 +110,9 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                                 className="border-b border-zinc-100 last:border-0 dark:border-zinc-800"
                             >
                                 <td className="px-4 py-2 font-medium">{item.name}</td>
-                                <td className="px-4 py-2 text-zinc-500">{item.alias}</td>
+                                <td className="px-4 py-2 text-text-muted">{item.alias}</td>
                                 <td className="px-4 py-2">
-                                    <span className={item.configured ? 'text-emerald-600' : 'text-zinc-500'}>
+                                    <span className={item.configured ? 'text-emerald-600' : 'text-text-muted'}>
                                         {item.configured ? 'yes' : 'no'}
                                     </span>
                                 </td>
@@ -130,7 +130,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                     </tbody>
                 </table>
                 {filtered.length === 0 && (
-                    <p className="p-6 text-center text-sm text-zinc-500">No matching providers.</p>
+                    <p className="p-6 text-center text-sm text-text-muted">No matching providers.</p>
                 )}
             </div>
 
@@ -138,18 +138,18 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                 <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
                     <div className="mb-3 flex items-center justify-between">
                         <h2 className="text-sm font-medium">Import token — {selected.name}</h2>
-                        <button onClick={() => setSelected(null)} className="text-xs text-zinc-500 hover:underline">
+                        <button onClick={() => setSelected(null)} className="text-xs text-text-muted hover:underline">
                             Close
                         </button>
                     </div>
-                    <p className="mb-3 text-xs text-zinc-500">
+                    <p className="mb-3 text-xs text-text-muted">
                         OAuth app settings read <code>{selected.clientIdEnv}</code>,{' '}
                         <code>{selected.clientSecretEnv}</code>, <code>{selected.authorizeUrlEnv}</code> and{' '}
                         <code>{selected.tokenUrlEnv}</code>.
                     </p>
                     <form onSubmit={importToken} className="space-y-3">
                         <label className="block text-sm">
-                            <span className="text-zinc-500">Access token</span>
+                            <span className="text-text-muted">Access token</span>
                             <input
                                 value={accessToken}
                                 onChange={(event) => setAccessToken(event.target.value)}
@@ -158,7 +158,7 @@ export default function OAuth({ providers }: { providers: ProviderOAuth[] }) {
                             />
                         </label>
                         <label className="block text-sm">
-                            <span className="text-zinc-500">Connection name</span>
+                            <span className="text-text-muted">Connection name</span>
                             <input
                                 value={name}
                                 onChange={(event) => setName(event.target.value)}

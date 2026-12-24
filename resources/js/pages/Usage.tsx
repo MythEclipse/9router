@@ -32,7 +32,7 @@ export default function Usage({
                         key={card.label}
                         className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
                     >
-                        <div className="text-xs text-zinc-500">{card.label}</div>
+                        <div className="text-xs text-text-muted">{card.label}</div>
                         <div className="mt-1 text-2xl font-semibold">{card.value}</div>
                     </div>
                 ))}
@@ -53,7 +53,7 @@ export default function Usage({
                     <tbody>
                         {history.map((row) => (
                             <tr key={row.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
-                                <td className="px-4 py-2 text-zinc-500">{row.timestamp}</td>
+                                <td className="px-4 py-2 text-text-muted">{row.timestamp}</td>
                                 <td className="px-4 py-2">{row.provider ?? '—'}</td>
                                 <td className="px-4 py-2">{row.model ?? '—'}</td>
                                 <td className="px-4 py-2">{row.promptTokens}</td>
@@ -64,7 +64,7 @@ export default function Usage({
                         ))}
                         {history.length === 0 && (
                             <tr>
-                                <td colSpan={7} className="px-4 py-6 text-center text-zinc-500">
+                                <td colSpan={7} className="px-4 py-6 text-center text-text-muted">
                                     No usage recorded yet.
                                 </td>
                             </tr>

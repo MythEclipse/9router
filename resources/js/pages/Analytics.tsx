@@ -27,7 +27,7 @@ function SortableTable({ title, rows }: { title: string; rows: [string, Summary]
 
     if (rows.length === 0) {
         return (
-            <div className="rounded-lg border border-zinc-200 bg-white p-6 text-sm text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="rounded-lg border border-zinc-200 bg-white p-6 text-sm text-text-muted dark:border-zinc-800 dark:bg-zinc-900">
                 {title}: no data yet.
             </div>
         );
@@ -49,7 +49,7 @@ function SortableTable({ title, rows }: { title: string; rows: [string, Summary]
                 </select>
             </div>
             <table className="w-full text-left text-sm">
-                <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800/50">
+                <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-text-muted dark:border-zinc-800 dark:bg-zinc-800/50">
                     <tr>
                         <th className="px-4 py-2">Name</th>
                         <th className="px-4 py-2">Requests</th>
@@ -108,7 +108,7 @@ export default function Analytics({
                         key={card.label}
                         className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
                     >
-                        <div className="text-xs text-zinc-500">{card.label}</div>
+                        <div className="text-xs text-text-muted">{card.label}</div>
                         <div className="mt-1 text-2xl font-semibold">{card.value}</div>
                     </div>
                 ))}

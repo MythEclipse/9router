@@ -1,14 +1,146 @@
 @import 'tailwindcss';
 
 @source '../js';
-
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
 
-@theme {
-    --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================
+   9Router palette — restored from pre-migration apps/web
+   Brand coral/orange (#E56A4A), warm cream light, warm dark
+   ============================================================ */
+:root {
+    --color-brand-50: #fdf1ed;
+    --color-brand-100: #fadccf;
+    --color-brand-200: #f4b59c;
+    --color-brand-300: #ee8d6a;
+    --color-brand-400: #ea7855;
+    --color-brand-500: #e56a4a;
+    --color-brand-600: #cc5236;
+    --color-brand-700: #a64027;
+    --color-brand-800: #7a2f1d;
+    --color-brand-900: #4d1e12;
+
+    --color-primary: var(--color-brand-500);
+    --color-primary-hover: var(--color-brand-600);
+
+    --color-bg: #fdfaf6;
+    --color-bg-alt: #f7f3ee;
+    --color-surface: #ffffff;
+    --color-surface-2: #f4f4f5;
+    --color-surface-3: #e7e7e9;
+    --color-sidebar: rgba(244, 241, 236, 0.85);
+
+    --color-border: #e5e7eb;
+    --color-border-subtle: #f1f1f3;
+
+    --color-text: #0a0a0a;
+    --color-text-main: #0a0a0a;
+    --color-text-muted: #6b7280;
+    --color-text-subtle: #9ca3af;
+
+    --color-danger: #cf222e;
+    --color-success: #10b981;
+    --color-warning: #f59e0b;
+    --color-info: #3b82f6;
+
+    --radius-brand: 10px;
+    --radius-brand-lg: 14px;
+
+    --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+    --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.18);
+    --shadow-elevated: 0 12px 28px -4px rgba(60, 50, 45, 0.06);
+    --color-scrim: rgba(30, 24, 21, 0.34);
+
+    color-scheme: light;
+}
+
+.dark {
+    --color-primary: #e56a4a;
+    --color-primary-hover: #cc5236;
+
+    --color-bg: #1a1a1a;
+    --color-bg-alt: #1f1f1e;
+    --color-surface: #262626;
+    --color-surface-2: #303030;
+    --color-surface-3: #3a3a3a;
+    --color-sidebar: rgba(30, 30, 30, 0.85);
+
+    --color-border: #3a3a3a;
+    --color-border-subtle: #2e2e2e;
+
+    --color-text: #f5f5f4;
+    --color-text-main: #f5f5f4;
+    --color-text-muted: #a1a1aa;
+    --color-text-subtle: #71717a;
+
+    --color-danger: #ef4444;
+    --color-success: #10b981;
+    --color-warning: #f59e0b;
+    --color-info: #3b82f6;
+
+    --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.25);
+    --shadow-elevated: 0 12px 28px -4px rgba(0, 0, 0, 0.45);
+    --color-scrim: rgba(0, 0, 0, 0.55);
+
+    color-scheme: dark;
+}
+
+@theme inline {
+    --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --color-primary: var(--color-primary);
+    --color-primary-hover: var(--color-primary-hover);
+    --color-bg: var(--color-bg);
+    --color-bg-alt: var(--color-bg-alt);
+    --color-surface: var(--color-surface);
+    --color-surface-2: var(--color-surface-2);
+    --color-surface-3: var(--color-surface-3);
+    --color-sidebar: var(--color-sidebar);
+    --color-border: var(--color-border);
+    --color-border-subtle: var(--color-border-subtle);
+    --color-text-main: var(--color-text-main);
+    --color-text-muted: var(--color-text-muted);
+    --color-text-subtle: var(--color-text-subtle);
+    --color-danger: var(--color-danger);
+    --color-success: var(--color-success);
+    --color-warning: var(--color-warning);
+    --color-info: var(--color-info);
+}
+
+body {
+    background-color: var(--color-bg);
+    color: var(--color-text-main);
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+}
+
+.material-symbols-outlined {
+    font-family: 'Material Symbols Outlined';
+    font-weight: normal;
+    font-style: normal;
+    font-size: 20px;
+    line-height: 1;
+    letter-spacing: normal;
+    text-transform: none;
+    display: inline-block;
+    white-space: nowrap;
+    word-wrap: normal;
+    direction: ltr;
+    -webkit-font-smoothing: antialiased;
+    font-variation-settings:
+        'FILL' 0,
+        'wght' 400,
+        'GRAD' 0,
+        'opsz' 24;
+}
+
+.material-symbols-outlined.fill-1 {
+    font-variation-settings:
+        'FILL' 1,
+        'wght' 400,
+        'GRAD' 0,
+        'opsz' 24;
 }

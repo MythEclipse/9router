@@ -84,7 +84,7 @@ export default function Providers({ connections, catalog }: { connections: Conne
                     >
                         <div>
                             <span className="font-medium">{connection.provider}</span>
-                            <span className="ml-2 text-zinc-500">{connection.authType}</span>
+                            <span className="ml-2 text-text-muted">{connection.authType}</span>
                             {connection.isActive === false && (
                                 <span className="ml-2 rounded bg-zinc-200 px-1.5 py-0.5 text-xs">inactive</span>
                             )}
@@ -94,7 +94,7 @@ export default function Providers({ connections, catalog }: { connections: Conne
                         </button>
                     </div>
                 ))}
-                {connections.length === 0 && <p className="text-sm text-zinc-500">No provider connections yet.</p>}
+                {connections.length === 0 && <p className="text-sm text-text-muted">No provider connections yet.</p>}
             </div>
         </AppLayout>
     );

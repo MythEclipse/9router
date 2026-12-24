@@ -1,44 +1,67 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { type ReactNode, useEffect, useState } from 'react';
+import Icon from '../components/Icon';
 
-const nav = [
-    { href: '/', label: 'Dashboard' },
-    { href: '/providers', label: 'Providers' },
-    { href: '/provider-nodes', label: 'Provider Nodes' },
-    { href: '/proxy-pools', label: 'Proxy Pools' },
-    { href: '/combos', label: 'Combos' },
-    { href: '/models', label: 'Models' },
-    { href: '/pricing', label: 'Pricing' },
-    { href: '/keys', label: 'API Keys' },
-    { href: '/usage', label: 'Usage' },
-    { href: '/analytics', label: 'Analytics' },
-    { href: '/logs', label: 'Logs' },
-    { href: '/errors', label: 'Errors' },
-    { href: '/endpoints', label: 'Endpoints' },
-    { href: '/security', label: 'Security' },
-    { href: '/access-events', label: 'Access Events' },
-    { href: '/notifications', label: 'Notifications' },
-    { href: '/tags', label: 'Tags' },
-    { href: '/cli-tools', label: 'CLI Tools' },
-    { href: '/translator', label: 'Translator' },
-    { href: '/media-providers', label: 'Media Providers' },
-    { href: '/plugins', label: 'Plugins' },
-    { href: '/mcp', label: 'MCP' },
-    { href: '/memory', label: 'Memory' },
-    { href: '/oauth', label: 'OAuth' },
-    { href: '/cloud', label: 'Cloud' },
-    { href: '/tunnel', label: 'Tunnel' },
-    { href: '/headroom', label: 'Headroom' },
-    { href: '/pxpipe', label: 'Pxpipe' },
-    { href: '/tray', label: 'Tray' },
-    { href: '/mitm', label: 'MITM' },
-    { href: '/skills', label: 'Skills' },
-    { href: '/dashboard-jobs', label: 'Dashboard Jobs' },
-    { href: '/queue', label: 'Queue' },
-    { href: '/backup', label: 'Backup' },
-    { href: '/diagnostics', label: 'Diagnostics' },
-    { href: '/settings', label: 'Settings' },
-    { href: '/settings/history', label: 'Settings History' },
+type NavItem = { href: string; label: string; icon: string };
+type NavGroup = { label?: string; items: NavItem[] };
+
+const NAV_GROUPS: NavGroup[] = [
+    {
+        items: [
+            { href: '/', label: 'Dashboard', icon: 'space_dashboard' },
+            { href: '/endpoints', label: 'Endpoint & Key', icon: 'api' },
+            { href: '/providers', label: 'Providers', icon: 'dns' },
+            { href: '/combos', label: 'Combo & Vision', icon: 'layers' },
+            { href: '/keys', label: 'API Keys', icon: 'key' },
+            { href: '/usage', label: 'Usage', icon: 'bar_chart' },
+            { href: '/analytics', label: 'Analytics', icon: 'insights' },
+            { href: '/cli-tools', label: 'CLI Tools', icon: 'terminal' },
+        ],
+    },
+    {
+        label: 'Workshop',
+        items: [
+            { href: '/models', label: 'Models', icon: 'auto_awesome' },
+            { href: '/pricing', label: 'Pricing', icon: 'sell' },
+            { href: '/media-providers', label: 'Media Providers', icon: 'perm_media' },
+            { href: '/plugins', label: 'Custom Plugins', icon: 'widgets' },
+            { href: '/mcp', label: 'MCP', icon: 'hub' },
+            { href: '/memory', label: 'Memory', icon: 'psychology' },
+            { href: '/skills', label: 'Skills', icon: 'bolt' },
+            { href: '/oauth', label: 'OAuth', icon: 'passkey' },
+        ],
+    },
+    {
+        label: 'Observability',
+        items: [
+            { href: '/logs', label: 'Request Logs', icon: 'monitor' },
+            { href: '/errors', label: 'Error Log', icon: 'bug_report' },
+            { href: '/translator', label: 'Translator', icon: 'translate' },
+            { href: '/security', label: 'Security', icon: 'shield' },
+            { href: '/access-events', label: 'Access Events', icon: 'history' },
+            { href: '/notifications', label: 'Notifications', icon: 'notifications' },
+            { href: '/diagnostics', label: 'Diagnostics', icon: 'stethoscope' },
+        ],
+    },
+    {
+        label: 'System',
+        items: [
+            { href: '/provider-nodes', label: 'Provider Nodes', icon: 'account_tree' },
+            { href: '/proxy-pools', label: 'Proxy Pools', icon: 'lan' },
+            { href: '/cloud', label: 'Cloud', icon: 'cloud' },
+            { href: '/tunnel', label: 'Tunnel', icon: 'public' },
+            { href: '/mitm', label: 'MITM Proxy', icon: 'security' },
+            { href: '/headroom', label: 'Headroom', icon: 'compress' },
+            { href: '/pxpipe', label: 'Pxpipe', icon: 'image' },
+            { href: '/tray', label: 'Tray', icon: 'desktop_windows' },
+            { href: '/dashboard-jobs', label: 'Dashboard Jobs', icon: 'schedule' },
+            { href: '/queue', label: 'Queue', icon: 'queue' },
+            { href: '/tags', label: 'Tags', icon: 'label' },
+            { href: '/backup', label: 'Backup', icon: 'backup' },
+            { href: '/settings', label: 'Settings', icon: 'settings' },
+            { href: '/settings/history', label: 'Settings History', icon: 'manage_history' },
+        ],
+    },
 ];
 
 const LOCALE_LABELS: Record<'en' | 'id', Record<string, string>> = {
@@ -64,6 +87,7 @@ export default function AppLayout({ title, children }: { title: string; children
     const [checked, setChecked] = useState(false);
     const [dark, setDark] = useState(false);
     const [locale, setLocale] = useState<'en' | 'id'>('en');
+    const [mobileOpen, setMobileOpen] = useState(false);
     const [changelogOpen, setChangelogOpen] = useState(false);
     const [changelogText, setChangelogText] = useState<string | null>(null);
     const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
@@ -82,17 +106,17 @@ export default function AppLayout({ title, children }: { title: string; children
         }
     }, []);
 
-    function toggleLocale() {
-        const next: 'en' | 'id' = locale === 'en' ? 'id' : 'en';
-        setLocale(next);
-        localStorage.setItem('9router-locale', next);
-    }
-
     function toggleTheme() {
         const next = !dark;
         setDark(next);
         document.documentElement.classList.toggle('dark', next);
         localStorage.setItem('9router-theme', next ? 'dark' : 'light');
+    }
+
+    function toggleLocale() {
+        const next: 'en' | 'id' = locale === 'en' ? 'id' : 'en';
+        setLocale(next);
+        localStorage.setItem('9router-locale', next);
     }
 
     async function openChangelog() {
@@ -127,22 +151,135 @@ export default function AppLayout({ title, children }: { title: string; children
     }
 
     if (!checked) {
-        return <div className="p-8 text-sm text-zinc-500">{t.Loading}</div>;
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-bg text-sm text-text-muted">
+                {t.Loading}
+            </div>
+        );
     }
+
+    const sidebarContent = (
+        <div className="flex h-full flex-col">
+            <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
+                <Link href="/" className="flex items-center gap-2.5">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-primary text-sm font-bold text-white shadow-[0_2px_12px_-2px_rgba(229,106,74,0.4)]">
+                        9R
+                    </span>
+                    <div className="flex flex-col leading-none">
+                        <span className="text-[15px] font-semibold tracking-tight text-text-main">9Router</span>
+                        <span className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-text-subtle">
+                            AI Gateway
+                        </span>
+                    </div>
+                </Link>
+            </div>
+
+            <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+                {NAV_GROUPS.map((group, idx) => (
+                    <div key={group.label ?? idx} className="space-y-0.5">
+                        {group.label && (
+                            <div className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-text-subtle">
+                                {group.label}
+                            </div>
+                        )}
+                        {group.items.map((item) => {
+                            const active = currentPath === item.href;
+                            return (
+                                <Link
+                                    key={item.href}
+                                    href={item.href}
+                                    onClick={() => setMobileOpen(false)}
+                                    className={`group relative flex min-w-0 items-center gap-3 rounded-[10px] px-3 py-[7px] transition-all ${
+                                        active
+                                            ? 'bg-primary/10 font-semibold text-primary'
+                                            : 'text-text-muted hover:bg-surface-2 hover:text-text-main'
+                                    }`}
+                                >
+                                    {active && (
+                                        <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-primary" />
+                                    )}
+                                    <Icon
+                                        name={item.icon}
+                                        filled
+                                        className={`size-[18px] shrink-0 text-[18px] leading-none ${
+                                            active
+                                                ? 'text-primary'
+                                                : 'text-text-subtle transition-colors group-hover:text-primary'
+                                        }`}
+                                    />
+                                    <span className="min-w-0 truncate text-[13px] font-medium leading-none">
+                                        {item.label}
+                                    </span>
+                                </Link>
+                            );
+                        })}
+                    </div>
+                ))}
+            </nav>
+
+            <div className="shrink-0 space-y-1 border-t border-border p-3">
+                <button
+                    type="button"
+                    onClick={openChangelog}
+                    className="flex w-full items-center gap-3 rounded-[10px] px-3 py-[7px] text-left text-[13px] font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
+                >
+                    <Icon name="new_releases" className="size-[18px] text-[18px] text-text-subtle" />
+                    <span>{t.Changelog}</span>
+                </button>
+                <button
+                    type="button"
+                    onClick={logout}
+                    className="flex w-full items-center gap-3 rounded-[10px] px-3 py-[7px] text-left text-[13px] font-medium text-danger transition-colors hover:bg-danger/10"
+                >
+                    <Icon name="logout" className="size-[18px] text-[18px]" />
+                    <span>{t.Logout}</span>
+                </button>
+            </div>
+        </div>
+    );
 
     return (
         <>
-            <Head title={`${title} · 9router`} />
-            <div className="flex min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-                <aside className="flex w-56 shrink-0 flex-col border-r border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-                    <div className="mb-6 flex items-center justify-between gap-1">
-                        <span className="text-lg font-semibold">9router</span>
-                        <div className="flex items-center gap-1">
+            <Head title={`${title} · 9Router`} />
+            <div className="flex min-h-screen bg-bg text-text-main">
+                {/* Desktop sidebar */}
+                <aside className="hidden w-60 shrink-0 border-r border-border bg-sidebar backdrop-blur-xl md:block">
+                    <div className="sticky top-0 h-screen">{sidebarContent}</div>
+                </aside>
+
+                {/* Mobile drawer */}
+                {mobileOpen && (
+                    <div className="fixed inset-0 z-50 bg-black/40 md:hidden" onClick={() => setMobileOpen(false)}>
+                        <aside
+                            className="h-full w-64 border-r border-border bg-surface shadow-xl"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            {sidebarContent}
+                        </aside>
+                    </div>
+                )}
+
+                <div className="flex min-w-0 flex-1 flex-col">
+                    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface/80 px-4 backdrop-blur-md md:px-8">
+                        <div className="flex items-center gap-3">
+                            <button
+                                type="button"
+                                onClick={() => setMobileOpen(true)}
+                                className="rounded-[10px] p-1.5 text-text-muted hover:bg-surface-2 md:hidden"
+                                aria-label="Open menu"
+                            >
+                                <Icon name="menu" />
+                            </button>
+                            <h1 className="truncate text-[16px] font-semibold tracking-tight text-text-main">
+                                {title}
+                            </h1>
+                        </div>
+                        <div className="flex items-center gap-2">
                             <button
                                 type="button"
                                 onClick={toggleLocale}
                                 title="Switch language (EN/ID)"
-                                className="rounded border border-zinc-200 px-1.5 py-1 text-[11px] uppercase text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                                className="rounded-[10px] border border-border bg-surface px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
                             >
                                 {locale}
                             </button>
@@ -150,72 +287,41 @@ export default function AppLayout({ title, children }: { title: string; children
                                 type="button"
                                 onClick={toggleTheme}
                                 title={dark ? t.Light : t.Dark}
-                                className="rounded border border-zinc-200 px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                                className="flex items-center gap-1.5 rounded-[10px] border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
                             >
-                                {dark ? t.Light : t.Dark}
+                                <Icon name={dark ? 'light_mode' : 'dark_mode'} className="size-4 text-[16px]" />
+                                <span className="hidden sm:inline">{dark ? t.Light : t.Dark}</span>
                             </button>
                         </div>
-                    </div>
-                    <nav className="flex max-h-[70vh] flex-1 flex-col gap-1 overflow-y-auto pr-1">
-                        {nav.map((item) => {
-                            const active = currentPath === item.href;
-                            return (
-                                <Link
-                                    key={item.href}
-                                    href={item.href}
-                                    className={`rounded px-3 py-2 text-sm ${
-                                        active
-                                            ? 'bg-zinc-900 font-medium text-white dark:bg-zinc-100 dark:text-zinc-900'
-                                            : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                                    }`}
-                                >
-                                    {item.label}
-                                </Link>
-                            );
-                        })}
-                    </nav>
-                    <div className="mt-4 flex flex-col gap-1 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-                        <button
-                            type="button"
-                            onClick={openChangelog}
-                            className="w-full rounded px-3 py-2 text-left text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                        >
-                            {t.Changelog}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={logout}
-                            className="w-full rounded px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
-                        >
-                            {t.Logout}
-                        </button>
-                    </div>
-                </aside>
-                <main className="min-w-0 flex-1 p-8">
-                    <h1 className="mb-6 text-2xl font-semibold">{title}</h1>
-                    {children}
-                </main>
+                    </header>
+
+                    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:px-8 md:py-8">{children}</main>
+                </div>
             </div>
+
             {changelogOpen && (
                 <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
                     onClick={() => setChangelogOpen(false)}
                 >
                     <div
-                        className="flex max-h-[80vh] w-full max-w-3xl flex-col rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
+                        className="flex max-h-[80vh] w-full max-w-3xl flex-col rounded-[14px] border border-border bg-surface shadow-2xl"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
-                            <h2 className="text-base font-semibold">{t.Changelog}</h2>
+                        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+                            <div className="flex items-center gap-2">
+                                <Icon name="new_releases" className="text-primary" />
+                                <h2 className="text-base font-semibold text-text-main">{t.Changelog}</h2>
+                            </div>
                             <button
                                 type="button"
                                 onClick={() => setChangelogOpen(false)}
-                                className="rounded px-2 py-1 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                                className="rounded-[10px] px-2.5 py-1 text-sm text-text-muted hover:bg-surface-2 hover:text-text-main"
                             >
                                 {t.Close}
                             </button>
                         </div>
-                        <pre className="overflow-auto whitespace-pre-wrap p-5 font-mono text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
+                        <pre className="overflow-auto whitespace-pre-wrap p-5 font-mono text-xs leading-relaxed text-text-muted">
                             {changelogText ?? t.Loading}
                         </pre>
                     </div>

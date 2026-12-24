@@ -49,19 +49,19 @@ export default function Tray({ status: initial }: { status: TrayStatus }) {
                 <h2 className="mb-3 text-sm font-medium">Desktop tray / autostart</h2>
                 <dl className="space-y-2 text-sm">
                     <div className="flex justify-between gap-4">
-                        <dt className="text-zinc-500">Platform</dt>
+                        <dt className="text-text-muted">Platform</dt>
                         <dd>{status.platform}</dd>
                     </div>
                     <div className="flex justify-between gap-4">
-                        <dt className="text-zinc-500">Tray mode enabled this session</dt>
+                        <dt className="text-text-muted">Tray mode enabled this session</dt>
                         <dd>{status.enabled ? 'yes' : 'no'}</dd>
                     </div>
                     <div className="flex justify-between gap-4">
-                        <dt className="text-zinc-500">Autostart installed</dt>
+                        <dt className="text-text-muted">Autostart installed</dt>
                         <dd>{status.installed ? 'yes' : 'no'}</dd>
                     </div>
                     <div className="flex justify-between gap-4">
-                        <dt className="text-zinc-500">Autostart path</dt>
+                        <dt className="text-text-muted">Autostart path</dt>
                         <dd className="break-all font-mono text-xs">{status.autostartPath || '—'}</dd>
                     </div>
                 </dl>
@@ -81,7 +81,7 @@ export default function Tray({ status: initial }: { status: TrayStatus }) {
                         Remove autostart
                     </button>
                 </div>
-                <p className="mt-3 text-xs text-zinc-500">
+                <p className="mt-3 text-xs text-text-muted">
                     Start the server in tray mode with <code>9router --tray</code> (sets <code>TRAY_ENABLED=1</code>).
                 </p>
             </div>

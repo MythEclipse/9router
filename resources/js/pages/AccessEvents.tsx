@@ -66,7 +66,7 @@ export default function AccessEvents({ events }: { events: AccessEvent[] }) {
                     />
                     Errors only
                 </label>
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-text-muted">
                     {filtered.length} of {events.length}
                 </span>
             </div>
@@ -87,7 +87,7 @@ export default function AccessEvents({ events }: { events: AccessEvent[] }) {
                     <tbody>
                         {filtered.map((event) => (
                             <tr key={event.id} className="border-b border-zinc-100 last:border-0 dark:border-zinc-800">
-                                <td className="px-4 py-2 text-zinc-500">{event.at}</td>
+                                <td className="px-4 py-2 text-text-muted">{event.at}</td>
                                 <td className="px-4 py-2">{event.method ?? '—'}</td>
                                 <td className="px-4 py-2 font-mono text-xs">{event.path ?? '—'}</td>
                                 <td
@@ -103,7 +103,7 @@ export default function AccessEvents({ events }: { events: AccessEvent[] }) {
                     </tbody>
                 </table>
                 {filtered.length === 0 && (
-                    <p className="p-6 text-center text-sm text-zinc-500">No matching access events.</p>
+                    <p className="p-6 text-center text-sm text-text-muted">No matching access events.</p>
                 )}
             </div>
         </AppLayout>

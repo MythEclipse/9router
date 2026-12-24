@@ -20,7 +20,7 @@ interface LogRow {
 }
 
 function statusTone(status: string | null): string {
-    if (!status) return 'text-zinc-500';
+    if (!status) return 'text-text-muted';
     const value = status.toLowerCase();
     if (value.includes('error') || value.includes('fail') || value.startsWith('4') || value.startsWith('5')) {
         return 'text-red-600';
@@ -85,7 +85,7 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                         </option>
                     ))}
                 </select>
-                <span className="text-xs text-zinc-500">
+                <span className="text-xs text-text-muted">
                     {filtered.length} of {logs.length}
                 </span>
             </div>
@@ -111,10 +111,10 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                                 onClick={() => setSelected(selected?.id === row.id ? null : row)}
                                 className="cursor-pointer border-b border-zinc-100 last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800/50"
                             >
-                                <td className="px-4 py-2 text-zinc-500">{row.timestamp}</td>
+                                <td className="px-4 py-2 text-text-muted">{row.timestamp}</td>
                                 <td className="px-4 py-2">{row.provider ?? '—'}</td>
                                 <td className="px-4 py-2">{row.model ?? '—'}</td>
-                                <td className="px-4 py-2 text-zinc-500">{row.endpoint ?? '—'}</td>
+                                <td className="px-4 py-2 text-text-muted">{row.endpoint ?? '—'}</td>
                                 <td className="px-4 py-2">
                                     {row.promptTokens} / {row.completionTokens}
                                 </td>
@@ -126,7 +126,7 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                     </tbody>
                 </table>
                 {filtered.length === 0 && (
-                    <p className="p-6 text-center text-sm text-zinc-500">No matching log entries.</p>
+                    <p className="p-6 text-center text-sm text-text-muted">No matching log entries.</p>
                 )}
             </div>
 
@@ -134,7 +134,7 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                 <div className="mt-4 rounded-lg border border-zinc-200 bg-white p-4 text-xs dark:border-zinc-800 dark:bg-zinc-900">
                     <div className="mb-2 flex items-center justify-between">
                         <span className="font-medium">Request #{selected.id}</span>
-                        <button onClick={() => setSelected(null)} className="text-zinc-500 hover:underline">
+                        <button onClick={() => setSelected(null)} className="text-text-muted hover:underline">
                             Close
                         </button>
                     </div>
@@ -150,7 +150,7 @@ export default function Logs({ logs }: { logs: LogRow[] }) {
                             ['Completion tokens', selected.completionTokens],
                         ].map(([label, value]) => (
                             <div key={String(label)}>
-                                <dt className="text-zinc-500">{label}</dt>
+                                <dt className="text-text-muted">{label}</dt>
                                 <dd className="break-all">
                                     {value === null || value === undefined || value === '' ? '—' : String(value)}
                                 </dd>
