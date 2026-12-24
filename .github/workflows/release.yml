@@ -2,16 +2,85 @@ name: Release
 
 on:
     push:
-        tags:
-            - 'v*'
+        branches: [master]
     workflow_dispatch:
 
 permissions:
     contents: write
 
+concurrency:
+    group: versioned-release
+    cancel-in-progress: false
+
 jobs:
+    version:
+        name: Increment and publish release
+        runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.bump.outputs.version }}
+            tag: ${{ steps.bump.outputs.tag }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+                  persist-credentials: true
+
+            - uses: actions/setup-node@v6
+              with:
+                  node-version: 22
+
+            - name: Compute and validate next version
+              id: bump
+              run: |
+                  set -euo pipefail
+                  VERSION=$(node scripts/release-version.mjs)
+                  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                  echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+                  echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+                  echo "Next release: v$VERSION"
+
+            - name: Write version to manifests
+              env:
+                  VERSION: ${{ steps.bump.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  node scripts/release-version.mjs --write
+                  test "$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" = "$VERSION"
+                  test "$(node -p 'require("./npm/package.json").version')" = "$VERSION"
+                  cargo generate-lockfile --offline
+                  # Restore the exact release version after lockfile resolution.
+                  node -e 'const fs=require("fs"); const p="Cargo.lock"; const s=fs.readFileSync(p,"utf8"); const n=s.replace(/(name = "nine-router"\nversion = ")[^"]+(\")/, `$1${process.env.VERSION}$2`); if(n===s) throw Error("nine-router lock entry missing"); fs.writeFileSync(p,n);'
+
+            - name: Commit version increment and create tag
+              env:
+                  VERSION: ${{ steps.bump.outputs.version }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  set -euo pipefail
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git add Cargo.toml Cargo.lock npm/package.json
+                  if ! git diff --cached --quiet; then
+                      git commit -m "chore(release): v$VERSION [skip ci]"
+                      git push origin HEAD:master
+                  fi
+                  if ! git rev-parse "v$VERSION" >/dev/null 2>&1; then
+                      git tag -a "v$VERSION" -m "v$VERSION"
+                      git push origin "v$VERSION"
+                  fi
+
+            - name: Create or update GitHub Release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ steps.bump.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+                    || gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "9router v$VERSION" --notes "9router release v$VERSION"
+
     build:
         name: Build ${{ matrix.target }}
+        needs: version
         runs-on: ubuntu-latest
         strategy:
             fail-fast: false
@@ -23,11 +92,23 @@ jobs:
                       archive: 9router-linux-arm64.tar.gz
         steps:
             - uses: actions/checkout@v7
+              with:
+                  ref: v${{ needs.version.outputs.version }}
+                  fetch-depth: 0
 
             - uses: actions/setup-node@v6
               with:
                   node-version: 22
                   cache: npm
+
+            - name: Validate release version against manifests
+              env:
+                  VERSION: ${{ needs.version.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  test "$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" = "$VERSION"
+                  test "$(node -p 'require("./npm/package.json").version')" = "$VERSION"
+                  test "$(grep -A1 '^name = "nine-router"' Cargo.lock | grep '^version = ' | cut -d'"' -f2)" = "$VERSION"
 
             - name: Install frontend dependencies
               run: npm ci --legacy-peer-deps
@@ -42,14 +123,17 @@ jobs:
                   target: ${{ matrix.target }}
                   archive: ${{ matrix.archive }}
                   include: resources/views,public,database/migrations
+                  ref: refs/tags/v${{ needs.version.outputs.version }}
                   token: ${{ secrets.GITHUB_TOKEN }}
 
     publish-npm:
         name: Publish npm wrapper
-        needs: build
+        needs: [version, build]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
+              with:
+                  ref: v${{ needs.version.outputs.version }}
 
             - uses: actions/setup-node@v6
               with:
@@ -60,4 +144,69 @@ jobs:
               working-directory: npm
               env:
                   NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-              run: npm publish --access public
+                  VERSION: ${{ needs.version.outputs.version }}
+              run: |
+                  npm publish --access public
+
+    deploy:
+        name: Deploy versioned GitHub Release to both VPS hosts
+        needs: [version, build]
+        runs-on: ubuntu-latest
+        steps:
+            - name: Download Linux amd64 release asset
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ needs.version.outputs.version }}
+              run: |
+                  gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern '9router-linux-amd64.tar.gz'
+                  test -s 9router-linux-amd64.tar.gz
+
+            - name: Deploy to orange
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p ~/.ssh
+                  printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/orange_key
+                  chmod 600 ~/.ssh/orange_key
+                  ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+                  scp -i ~/.ssh/orange_key 9router-linux-amd64.tar.gz "$VPS_USER@$VPS_HOST:/tmp/9router-linux-amd64.tar.gz"
+                  ssh -i ~/.ssh/orange_key "$VPS_USER@$VPS_HOST" 'sudo -n bash -s' <<'EOF'
+                  set -euo pipefail
+                  APP=/opt/9router
+                  RELEASES=$APP/releases
+                  CURRENT=$APP/current
+                  DATA_DIR=/var/lib/9router
+                  VERSION=$(tar -xOf /tmp/9router-linux-amd64.tar.gz ./9router 2>/dev/null || true)
+                  SHA=$(tar -xzOf /tmp/9router-linux-amd64.tar.gz ./.deploy-sha 2>/dev/null || echo release)
+                  RELEASE=$RELEASES/$SHA
+                  mkdir -p "$RELEASES" "$DATA_DIR" "$RELEASE"
+                  tar -xzf /tmp/9router-linux-amd64.tar.gz -C "$RELEASE" --exclude=.deploy-sha
+                  chmod +x "$RELEASE/9router"
+                  mkdir -p "$RELEASE/storage"
+                  ln -sfn "$DATA_DIR" "$RELEASE/storage/app"
+                  if [ -f "$APP/.env" ]; then
+                      (cd "$RELEASE" && set -a && . "$APP/.env" && set +a && ./9router migrate --force)
+                  fi
+                  ln -sfn "$RELEASE" "$CURRENT"
+                  if [ -f "$CURRENT/deploy/orange/launcher.sh" ]; then install -m 0755 "$CURRENT/deploy/orange/launcher.sh" "$APP/bin/9router"; fi
+                  systemctl restart 9router
+                  systemctl is-active --quiet 9router
+                  rm -f /tmp/9router-linux-amd64.tar.gz
+                  EOF
+
+            - name: Deploy to imrnes
+              env:
+                  IMRNES_HOST: ${{ secrets.IMRNES_HOST }}
+                  IMRNES_USER: ${{ secrets.IMRNES_USER }}
+                  IMRNES_SSH_KEY: ${{ secrets.IMRNES_SSH_KEY }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p ~/.ssh
+                  printf '%s\n' "$IMRNES_SSH_KEY" > ~/.ssh/imrnes_key
+                  chmod 600 ~/.ssh/imrnes_key
+                  ssh-keyscan -H "$IMRNES_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+                  scp -O -i ~/.ssh/imrnes_key 9router-linux-amd64.tar.gz "$IMRNES_USER@$IMRNES_HOST:upload/9router-payload.tar.gz"
+                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" release
