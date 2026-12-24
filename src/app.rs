@@ -22,6 +22,13 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            middleware.trust_hosts([
+                "9router.asepharyana.my.id",
+                "ai.asepharyana.my.id",
+                "omniroute.imrnes.team",
+                "127.0.0.1",
+                "localhost",
+            ]);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
