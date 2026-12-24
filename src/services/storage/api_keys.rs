@@ -1,0 +1,158 @@
+use laravel::db;
+use serde_json::{Value, json};
+
+use super::{new_id, now_iso};
+
+fn row_to_json(row: &laravel::db::Row) -> laravel::Result<Value> {
+    let get_str = |name: &str| -> laravel::Result<Option<String>> { row.try_get::<Option<String>>(name) };
+    let get_i64 = |name: &str| -> laravel::Result<Option<i64>> { row.try_get::<Option<i64>>(name) };
+    let get_f64 = |name: &str| -> laravel::Result<Option<f64>> { row.try_get::<Option<f64>>(name) };
+    Ok(json!({
+        "id": get_str("id")?,
+        "key": get_str("key")?,
+        "name": get_str("name")?,
+        "machineId": get_str("machineId")?,
+        "isActive": get_i64("isActive")?.unwrap_or(1) != 0,
+        "createdAt": get_str("createdAt")?,
+        "tokenLimit": get_i64("tokenLimit")?.unwrap_or(0),
+        "usedTokens": get_i64("usedTokens")?.unwrap_or(0),
+        "resetInterval": get_str("resetInterval")?.unwrap_or_else(|| "never".to_string()),
+        "lastResetAt": get_str("lastResetAt")?,
+        "allowedModels": get_str("allowedModels")?.unwrap_or_else(|| "*".to_string()),
+        "allowedEndpoints": get_str("allowedEndpoints")?.unwrap_or_else(|| "[]".to_string()),
+        "rpmLimit": get_i64("rpmLimit")?.unwrap_or(0),
+        "tpmLimit": get_i64("tpmLimit")?.unwrap_or(0),
+        "ipWhitelist": get_str("ipWhitelist")?.unwrap_or_default(),
+        "expiresAt": get_str("expiresAt")?,
+        "systemPrompt": get_str("systemPrompt")?.unwrap_or_default(),
+        "permissions": get_str("permissions")?.unwrap_or_default(),
+        "createdBy": get_str("createdBy")?.unwrap_or_default(),
+        "limitKind": get_str("limitKind")?.unwrap_or_else(|| "tokens".to_string()),
+        "requestLimit": get_i64("requestLimit")?.unwrap_or(0),
+        "usedRequests": get_i64("usedRequests")?.unwrap_or(0),
+        "dailyCostLimit": get_f64("dailyCostLimit")?.unwrap_or(0.0),
+        "costSpent": get_f64("costSpent")?.unwrap_or(0.0),
+        "costDay": get_str("costDay")?.unwrap_or_default(),
+        "accessRestricted": get_i64("accessRestricted")?.unwrap_or(0) != 0,
+        "accessAllow": get_str("accessAllow")?.unwrap_or_else(|| "[]".to_string()),
+    }))
+}
+
+pub async fn list() -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT id, key, name, machineId, isActive, createdAt, tokenLimit, usedTokens, resetInterval, lastResetAt, allowedModels, allowedEndpoints, rpmLimit, tpmLimit, ipWhitelist, expiresAt, systemPrompt, permissions, createdBy, limitKind, requestLimit, usedRequests, dailyCostLimit, costSpent, costDay, accessRestricted, accessAllow FROM apiKeys ORDER BY createdAt DESC"
+    )
+    .select()
+    .await?;
+    rows.iter().map(row_to_json).collect()
+}
+
+pub async fn get(id: &str) -> laravel::Result<Option<Value>> {
+    let row = db::query!(
+        "SELECT id, key, name, machineId, isActive, createdAt, tokenLimit, usedTokens, resetInterval, lastResetAt, allowedModels, allowedEndpoints, rpmLimit, tpmLimit, ipWhitelist, expiresAt, systemPrompt, permissions, createdBy, limitKind, requestLimit, usedRequests, dailyCostLimit, costSpent, costDay, accessRestricted, accessAllow FROM apiKeys WHERE id = {id}"
+    )
+    .select_one()
+    .await?;
+    row.as_ref().map(row_to_json).transpose()
+}
+
+pub async fn find_by_key(key: &str) -> laravel::Result<Option<Value>> {
+    let row = db::query!(
+        "SELECT id, key, name, machineId, isActive, createdAt, tokenLimit, usedTokens, resetInterval, lastResetAt, allowedModels, allowedEndpoints, rpmLimit, tpmLimit, ipWhitelist, expiresAt, systemPrompt, permissions, createdBy, limitKind, requestLimit, usedRequests, dailyCostLimit, costSpent, costDay, accessRestricted, accessAllow FROM apiKeys WHERE key = {key}"
+    )
+    .select_one()
+    .await?;
+    row.as_ref().map(row_to_json).transpose()
+}
+
+pub async fn create(input: &Value) -> laravel::Result<Value> {
+    let id = input
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(new_id);
+    let key = input
+        .get("key")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("sk-{}", new_id().replace('-', "")));
+    let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+    let machine_id = input.get("machineId").and_then(Value::as_str);
+    let is_active = if input.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let created_at = now_iso();
+    let token_limit = input.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
+    let reset_interval = input.get("resetInterval").and_then(Value::as_str).unwrap_or("never");
+    let allowed_models = input.get("allowedModels").and_then(Value::as_str).unwrap_or("*");
+    let allowed_endpoints = input.get("allowedEndpoints").and_then(Value::as_str).unwrap_or("[]");
+    let rpm_limit = input.get("rpmLimit").and_then(Value::as_i64).unwrap_or(0);
+    let tpm_limit = input.get("tpmLimit").and_then(Value::as_i64).unwrap_or(0);
+    let ip_whitelist = input.get("ipWhitelist").and_then(Value::as_str).unwrap_or("");
+    let expires_at = input.get("expiresAt").and_then(Value::as_str);
+    let system_prompt = input.get("systemPrompt").and_then(Value::as_str).unwrap_or("");
+    let permissions = input.get("permissions").and_then(Value::as_str).unwrap_or("");
+    let created_by = input.get("createdBy").and_then(Value::as_str).unwrap_or("");
+    let limit_kind = input.get("limitKind").and_then(Value::as_str).unwrap_or("tokens");
+    let request_limit = input.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
+    let daily_cost_limit = input.get("dailyCostLimit").and_then(Value::as_f64).unwrap_or(0.0);
+    let access_restricted = if input.get("accessRestricted").and_then(Value::as_bool) == Some(true) { 1 } else { 0 };
+    let access_allow = input.get("accessAllow").and_then(Value::as_str).unwrap_or("[]");
+
+    db::query!(
+        "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, tokenLimit, usedTokens, resetInterval, allowedModels, allowedEndpoints, rpmLimit, tpmLimit, ipWhitelist, expiresAt, systemPrompt, permissions, createdBy, limitKind, requestLimit, usedRequests, dailyCostLimit, costSpent, costDay, accessRestricted, accessAllow) VALUES ({id}, {key}, {name}, {machine_id}, {is_active}, {created_at}, {token_limit}, 0, {reset_interval}, {allowed_models}, {allowed_endpoints}, {rpm_limit}, {tpm_limit}, {ip_whitelist}, {expires_at}, {system_prompt}, {permissions}, {created_by}, {limit_kind}, {request_limit}, 0, {daily_cost_limit}, 0.0, '', {access_restricted}, {access_allow})"
+    )
+    .insert()
+    .await?;
+
+    Ok(get(&id).await?.unwrap_or(Value::Null))
+}
+
+pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
+    let Some(existing) = get(id).await? else {
+        return Ok(None);
+    };
+    let mut merged = existing.clone();
+    if let (Some(target), Some(source)) = (merged.as_object_mut(), patch.as_object()) {
+        for (key, value) in source {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    let name = merged.get("name").and_then(Value::as_str).unwrap_or("");
+    let is_active = if merged.get("isActive").and_then(Value::as_bool) == Some(false) { 0 } else { 1 };
+    let token_limit = merged.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
+    let reset_interval = merged.get("resetInterval").and_then(Value::as_str).unwrap_or("never");
+    let allowed_models = merged.get("allowedModels").and_then(Value::as_str).unwrap_or("*");
+    let allowed_endpoints = merged.get("allowedEndpoints").and_then(Value::as_str).unwrap_or("[]");
+    let rpm_limit = merged.get("rpmLimit").and_then(Value::as_i64).unwrap_or(0);
+    let tpm_limit = merged.get("tpmLimit").and_then(Value::as_i64).unwrap_or(0);
+    let ip_whitelist = merged.get("ipWhitelist").and_then(Value::as_str).unwrap_or("");
+    let expires_at = merged.get("expiresAt").and_then(Value::as_str);
+    let system_prompt = merged.get("systemPrompt").and_then(Value::as_str).unwrap_or("");
+    let permissions = merged.get("permissions").and_then(Value::as_str).unwrap_or("");
+    let limit_kind = merged.get("limitKind").and_then(Value::as_str).unwrap_or("tokens");
+    let request_limit = merged.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
+    let daily_cost_limit = merged.get("dailyCostLimit").and_then(Value::as_f64).unwrap_or(0.0);
+    let access_restricted = if merged.get("accessRestricted").and_then(Value::as_bool) == Some(true) { 1 } else { 0 };
+    let access_allow = merged.get("accessAllow").and_then(Value::as_str).unwrap_or("[]");
+
+    db::query!(
+        "UPDATE apiKeys SET name = {name}, isActive = {is_active}, tokenLimit = {token_limit}, resetInterval = {reset_interval}, allowedModels = {allowed_models}, allowedEndpoints = {allowed_endpoints}, rpmLimit = {rpm_limit}, tpmLimit = {tpm_limit}, ipWhitelist = {ip_whitelist}, expiresAt = {expires_at}, systemPrompt = {system_prompt}, permissions = {permissions}, limitKind = {limit_kind}, requestLimit = {request_limit}, dailyCostLimit = {daily_cost_limit}, accessRestricted = {access_restricted}, accessAllow = {access_allow} WHERE id = {id}"
+    )
+    .update()
+    .await?;
+
+    get(id).await
+}
+
+pub async fn delete(id: &str) -> laravel::Result<bool> {
+    let affected = db::query!("DELETE FROM apiKeys WHERE id = {id}").delete().await?;
+    Ok(affected > 0)
+}
+
+pub async fn add_usage(id: &str, tokens: i64, requests: i64) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE apiKeys SET usedTokens = usedTokens + {tokens}, usedRequests = usedRequests + {requests} WHERE id = {id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}

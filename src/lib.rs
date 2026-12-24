@@ -1,4 +1,5 @@
 mod app;
+pub mod auth;
 pub mod config;
 mod console;
 pub mod events;
@@ -6,6 +7,7 @@ pub mod http;
 pub mod listeners;
 pub mod models;
 pub mod routes;
+pub mod services;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;

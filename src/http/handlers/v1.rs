@@ -1,0 +1,90 @@
+use laravel::http::Request;
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+use crate::services::gateway::chat::{self, ClientFormat};
+use crate::services::gateway::providers;
+use crate::services::storage::combos;
+
+pub async fn models() -> laravel::Result<Json<Value>> {
+    let mut data = providers::openai_model_list(None);
+    for combo in combos::list().await? {
+        if let Some(name) = combo.get("name").and_then(Value::as_str) {
+            data.push(json!({
+                "id": name,
+                "object": "model",
+                "created": 0,
+                "owned_by": "combo",
+                "name": name,
+            }));
+        }
+    }
+    Ok(Json(json!({ "object": "list", "data": data })))
+}
+
+pub async fn chat_completions(request: Request) -> laravel::Result<Response> {
+    chat::handle(request, ClientFormat::OpenAi).await
+}
+
+pub async fn messages(request: Request) -> laravel::Result<Response> {
+    chat::handle(request, ClientFormat::Claude).await
+}
+
+pub async fn responses(request: Request) -> laravel::Result<Response> {
+    chat::handle(request, ClientFormat::Responses).await
+}
+
+pub async fn embeddings(request: Request) -> laravel::Result<Response> {
+    chat::passthrough(request, "/embeddings").await
+}
+
+pub async fn images(request: Request) -> laravel::Result<Response> {
+    chat::passthrough(request, "/images/generations").await
+}
+
+pub async fn audio_speech(request: Request) -> laravel::Result<Response> {
+    chat::passthrough(request, "/audio/speech").await
+}
+
+pub async fn audio_transcriptions(request: Request) -> laravel::Result<Response> {
+    chat::passthrough(request, "/audio/transcriptions").await
+}
+
+pub async fn retrieve_model(
+    Params((provider, model)): Params<(String, String)>,
+) -> Json<Value> {
+    Json(json!({
+        "id": format!("{provider}/{model}"),
+        "object": "model",
+        "created": 0,
+        "owned_by": provider,
+    }))
+}
+
+/// Management model catalog used by the dashboard `/api/models`.
+pub async fn catalog() -> Json<Value> {
+    let mut providers_out = Vec::new();
+    for entry in providers::all() {
+        let alias = providers::alias_of(entry);
+        let models: Vec<Value> = providers::models(entry)
+            .iter()
+            .filter_map(|model| {
+                let id = model.get("id").and_then(Value::as_str)?;
+                Some(json!({
+                    "id": format!("{alias}/{id}"),
+                    "name": model.get("name").and_then(Value::as_str).unwrap_or(id),
+                    "kind": model.get("kind").or_else(|| model.get("type")).and_then(Value::as_str).unwrap_or("llm"),
+                    "contextLength": model.get("contextLength").or_else(|| model.get("context_length")).and_then(Value::as_i64),
+                    "pricing": model.get("pricing").cloned(),
+                }))
+            })
+            .collect();
+        providers_out.push(json!({
+            "id": providers::id_of(entry),
+            "alias": alias,
+            "name": entry.get("name").and_then(Value::as_str).unwrap_or(alias),
+            "models": models,
+        }));
+    }
+    Json(json!({ "providers": providers_out }))
+}

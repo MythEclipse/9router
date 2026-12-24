@@ -1,1 +1,12 @@
+pub mod auth;
+pub mod changelog;
+pub mod combos;
+pub mod health;
+pub mod keys;
+pub mod provider_nodes;
+pub mod providers;
+pub mod proxy_pools;
+pub mod settings;
+pub mod usage;
+pub mod v1;
 pub mod welcome;
