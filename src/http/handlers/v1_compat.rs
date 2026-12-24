@@ -394,3 +394,67 @@ pub async fn web_fetch(request: Request) -> laravel::Result<Response> {
         .with_status(502)),
     }
 }
+
+/// `POST /v1/videos/generations` — video generation through OpenAI-compatible providers.
+pub async fn video_generations(request: Request) -> laravel::Result<Response> {
+    chat::passthrough_tracked(request, "/videos/generations").await
+}
+
+/// `POST /v1/videos/edits` — video edits through OpenAI-compatible providers.
+pub async fn video_edits(request: Request) -> laravel::Result<Response> {
+    chat::passthrough_tracked(request, "/videos/edits").await
+}
+
+/// `POST /v1/videos/extensions` — video extensions through OpenAI-compatible providers.
+pub async fn video_extensions(request: Request) -> laravel::Result<Response> {
+    chat::passthrough_tracked(request, "/videos/extensions").await
+}
+
+/// `GET /v1/videos/{id}` — fetch a previously recorded video job.
+pub async fn video_show(Params(id): Params<String>) -> laravel::Result<Response> {
+    match kv::get("videoJobs", &id).await? {
+        Some(job) => Ok(Response::new(Json(job))),
+        None => Ok(Response::new(Json(
+            json!({ "error": { "message": "Video not found", "type": "invalid_request_error", "code": "not_found" } }),
+        ))
+        .with_status(404)),
+    }
+}
+
+/// `GET /v1/streams/{id}` — fetch a recorded stream descriptor.
+pub async fn stream_show(Params(id): Params<String>) -> laravel::Result<Response> {
+    match kv::get("streams", &id).await? {
+        Some(stream) => Ok(Response::new(Json(stream))),
+        None => Ok(Response::new(Json(
+            json!({ "error": { "message": "Stream not found", "type": "invalid_request_error", "code": "not_found" } }),
+        ))
+        .with_status(404)),
+    }
+}
+
+/// `POST /v1/code/sessions/{id}/worker/{worker}` — accept a worker assignment.
+pub async fn code_session_worker(
+    Params((id, worker)): Params<(String, String)>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let record = json!({
+        "id": id,
+        "worker": worker,
+        "status": "accepted",
+        "payload": body,
+        "createdAt": now_iso(),
+    });
+    kv::put("codeSessions", &id, &record).await?;
+    Ok(Response::new(Json(record)).with_status(202))
+}
+
+/// `POST /v1/systemone` — forward to the OpenAI-compatible chat surface.
+pub async fn systemone(request: Request) -> laravel::Result<Response> {
+    chat::passthrough(request, "/chat/completions").await
+}
+
+/// `POST /v1/api/chat` — Ollama-style chat mapped to the OpenAI handler.
+pub async fn api_chat(request: Request) -> laravel::Result<Response> {
+    chat::handle(request, ClientFormat::OpenAi).await
+}

@@ -201,3 +201,37 @@ async fn responses_compact_and_models_info(app: Application) {
 async fn web_fetch_validates_url(app: Application) {
     app.post("/api/v1/web/fetch").json(json!({})).await.assert_status(400);
 }
+
+#[laravel::test]
+async fn video_stream_code_session_and_api_chat_endpoints(app: Application) {
+    let base = start_mock().await;
+    seed_openai(&base).await;
+    let created = app::services::storage::api_keys::create(&json!({ "name": "video" }))
+        .await
+        .unwrap();
+    let auth = format!("Bearer {}", created["key"].as_str().unwrap());
+
+    app.post("/api/v1/videos/generations")
+        .header("authorization", &auth)
+        .json(json!({ "model": "openai/gpt-4o-mini", "prompt": "a cat" }))
+        .await
+        .assert_ok();
+    app.get("/api/v1/videos/chatcmpl-mock").await.assert_ok();
+    app.get("/api/v1/videos/missing").await.assert_status(404);
+    app.get("/api/v1/streams/missing").await.assert_status(404);
+
+    app.post("/api/v1/code/sessions/s1/worker/w1")
+        .json(json!({ "task": "build" }))
+        .await
+        .assert_status(202)
+        .assert_json_path("status", json!("accepted"));
+
+    app.post("/api/v1/api/chat")
+        .header("authorization", &auth)
+        .json(json!({ "model": "openai/gpt-4o-mini", "messages": [{ "role": "user", "content": "hi" }] }))
+        .await
+        .assert_ok();
+
+    let models = app.get("/api/v1/models?kind=llm").await;
+    models.assert_ok().assert_see("openai/gpt-4o-mini");
+}

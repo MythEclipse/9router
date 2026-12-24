@@ -6,8 +6,14 @@ use crate::services::gateway::chat::{self, ClientFormat};
 use crate::services::gateway::providers;
 use crate::services::storage::combos;
 
-pub async fn models() -> laravel::Result<Json<Value>> {
-    let mut data = providers::openai_model_list(None);
+#[laravel::query]
+pub struct ModelListQuery {
+    kind: Option<String>,
+}
+
+pub async fn models(Query(query): Query<ModelListQuery>) -> laravel::Result<Json<Value>> {
+    let kind = query.kind.filter(|value| !value.is_empty() && value != "all");
+    let mut data = providers::openai_model_list(kind.as_deref());
     for combo in combos::list().await? {
         if let Some(name) = combo.get("name").and_then(Value::as_str) {
             data.push(json!({
