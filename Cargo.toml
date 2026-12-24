@@ -29,6 +29,7 @@ sha2 = "0.10"
 hmac = "0.12"
 base64 = "0.22"
 hex = "0.4"
+rusqlite = "0.43"
 axum = "0.8"
 http = "1"
 

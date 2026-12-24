@@ -137,5 +137,11 @@ modes, interactive launcher menu, deploy payload workflow wiring, hook-driven se
 
 Done: README and `docs/ARCHITECTURE.md` rewritten for the Rust single-crate architecture.
 
+Added: `legacy:import [source] [--dry-run]` imports legacy SQLite tables (apiKeys,
+providerConnections, combos, providerNodes, proxyPools, settings, usageHistory, usageDaily,
+requestDetails, security/access events, errorLogs) and legacy JSON files (db.json, usage.json,
+disabledModels.json, request-details.json) verified on a synthetic legacy database; CLI commands
+`serve --port --host --tray`, `connect`, `show`, `xai:video`, `tray [--install]`.
+
 Not done: legacy data import verification against a real `DATA_DIR`, production cutover on
 imrnes/orange, removing migration baseline files (`docs/migration/*` snapshots).
