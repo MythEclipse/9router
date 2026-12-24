@@ -1,6 +1,6 @@
 {
   "name": "9router-api",
-  "version": "37.2.2",
+  "version": "37.3.0",
   "private": true,
   "type": "module",
   "exports": {
