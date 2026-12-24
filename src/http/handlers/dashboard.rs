@@ -69,6 +69,20 @@ pub async fn usage_page() -> laravel::Result<Page> {
     Ok(inertia::render("Usage", props! { totals, history }))
 }
 
+pub async fn diagnostics_page() -> laravel::Result<Page> {
+    let latency = crate::http::handlers::usage::latency_payload().await?;
+    let comparison = crate::http::handlers::usage::model_comparison_payload().await?;
+    let logs = crate::services::storage::observability::list_error_logs(200).await?;
+    Ok(inertia::render(
+        "Diagnostics",
+        props! {
+            latency => latency,
+            models => comparison["models"].clone(),
+            logs => logs,
+        },
+    ))
+}
+
 pub async fn security_page() -> laravel::Result<Page> {
     let events = crate::services::storage::observability::list_security_events(200).await?;
     Ok(inertia::render("Security", props! { events }))
@@ -153,7 +167,6 @@ resource_page!(
     dashboard_jobs_page => ("Dashboard Jobs", "/api/dashboard-jobs"),
     queue_page => ("Queue", "/api/queue"),
     backup_page => ("Backup", "/api/backup"),
-    diagnostics_page => ("Diagnostics", "/api/usage/latency"),
     tray_page => ("Tray", "/api/config/tray"),
     skills_page => ("Skills", "/api/config/skills"),
     settings_history_page => ("Settings History", "/api/settings/history"),

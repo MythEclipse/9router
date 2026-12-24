@@ -159,7 +159,7 @@ pub async fn errors() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/usage/latency` — latency distribution summary.
-pub async fn latency() -> laravel::Result<Json<Value>> {
+pub async fn latency_payload() -> laravel::Result<Value> {
     let mut values: Vec<i64> = usage::recent(2000)
         .await?
         .iter()
@@ -177,16 +177,21 @@ pub async fn latency() -> laravel::Result<Json<Value>> {
     } else {
         values[(count as f64 * 0.95) as usize % count]
     };
-    Ok(Json(json!({
+    Ok(json!({
         "count": count,
         "avgMs": avg,
         "p95Ms": p95,
         "maxMs": values.last().copied().unwrap_or(0),
-    })))
+    }))
+}
+
+/// `GET /api/usage/latency` — latency percentiles across recent requests.
+pub async fn latency() -> laravel::Result<Json<Value>> {
+    Ok(Json(latency_payload().await?))
 }
 
 /// `GET /api/usage/model-comparison` — per-model performance comparison.
-pub async fn model_comparison() -> laravel::Result<Json<Value>> {
+pub async fn model_comparison_payload() -> laravel::Result<Value> {
     let entries = usage::recent(5000).await?;
     let rows: Vec<Value> = group_by(&entries, "model")
         .into_iter()
@@ -196,7 +201,11 @@ pub async fn model_comparison() -> laravel::Result<Json<Value>> {
             summary
         })
         .collect();
-    Ok(Json(json!({ "models": rows })))
+    Ok(json!({ "models": rows }))
+}
+
+pub async fn model_comparison() -> laravel::Result<Json<Value>> {
+    Ok(Json(model_comparison_payload().await?))
 }
 
 /// `GET /api/usage/pools` and `/providers` — grouped usage.
