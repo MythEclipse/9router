@@ -62,9 +62,36 @@ jobs:
                     || gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
                          --title "9router v$VERSION" --notes "Release v$VERSION (Cargo.toml, Cargo.lock and npm/package.json updated together)."
 
+    frontend:
+        name: Build frontend assets
+        needs: version
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.version.outputs.tag }}
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Build frontend
+              run: |
+                  npm ci --legacy-peer-deps
+                  npm run build
+
+            - name: Upload built public assets
+              uses: actions/upload-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
+                  if-no-files-found: error
+                  retention-days: 1
+
     build-and-release:
         name: Build and publish release ${{ needs.version.outputs.tag }}
-        needs: version
+        needs: [version, frontend]
         runs-on: ubuntu-latest
         outputs:
             version: ${{ needs.version.outputs.version }}
@@ -83,12 +110,8 @@ jobs:
 
             - uses: Swatinem/rust-cache@v2
               with:
+                  key: amd64
                   cache-on-failure: true
-
-            - uses: actions/setup-node@v7
-              with:
-                  node-version: 24
-                  cache: npm
 
             - name: Validate version in manifests equals tag
               env:
@@ -99,10 +122,11 @@ jobs:
                   test "$(node -p 'require("./npm/package.json").version')" = "$VERSION"
                   test "$(grep -A1 '^name = "nine-router"' Cargo.lock | grep '^version = ' | cut -d'"' -f2)" = "$VERSION"
 
-            - name: Build frontend assets
-              run: |
-                  npm ci --legacy-peer-deps
-                  npm run build
+            - name: Download built frontend assets
+              uses: actions/download-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
 
             - name: Build release binary
               run: cargo build --release --bin 9router
@@ -134,22 +158,23 @@ jobs:
 
     build-arm64:
         name: Build aarch64 release asset
-        needs: [version, build-and-release]
+        needs: [version, frontend]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
               with:
                   ref: ${{ needs.version.outputs.tag }}
 
-            - uses: actions/setup-node@v7
+            - uses: Swatinem/rust-cache@v2
               with:
-                  node-version: 24
-                  cache: npm
+                  key: arm64
+                  cache-on-failure: true
 
-            - name: Build frontend assets
-              run: |
-                  npm ci --legacy-peer-deps
-                  npm run build
+            - name: Download built frontend assets
+              uses: actions/download-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
 
             - name: Build and upload aarch64 binary
               uses: taiki-e/upload-rust-binary-action@v1
