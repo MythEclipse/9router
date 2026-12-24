@@ -1498,9 +1498,9 @@ dependencies = [
 
 [[package]]
 name = "inventory"
-version = "0.3.27"
+version = "0.3.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e1441be27a32db5bbd5cc938e6f105fb6b3b89a00b89640c85faed43d1287fe"
+checksum = "64ad5fe91052651781b7204eb3fcdd0fe98b3b4142309d1490e84ca7876b9387"
 dependencies = [
  "rustversion",
 ]
@@ -2512,7 +2512,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nine-router"
-version = "38.0.2"
+version = "38.0.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
