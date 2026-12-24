@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, auth, changelog, combos, health, keys, models, observability, provider_nodes, providers, proxy_pools,
-    settings, usage, v1, v1_compat,
+    admin, auth, changelog, combos, extras, health, keys, models, observability, provider_nodes, providers,
+    proxy_pools, settings, usage, v1, v1_compat,
 };
 use crate::http::middleware::dashboard_auth;
 
@@ -59,6 +59,9 @@ pub fn routes(route: &mut Router) {
         route.get("/keys/{id}", keys::show);
         route.patch("/keys/{id}", keys::update);
         route.delete("/keys/{id}", keys::destroy);
+        route.post("/keys/{id}/test", keys::test_key);
+        route.post("/keys/{id}/validate", keys::test_key);
+        route.post("/keys/{id}/reset-usage", keys::reset_usage);
 
         route.get("/combos", combos::index);
         route.post("/combos", combos::store);
@@ -163,6 +166,7 @@ pub fn routes(route: &mut Router) {
         route.post("/settings/require-login", admin::require_login_update);
         route.put("/settings/require-login", admin::require_login_update);
         route.post("/settings/proxy-test", admin::proxy_test);
+        route.post("/settings/password", admin::password_change);
         route.get("/theme", admin::theme_show);
         route.put("/theme", admin::theme_update);
         route.post("/theme", admin::theme_update);
@@ -176,5 +180,35 @@ pub fn routes(route: &mut Router) {
         route.get("/notifications/alerts", admin::notifications_alerts);
         route.post("/notifications/scan", admin::notifications_scan);
         route.post("/oauth/{provider}/{action}", admin::oauth_action);
+
+        // CLI tools, cloud, tunnel, generic config groups, memory, translator, media, jobs.
+        route.get("/cli-tools", extras::cli_tools_index);
+        route.post("/cli-tools/{tool}/configure", extras::cli_tool_configure);
+        route.get("/cli-tools/{tool}/config", extras::cli_tool_config);
+        route.get("/cloud/status", extras::cloud_status);
+        route.post("/cloud/sync", extras::cloud_sync);
+        route.get("/tunnel/status", extras::tunnel_status);
+        route.post("/tunnel/start", extras::tunnel_start);
+        route.post("/tunnel/stop", extras::tunnel_stop);
+        route.get("/headroom", extras::headroom_show);
+        route.post("/headroom", extras::headroom_update);
+        route.get("/pxpipe", extras::pxpipe_show);
+        route.post("/pxpipe", extras::pxpipe_update);
+        route.get("/plugins", extras::plugins_show);
+        route.post("/plugins", extras::plugins_update);
+        route.get("/mcp", extras::mcp_show);
+        route.post("/mcp", extras::mcp_update);
+        route.get("/config/{group}", extras::config_show);
+        route.post("/config/{group}", extras::config_update);
+        route.get("/memory", extras::memory_index);
+        route.post("/memory", extras::memory_store);
+        route.delete("/memory/{id}", extras::memory_destroy);
+        route.get("/translator/status", extras::translator_status);
+        route.post("/translator/test", extras::translator_test);
+        route.get("/media-providers", extras::media_providers);
+        route.post("/media-providers", extras::media_providers_update);
+        route.get("/dashboard-jobs", extras::dashboard_jobs_index);
+        route.post("/dashboard-jobs", extras::dashboard_jobs_store);
+        route.get("/queue", extras::queue_status);
     });
 }

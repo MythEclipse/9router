@@ -3,6 +3,7 @@ pub mod auth;
 pub mod changelog;
 pub mod combos;
 pub mod dashboard;
+pub mod extras;
 pub mod health;
 pub mod keys;
 pub mod models;

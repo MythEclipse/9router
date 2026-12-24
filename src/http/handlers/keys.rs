@@ -53,3 +53,55 @@ pub async fn bulk(request: Request) -> laravel::Result<Response> {
     }
     Ok(Response::new(Json(json!({ "keys": created }))).with_status(201))
 }
+
+fn key_usable(key: &Value) -> (bool, Vec<&'static str>) {
+    let mut issues = Vec::new();
+    if !key.get("isActive").and_then(Value::as_bool).unwrap_or(true) {
+        issues.push("inactive");
+    }
+    if let Some(raw) = key.get("expiresAt").and_then(Value::as_str)
+        && !raw.trim().is_empty()
+        && chrono::DateTime::parse_from_rfc3339(raw.trim())
+            .map(|dt| dt.with_timezone(&chrono::Utc) <= chrono::Utc::now())
+            .unwrap_or(false)
+    {
+        issues.push("expired");
+    }
+    let token_limit = key.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
+    let used_tokens = key.get("usedTokens").and_then(Value::as_i64).unwrap_or(0);
+    if token_limit > 0 && used_tokens >= token_limit {
+        issues.push("token_limit_exceeded");
+    }
+    let request_limit = key.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
+    let used_requests = key.get("usedRequests").and_then(Value::as_i64).unwrap_or(0);
+    if request_limit > 0 && used_requests >= request_limit {
+        issues.push("request_limit_exceeded");
+    }
+    (issues.is_empty(), issues)
+}
+
+/// `POST /api/keys/{id}/test` and `/validate` — check a key's usability.
+pub async fn test_key(Params(id): Params<String>) -> laravel::Result<Response> {
+    match api_keys::get(&id).await? {
+        Some(key) => {
+            let (ok, issues) = key_usable(&key);
+            Ok(Response::new(Json(json!({
+                "ok": ok,
+                "issues": issues,
+                "active": key.get("isActive"),
+                "allowedModels": key.get("allowedModels"),
+                "expiresAt": key.get("expiresAt"),
+            }))))
+        }
+        None => Ok(Response::new(Json(json!({ "ok": false, "error": "API key not found" }))).with_status(404)),
+    }
+}
+
+/// `POST /api/keys/{id}/reset-usage` — clear usage counters for a key.
+pub async fn reset_usage(Params(id): Params<String>) -> laravel::Result<Response> {
+    if api_keys::get(&id).await?.is_none() {
+        return Ok(Response::new(Json(json!({ "error": "API key not found" }))).with_status(404));
+    }
+    api_keys::reset_usage(&id).await?;
+    Ok(Response::new(Json(json!({ "ok": true, "id": id }))))
+}

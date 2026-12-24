@@ -5,17 +5,75 @@ use serde_json::{Value, json};
 use crate::auth;
 use crate::services::storage::api_keys;
 
+const MAX_LOGIN_FAILURES: i64 = 10;
+const LOGIN_WINDOW_SECS: i64 = 900;
+
+fn client_ip(request: &Request) -> String {
+    request
+        .header("x-forwarded-for")
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| request.header("x-real-ip").map(str::trim))
+        .unwrap_or("local")
+        .to_string()
+}
+
+async fn login_blocked(ip: &str) -> bool {
+    let Ok(Some(record)) = crate::services::storage::kv::get("login_attempts", ip).await else {
+        return false;
+    };
+    let count = record.get("count").and_then(Value::as_i64).unwrap_or(0);
+    let first = record.get("firstAt").and_then(Value::as_i64).unwrap_or(0);
+    let now = chrono::Utc::now().timestamp();
+    now - first < LOGIN_WINDOW_SECS && count >= MAX_LOGIN_FAILURES
+}
+
+async fn record_login_failure(ip: &str) {
+    let now = chrono::Utc::now().timestamp();
+    let current = crate::services::storage::kv::get("login_attempts", ip)
+        .await
+        .ok()
+        .flatten();
+    let (count, first_at) = match current {
+        Some(record) => {
+            let count = record.get("count").and_then(Value::as_i64).unwrap_or(0);
+            let first = record.get("firstAt").and_then(Value::as_i64).unwrap_or(now);
+            if now - first >= LOGIN_WINDOW_SECS {
+                (1, now)
+            } else {
+                (count + 1, first)
+            }
+        }
+        None => (1, now),
+    };
+    let _ =
+        crate::services::storage::kv::put("login_attempts", ip, &json!({ "count": count, "firstAt": first_at })).await;
+}
+
+async fn clear_login_failures(ip: &str) {
+    let _ = crate::services::storage::kv::delete("login_attempts", ip).await;
+}
+
 pub async fn login(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let password = body.get("password").and_then(Value::as_str).unwrap_or("");
     let api_key = body.get("apiKey").or_else(|| body.get("key")).and_then(Value::as_str);
+    let ip = client_ip(&request);
 
     if !password.is_empty() {
+        if login_blocked(&ip).await {
+            return Ok(
+                Response::new(Json(json!({ "error": "Too many login attempts. Try again later." }))).with_status(429),
+            );
+        }
         if auth::password_matches(password).await {
+            clear_login_failures(&ip).await;
             let token = auth::create_token(&json!({ "role": "admin" }));
             return Ok(Response::new(Json(json!({ "ok": true, "role": "admin" })))
                 .with_header("set-cookie", auth::cookie_header(&token)));
         }
+        record_login_failure(&ip).await;
         return Ok(Response::new(Json(json!({ "error": "Invalid password" }))).with_status(401));
     }
 

@@ -98,10 +98,14 @@ model-comparison, pools, providers, sparks, token-savings, api-keys, available-m
 anomalies, request-logs, request-details), provider client/suggested-models/validate/test plus
 connection models/test/overrides, provider-node validate, proxy-pool bulk create and test.
 
-Not done: interactive OAuth flows (authorize/callback/exchange/poll), key validation/test,
-proxy pool test on upstream providers, cli-tools config writers, cloud sync,
-headroom/pxpipe/tunnel/plugins/mcp/memory/translator/media-providers/dashboard-jobs/queue,
-settings password change, login rate limiting, access event recording middleware,
+Added: key test/validate/reset-usage, settings password change, login rate limiting (10 failures
+per 15 min per IP), cli-tools list/configure/config snippets, cloud status/sync, tunnel
+status/start/stop, headroom/pxpipe/plugins/mcp config groups, memory CRUD, translator status/test,
+media-providers list/update, dashboard-jobs list/create, queue status.
+
+Not done: interactive OAuth flows (authorize/callback/exchange/poll), proxy pool test on upstream
+providers, cli-tools writing to real home-dir config files, cloud sync to an actual remote,
+tunnel process control (state only), access event recording middleware,
 legacy import from `DATA_DIR` files.
 
 ## Phase 6 — Dashboard (Inertia + React) — partially done

@@ -1,3 +1,14 @@
+# v37.7.0 (2026-12-24) · 1 commit
+
+## Features
+- **Management API**: add cli-tools, tunnel, memory, translator and media extras
+
+  New endpoints: CLI tool listing/configure/config snippets, cloud status/sync, tunnel status/start/stop, headroom/pxpipe/plugins/mcp config groups, memory CRUD, translator status/test round-trip, media-providers list/update, dashboard-jobs list/create, queue status, key test/validate/reset-usage.
+
+- **Security**: harden dashboard login and password handling
+
+  Login is rate limited to 10 failures per 15 minutes per IP (429), and `POST /api/settings/password` verifies the current password, enforces a 6-character minimum, and stores a bcrypt hash.
+
 # v37.6.0 (2026-12-24) · 1 commit
 
 ## Features
