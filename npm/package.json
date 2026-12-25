@@ -1,12 +1,40 @@
 {
     "name": "@asepharyana/9router",
     "version": "38.11.0",
-    "description": "9router AI gateway launcher",
+    "description": "Self-hosted AI routing gateway & dashboard (149 providers, OpenAI/Claude/Responses/Gemini compatible) — single Rust binary with npm launcher.",
+    "license": "MIT",
+    "author": "Asep Haryana (https://github.com/MythEclipse)",
+    "homepage": "https://9router.asepharyana.my.id",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/MythEclipse/9router.git"
+    },
+    "bugs": {
+        "url": "https://github.com/MythEclipse/9router/issues"
+    },
+    "keywords": [
+        "9router",
+        "ai-gateway",
+        "ai-router",
+        "llm-gateway",
+        "llm-proxy",
+        "openai",
+        "anthropic",
+        "claude",
+        "claude-code",
+        "codex",
+        "cursor",
+        "gemini",
+        "oauth",
+        "quota-tracker",
+        "rust"
+    ],
     "bin": {
         "9router": "bin/9router.js"
     },
     "files": [
-        "bin"
+        "bin",
+        "README.md"
     ],
     "scripts": {
         "postinstall": "node bin/install.js"

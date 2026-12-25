@@ -1,10 +1,57 @@
 # 9router
 
-A local AI routing gateway and dashboard built with [Laravel for Rust](https://laravel.com/rust/docs).
+[![npm version](https://img.shields.io/npm/v/@asepharyana/9router?label=npm)](https://www.npmjs.com/package/@asepharyana/9router)
+[![GitHub Release](https://img.shields.io/github/v/release/MythEclipse/9router)](https://github.com/MythEclipse/9router/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
-One binary (`9router`) serves the OpenAI/Claude/Responses/Gemini-compatible gateway, the management API, and the Inertia + React dashboard. Provider connections, API keys, combos, usage and settings live in a single SQLite database under `storage/app` (or `DATA_DIR`).
+A self-hosted AI routing gateway and dashboard built with [Laravel for Rust](https://laravel.com/rust/docs), Inertia v3, React, TypeScript, and Tailwind CSS.
 
-## Quick start
+One binary (`9router`) serves the OpenAI, Claude Messages, OpenAI Responses, and Gemini-compatible gateway, the management API, and the full web dashboard. Provider connections, API keys, combos, usage history, and settings live in a single SQLite database under `storage/app` (or `DATA_DIR`).
+
+## Highlights
+
+- **149 providers** with unified `provider/model` addressing, aliases, and cross-format request/response translation.
+- **Single-binary deployment** — Rust backend + embedded Inertia/React dashboard, no Node runtime required at runtime.
+- **Multi-account OAuth & quota tracker** — device code, PKCE, and callback flows plus live upstream quota monitoring.
+- **Sequential account rotation & tier lockouts** — round-robin cursor across accounts, persistent fill-first lockout, and CodeBuddy free/paid model tier locks.
+- **Proxy pools & latency-based routing** — proxy health/egress IP probing, EWMA latency ranking (`lowest-latency`, `nearest`, `smart`), and automatic VPN exit rotation.
+- **Usage analytics dashboard** — live SSE stream, overview cards, hourly/daily charts, leaderboard, error classification, token savings, and latency health with `Today` / `24h` / `7D` / `30D` / `60D` / `All` filtering.
+
+## Installation
+
+### Option 1: npm launcher (Linux amd64 / arm64)
+
+```bash
+npm install -g @asepharyana/9router
+9router
+```
+
+Or run once without global install:
+
+```bash
+npx @asepharyana/9router
+```
+
+### Option 2: Prebuilt release archive
+
+Download `9router-linux-amd64.tar.gz` or `9router-linux-arm64.tar.gz` from [GitHub Releases](https://github.com/MythEclipse/9router/releases), extract it, and run:
+
+```bash
+./9router migrate --force
+./9router
+```
+
+### Option 3: Docker
+
+```bash
+docker run -d \
+  --name 9router \
+  -p 20128:20128 \
+  -v 9router-data:/var/lib/9router \
+  ghcr.io/mytheclipse/9router:latest
+```
+
+### Option 4: From source
 
 ```bash
 cp .env.example .env
@@ -12,9 +59,9 @@ cargo run                 # serves http://0.0.0.0:20128
 npm run build             # rebuild dashboard assets after frontend changes
 ```
 
-First login uses `INITIAL_PASSWORD` from `.env` (default `123456`). Change it from Settings after logging in.
+First login uses `INITIAL_PASSWORD` from `.env` (default `123456`). Change it from **Settings** after logging in.
 
-Create a gateway API key from the dashboard or CLI:
+## CLI Usage
 
 ```bash
 cargo run -- keys:create --name local
@@ -22,7 +69,7 @@ cargo run -- providers:list
 cargo run -- combos:list
 ```
 
-## Gateway endpoints
+## Gateway Endpoints
 
 | Endpoint | Purpose |
 |---|---|
@@ -46,20 +93,24 @@ Models are addressed as `provider/model`, a combo name, or a model alias configu
 
 ## Management API
 
-All `/api/*` routes except `/api/health`, `/api/version`, `/api/init`, `/api/auth/*` and `/api/changelog` require the dashboard session cookie. Groups: settings (including history, rollback, export, auto-backup, proxy-test), keys, combos, providers, provider-nodes, proxy-pools, models (alias, custom, disabled, availability, test, catalog-sync), pricing, model-editor, usage, metrics, request-details, security/access events, error logs, tags, backup, notifications, oauth imports, theme, locale, shutdown.
+All `/api/*` routes except `/api/health`, `/api/version`, `/api/init`, `/api/auth/*` and `/api/changelog` require the dashboard session cookie.
 
-## Layout
+Groups: settings (history, rollback, export, auto-backup, proxy-test), keys, combos, providers, provider-nodes, proxy-pools (including egress check & rotate), models (alias, custom, disabled, availability, test, catalog-sync), pricing, model-editor, usage (period-filtered stats, chart, stream, leaderboard, errors, latency, token-savings, anomalies, sparks), metrics, request-details, security/access events, error logs, tags, backup, notifications, oauth imports, theme, locale, shutdown.
+
+## Project Layout
 
 - `src/app.rs` — application wiring, migrations, auth, middleware
 - `src/routes/` — web (Inertia) and API route tables
 - `src/http/handlers/` — request handlers by resource
-- `src/services/gateway/` — provider registry (149 providers), format translators, executor/streaming engine
+- `src/services/gateway/` — provider registry (149 providers), format translators, executor/streaming engine, account & VPN proxy rotation
+- `src/services/oauth/` — provider OAuth flows (device, PKCE, callback, RSA/X25519 handshakes)
+- `src/services/quota/` — upstream quota trackers
 - `src/services/storage/` — SQLite-backed storage (settings, keys, combos, providers, usage, kv, observability)
 - `src/auth.rs` — dashboard JWT cookie auth
-- `database/migrations/` — schema (22 legacy tables)
-- `resources/js/pages/` — Inertia React pages
-- `deploy/` — imrnes and orange deployment scripts/units
-- `docs/migration/STATUS.md` — migration status and remaining work
+- `database/migrations/` — database schema
+- `resources/js/` — Inertia React pages and shared UI components
+- `npm/` — `@asepharyana/9router` npm launcher package
+- `deploy/` — `imrnes` and `orange` deployment scripts/units
 
 ## Development
 
@@ -67,9 +118,17 @@ All `/api/*` routes except `/api/health`, `/api/version`, `/api/init`, `/api/aut
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-npm run types:check
-npm run check
 npm run build
 ```
 
-See `AGENTS.md` and `docs/ARCHITECTURE.md` for conventions and architecture details.
+See [AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for conventions and architecture details.
+
+## Links
+
+- Dashboard / Homepage: https://9router.asepharyana.my.id
+- npm Package: https://www.npmjs.com/package/@asepharyana/9router
+- Releases: https://github.com/MythEclipse/9router/releases
+
+## License
+
+MIT — see [LICENSE.md](LICENSE.md).
