@@ -18,13 +18,38 @@ pub async fn index() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "connections": connections })))
 }
 
-pub async fn store(request: Request) -> laravel::Result<Response> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    if let Some(id) = body.get("id").and_then(Value::as_str)
-        && let Some(updated) = providers::update(id, &body).await?
-    {
-        return Ok(Response::new(Json(json!({ "connection": strip_secrets(updated) }))));
+fn mirror_proxy_pool_id(body: &mut Value, existing: Option<&Value>) {
+    let Some(map) = body.as_object_mut() else {
+        return;
+    };
+    let Some(pool_val) = map.get("proxyPoolId").cloned() else {
+        return;
+    };
+    let mut psd = existing
+        .and_then(|e| e.get("providerSpecificData"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(incoming_psd) = map.get("providerSpecificData").and_then(Value::as_object) {
+        for (k, v) in incoming_psd {
+            psd.insert(k.clone(), v.clone());
+        }
     }
+    psd.insert("proxyPoolId".into(), pool_val);
+    map.insert("providerSpecificData".into(), Value::Object(psd));
+}
+
+pub async fn store(request: Request) -> laravel::Result<Response> {
+    let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Some(id) = body.get("id").and_then(Value::as_str).map(str::to_string)
+        && let Some(existing) = providers::get(&id).await?
+    {
+        mirror_proxy_pool_id(&mut body, Some(&existing));
+        if let Some(updated) = providers::update(&id, &body).await? {
+            return Ok(Response::new(Json(json!({ "connection": strip_secrets(updated) }))));
+        }
+    }
+    mirror_proxy_pool_id(&mut body, None);
     let created = providers::create(&body).await?;
     Ok(Response::new(Json(json!({ "connection": strip_secrets(created) }))).with_status(201))
 }
@@ -37,7 +62,11 @@ pub async fn show(Params(id): Params<String>) -> laravel::Result<Response> {
 }
 
 pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let existing = providers::get(&id).await?;
+    if let Some(ref ex) = existing {
+        mirror_proxy_pool_id(&mut body, Some(ex));
+    }
     match providers::update(&id, &body).await? {
         Some(connection) => Ok(Response::new(Json(strip_secrets(connection)))),
         None => Ok(Response::new(Json(json!({ "error": "Provider connection not found" }))).with_status(404)),

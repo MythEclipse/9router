@@ -60,28 +60,54 @@ fn set_cached(connection_id: &str, provider: &str, payload: &Value) {
     );
 }
 
-/// Normalize ISO strings, unix seconds, and unix milliseconds into RFC3339 strings.
-pub fn parse_reset_time(val: &Value) -> Option<String> {
+/// Parse ISO/RFC3339 strings, `"%Y-%m-%d %H:%M:%S"` UTC strings, unix seconds,
+/// and unix milliseconds into unix epoch milliseconds.
+pub fn parse_timestamp_ms(val: &Value) -> Option<i64> {
     if let Some(s) = val.as_str() {
         let trimmed = s.trim();
         if trimmed.is_empty() {
             return None;
         }
         if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
-            return Some(dt.with_timezone(&chrono::Utc).to_rfc3339());
+            return Some(dt.timestamp_millis());
+        }
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
+            return Some(naive.and_utc().timestamp_millis());
         }
         if let Ok(num) = trimmed.parse::<i64>() {
-            let ms = if num > 100_000_000_000 { num } else { num * 1000 };
-            return chrono::DateTime::from_timestamp_millis(ms).map(|dt| dt.to_rfc3339());
+            if num <= 0 {
+                return None;
+            }
+            return Some(if num < 1_000_000_000_000 { num * 1000 } else { num });
         }
-        return Some(trimmed.to_string());
+        return None;
     }
     if let Some(num) = val.as_i64() {
         if num <= 0 {
             return None;
         }
-        let ms = if num > 100_000_000_000 { num } else { num * 1000 };
+        return Some(if num < 1_000_000_000_000 { num * 1000 } else { num });
+    }
+    if let Some(num) = val.as_f64() {
+        if !num.is_finite() || num <= 0.0 {
+            return None;
+        }
+        let n = num as i64;
+        return Some(if n < 1_000_000_000_000 { n * 1000 } else { n });
+    }
+    None
+}
+
+/// Normalize ISO strings, unix seconds, and unix milliseconds into RFC3339 strings.
+pub fn parse_reset_time(val: &Value) -> Option<String> {
+    if let Some(ms) = parse_timestamp_ms(val) {
         return chrono::DateTime::from_timestamp_millis(ms).map(|dt| dt.to_rfc3339());
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
     }
     None
 }
@@ -196,12 +222,10 @@ pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel
         return Ok(Response::new(Json(cached)));
     }
 
-    let proxy: Option<String> = connection
-        .get("providerSpecificData")
-        .and_then(|d| d.get("connectionProxyUrl"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let proxy: Option<String> =
+        crate::services::gateway::proxy::resolve_proxy_for_request(&provider, Some(&connection), None, &[])
+            .await
+            .map(|r| r.url);
 
     let entry = registry::find(&provider);
     if auth_type == "oauth"
@@ -236,7 +260,15 @@ pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel
 
     if status == 200 {
         set_cached(connection_id, &provider, &payload);
+        if let Some(quotas) = payload.get("quotas") {
+            crate::services::gateway::account_rotation::prime_quota_observation(connection_id, &provider, quotas);
+        }
     }
 
     Ok(Response::new(Json(payload)).with_status(status))
+}
+
+/// Best-effort background refresh to prime the pooled quota cache after a 429.
+pub async fn observe_connection_quota(connection_id: &str) {
+    let _ = fetch_connection_quota(connection_id, true).await;
 }

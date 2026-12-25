@@ -2,10 +2,11 @@
 //! MiniMax, Grok CLI, Ollama, ClinePass, Zed, Vercel AI Gateway, Groq, and
 //! compatible nodes (`customCredits`).
 
-use reqwest::header::ACCEPT;
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
-use crate::services::quota::parse_reset_time;
+use crate::services::gateway::providers as registry;
+use crate::services::quota::{parse_reset_time, parse_timestamp_ms};
 
 pub async fn fetch_deepseek(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
     let key = connection.get("apiKey").and_then(Value::as_str).unwrap_or("");
@@ -48,61 +49,214 @@ pub async fn fetch_deepseek(client: &reqwest::Client, connection: &Value) -> Res
     Ok((200, json!({ "quotas": Value::Object(quotas) })))
 }
 
-pub async fn fetch_codebuddy(
+const CODEBUDDY_REFILL_GAP_MS: i64 = 2 * 24 * 60 * 60 * 1000;
+
+fn codebuddy_label(provider: &str) -> &'static str {
+    if provider == "codebuddy-cn" {
+        "CodeBuddy CN"
+    } else {
+        "CodeBuddy"
+    }
+}
+
+fn codebuddy_num(precise: Option<&Value>, plain: Option<&Value>) -> f64 {
+    let val = precise.filter(|v| !v.is_null()).or(plain);
+    let Some(v) = val else {
+        return 0.0;
+    };
+    let parsed = v
+        .as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        .unwrap_or(0.0);
+    if parsed.is_finite() { parsed } else { 0.0 }
+}
+
+fn codebuddy_cycle_end_ms(acc: &Value) -> i64 {
+    acc.get("CycleEndTime")
+        .and_then(parse_timestamp_ms)
+        .unwrap_or(i64::MAX)
+}
+
+fn codebuddy_is_refill(acc: &Value) -> bool {
+    let Some(ce) = acc.get("CycleEndTime").and_then(parse_timestamp_ms) else {
+        return false;
+    };
+    let Some(de) = acc.get("DeductionEndTime").and_then(parse_timestamp_ms) else {
+        return false;
+    };
+    de - ce > CODEBUDDY_REFILL_GAP_MS
+}
+
+fn codebuddy_refill_cadence(acc: &Value) -> &'static str {
+    if let (Some(start), Some(end)) = (
+        acc.get("CycleStartTime").and_then(parse_timestamp_ms),
+        acc.get("CycleEndTime").and_then(parse_timestamp_ms),
+    ) {
+        let days = (end - start) as f64 / 86_400_000.0;
+        if days <= 1.5 {
+            return "Daily";
+        }
+        if days <= 10.0 {
+            return "Weekly";
+        }
+    }
+    "Monthly"
+}
+
+/// Parse Tencent billing `POST /v2/billing/meter/get-user-resource` payload
+/// into `{ plan, quotas }` with recurring refill packs ordered before bonus packs.
+pub fn parse_codebuddy_usage_response(provider: &str, data: &Value) -> Value {
+    let label = codebuddy_label(provider);
+    if data.get("code").and_then(Value::as_i64) != Some(0) {
+        let msg = data.get("msg").and_then(Value::as_str).unwrap_or("unknown");
+        return json!({ "message": format!("{label} quota error: {msg}") });
+    }
+
+    let accounts = data
+        .get("data")
+        .and_then(|d| d.get("Response"))
+        .and_then(|r| r.get("Data"))
+        .and_then(|d| d.get("Accounts"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    if accounts.is_empty() {
+        return json!({ "message": format!("{label} connected. No credit package found.") });
+    }
+
+    let mut refills: Vec<&Value> = accounts.iter().filter(|a| codebuddy_is_refill(a)).collect();
+    let mut bonuses: Vec<&Value> = accounts.iter().filter(|a| !codebuddy_is_refill(a)).collect();
+    refills.sort_by_key(|a| codebuddy_cycle_end_ms(a));
+    bonuses.sort_by_key(|a| codebuddy_cycle_end_ms(a));
+
+    let mut quotas = serde_json::Map::new();
+    let mut seen_refill: std::collections::HashMap<&'static str, usize> = std::collections::HashMap::new();
+    for acc in &refills {
+        let base = codebuddy_refill_cadence(acc);
+        let count = seen_refill.entry(base).or_insert(0);
+        *count += 1;
+        let name = if *count > 1 {
+            format!("{base} {}", *count)
+        } else {
+            base.to_string()
+        };
+        quotas.insert(
+            name,
+            json!({
+                "used": codebuddy_num(acc.get("CycleCapacityUsedPrecise"), acc.get("CycleCapacityUsed")),
+                "total": codebuddy_num(acc.get("CycleCapacitySizePrecise"), acc.get("CycleCapacitySize")),
+                "resetAt": acc.get("CycleEndTime").and_then(parse_reset_time),
+                "unlimited": false,
+                "pooled": true,
+                "recurring": true,
+            }),
+        );
+    }
+
+    for (i, acc) in bonuses.iter().enumerate() {
+        quotas.insert(
+            format!("Bonus Pack {}", i + 1),
+            json!({
+                "used": codebuddy_num(acc.get("CapacityUsedPrecise"), acc.get("CapacityUsed")),
+                "total": codebuddy_num(acc.get("CapacitySizePrecise"), acc.get("CapacitySize")),
+                "resetAt": acc.get("CycleEndTime").and_then(parse_reset_time),
+                "unlimited": false,
+                "pooled": true,
+                "recurring": false,
+            }),
+        );
+    }
+
+    let base_pkg = refills.first().copied().or_else(|| accounts.first());
+    let plan = base_pkg
+        .and_then(|pkg| {
+            pkg.get("PackageName")
+                .or_else(|| pkg.get("SubProductName"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("CodeBuddy");
+
+    json!({
+        "plan": plan,
+        "quotas": Value::Object(quotas),
+    })
+}
+
+pub async fn fetch_codebuddy_from_url(
     client: &reqwest::Client,
     provider: &str,
+    url: &str,
     connection: &Value,
 ) -> Result<(u16, Value), String> {
+    let label = codebuddy_label(provider);
     let token = connection
         .get("accessToken")
         .or_else(|| connection.get("apiKey"))
         .and_then(Value::as_str)
         .unwrap_or("");
     if token.is_empty() {
-        return Ok((401, json!({ "error": "Missing CodeBuddy credentials" })));
+        return Ok((401, json!({ "error": format!("Missing {label} credentials") })));
     }
-    let domain = if provider == "codebuddy-cn" {
-        "copilot.tencent.com"
-    } else {
-        "www.codebuddy.ai"
-    };
-    let resp = client
-        .get(format!("https://{domain}/v2/plugin/auth/usage"))
-        .bearer_auth(token)
-        .header(ACCEPT, "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("CodeBuddy usage error: {e}"))?;
-    let status = resp.status().as_u16();
-    if !resp.status().is_success() {
-        return Ok((status, json!({ "error": format!("CodeBuddy API returned {status}") })));
-    }
-    let data: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let mut quotas = serde_json::Map::new();
-    if let Some(packs) = data
-        .get("data")
-        .and_then(|d| d.get("packs").or_else(|| d.get("quotas")))
-        .and_then(Value::as_array)
+
+    let mut req = client.post(url);
+    if let Some(headers) = registry::find(provider)
+        .and_then(|e| e.get("transport"))
+        .and_then(|t| t.get("headers"))
+        .and_then(Value::as_object)
     {
-        for (i, p) in packs.iter().enumerate() {
-            let name = p
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("Pack {}", i + 1));
-            let recurring = p.get("recurring").and_then(Value::as_bool).unwrap_or(true);
-            quotas.insert(
-                name,
-                json!({
-                    "used": p.get("used").and_then(Value::as_f64).unwrap_or(0.0),
-                    "total": p.get("total").and_then(Value::as_f64).unwrap_or(0.0),
-                    "resetAt": p.get("resetAt").or_else(|| p.get("expiresAt")).and_then(parse_reset_time),
-                    "recurring": recurring,
-                }),
-            );
+        for (k, v) in headers {
+            if let (Some(vs), Ok(hn), Ok(hv)) = (
+                v.as_str(),
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v.as_str().unwrap_or("")),
+            ) && !vs.is_empty()
+            {
+                req = req.header(hn, hv);
+            }
         }
     }
-    Ok((200, json!({ "quotas": Value::Object(quotas) })))
+
+    let resp = req
+        .bearer_auth(token)
+        .header(CONTENT_TYPE, "application/json")
+        .header(ACCEPT, "application/json")
+        .body("{}")
+        .send()
+        .await
+        .map_err(|e| format!("{label} usage error: {e}"))?;
+
+    let status = resp.status().as_u16();
+    if status == 401 || status == 403 {
+        return Ok((401, json!({ "error": format!("{label} credential invalid or expired.") })));
+    }
+    if !resp.status().is_success() {
+        return Ok((status, json!({ "error": format!("{label} quota API error ({status}).") })));
+    }
+
+    let data: Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok((200, parse_codebuddy_usage_response(provider, &data)))
+}
+
+pub async fn fetch_codebuddy(
+    client: &reqwest::Client,
+    provider: &str,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
+    let default_url = if provider == "codebuddy-cn" {
+        "https://copilot.tencent.com/v2/billing/meter/get-user-resource"
+    } else {
+        "https://www.codebuddy.ai/v2/billing/meter/get-user-resource"
+    };
+    let url = registry::find(provider)
+        .and_then(|e| e.get("transport"))
+        .and_then(|t| t.get("usage"))
+        .and_then(|u| u.get("url"))
+        .and_then(Value::as_str)
+        .unwrap_or(default_url);
+    fetch_codebuddy_from_url(client, provider, url, connection).await
 }
 
 pub async fn fetch_kimi(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {

@@ -115,6 +115,7 @@ export default function ProxyPoolsPage() {
 	const [deploying, setDeploying] = useState(false)
 	const [_deployLabel, setDeployLabel] = useState(null)
 	const [testingId, setTestingId] = useState(null)
+	const [rotatingId, setRotatingId] = useState(null)
 	const [selectedIds, setSelectedIds] = useState([])
 	const selectionAnchorRef = useRef<string | null>(null)
 	// The row markup is heavy, so a large import used to render every pool at
@@ -202,6 +203,7 @@ export default function ProxyPoolsPage() {
 			name: formData.name.trim(),
 			proxyUrl: formData.proxyUrl.trim(),
 			noProxy: formData.noProxy.trim(),
+			vpnRotateUrl: formData.vpnRotateUrl.trim() || null,
 			isActive: formData.isActive === true,
 			strictProxy: formData.strictProxy === true,
 		}
@@ -277,12 +279,49 @@ export default function ProxyPoolsPage() {
 			}
 
 			await fetchProxyPools()
-			notify.success(data.ok ? "Proxy test passed" : "Proxy test failed")
+			const egressNote = data.egressIp
+				? data.egressChanged === false
+					? ` · egress ${data.egressIp} (unchanged)`
+					: ` · egress ${data.egressIp}`
+				: ""
+			if (data.ok) {
+				notify.success(`Proxy test passed${egressNote}`)
+			} else {
+				notify.error(data.error || "Proxy test failed")
+			}
 		} catch (error) {
 			console.log("Error testing proxy pool:", error)
 			notify.error("Failed to test proxy")
 		} finally {
 			setTestingId(null)
+		}
+	}
+
+	const handleRotate = async (pool) => {
+		setRotatingId(pool.id)
+		try {
+			const res = await fetch(`/api/proxy-pools/${pool.id}/rotate`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ reason: "manual" }),
+			})
+			const data = await res.json()
+			if (res.ok && data.ok) {
+				const detail = data.newIp
+					? ` (${data.newIp}${data.profile ? ` · ${data.profile}` : ""})`
+					: data.fromCooldown
+						? " (cooldown)"
+						: ""
+				notify.success(`VPN exit rotated${detail}`)
+				await fetchProxyPools()
+			} else {
+				notify.error(data.error || "Failed to rotate VPN exit")
+			}
+		} catch (error) {
+			console.log("Error rotating VPN exit:", error)
+			notify.error("Failed to rotate VPN exit")
+		} finally {
+			setRotatingId(null)
 		}
 	}
 
@@ -1188,6 +1227,11 @@ export default function ProxyPoolsPage() {
 													netlify relay
 												</Badge>
 											)}
+											{pool.vpnRotateUrl && (
+												<Badge variant="default" size="sm">
+													vpn rotate
+												</Badge>
+											)}
 											<Badge variant="default" size="sm">
 												{pool.boundConnectionCount || 0} bound
 											</Badge>
@@ -1198,6 +1242,9 @@ export default function ProxyPoolsPage() {
 										) : null}
 										<p className="text-[11px] text-text-muted mt-1">
 											Last tested: {formatDateTime(pool.lastTestedAt)}
+											{pool.egressIp
+												? ` · Egress: ${pool.egressIp}${pool.egressChanged === false ? " (unchanged)" : ""}`
+												: ""}
 											{pool.lastError ? ` · ${pool.lastError}` : ""}
 										</p>
 									</div>
@@ -1209,6 +1256,22 @@ export default function ProxyPoolsPage() {
 										checked={pool.isActive === true}
 										onChange={() => handleToggleActive(pool)}
 									/>
+									{pool.vpnRotateUrl && (
+										<button
+											onClick={() => handleRotate(pool)}
+											className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
+											title="Rotate VPN exit"
+											disabled={rotatingId === pool.id}
+										>
+											<Icon
+												name={rotatingId === pool.id ? "progress_activity" : "autorenew"}
+												size={18}
+												style={
+													rotatingId === pool.id ? { animation: "spin 1s linear infinite" } : undefined
+												}
+											/>
+										</button>
+									)}
 									<button
 										onClick={() => handleTest(pool.id)}
 										className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
@@ -1605,6 +1668,13 @@ export default function ProxyPoolsPage() {
 						onChange={(e) => setFormData((prev) => ({ ...prev, noProxy: e.target.value }))}
 						placeholder="localhost,127.0.0.1,.internal"
 						hint="Comma-separated hosts/domains to bypass proxy"
+					/>
+					<Input
+						label="VPN Rotate URL"
+						value={formData.vpnRotateUrl}
+						onChange={(e) => setFormData((prev) => ({ ...prev, vpnRotateUrl: e.target.value }))}
+						placeholder="http://127.0.0.1:18889/rotate"
+						hint="Optional sidecar endpoint (e.g. FastVPN watchdog) to rotate the VPN exit on rate limits"
 					/>
 
 					<div className="flex flex-col gap-3 rounded-lg border border-border/50 p-3 sm:flex-row sm:items-center sm:justify-between">

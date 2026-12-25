@@ -100,7 +100,11 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
     let mut merged = existing.clone();
     if let (Some(target), Some(source)) = (merged.as_object_mut(), patch.as_object()) {
         for (key, value) in source {
-            target.insert(key.clone(), value.clone());
+            if key.starts_with("modelLock_") && value.is_null() {
+                target.remove(key);
+            } else {
+                target.insert(key.clone(), value.clone());
+            }
         }
     }
     let provider = merged.get("provider").and_then(Value::as_str).unwrap_or("");

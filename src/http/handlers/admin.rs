@@ -139,37 +139,41 @@ pub async fn require_login_update(request: Request) -> laravel::Result<Json<Valu
     Ok(Json(json!({ "requireLogin": enabled })))
 }
 
-/// `POST /api/settings/proxy-test` — test a proxy URL against an upstream endpoint.
+/// `POST /api/settings/proxy-test` — test a proxy URL and verify its egress IP.
 pub async fn proxy_test(request: Request) -> laravel::Result<Json<Value>> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let Some(url) = body.get("url").or_else(|| body.get("proxy")).and_then(Value::as_str) else {
-        return Ok(Json(json!({ "ok": false, "error": "Missing proxy url" })));
+    let Some(url) = body
+        .get("proxyUrl")
+        .or_else(|| body.get("url"))
+        .or_else(|| body.get("proxy"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(Json(json!({ "ok": false, "error": "Missing proxyUrl" })));
     };
     let target = body
-        .get("target")
+        .get("testUrl")
+        .or_else(|| body.get("targetUrl"))
+        .or_else(|| body.get("target"))
         .and_then(Value::as_str)
-        .unwrap_or("https://api.openai.com/v1/models");
-    let proxy = match reqwest::Proxy::all(url) {
-        Ok(proxy) => proxy,
-        Err(error) => return Ok(Json(json!({ "ok": false, "error": error.to_string() }))),
-    };
-    let client = match reqwest::Client::builder()
-        .proxy(proxy)
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => return Ok(Json(json!({ "ok": false, "error": error.to_string() }))),
-    };
-    let started = std::time::Instant::now();
-    match client.get(target).send().await {
-        Ok(response) => Ok(Json(json!({
-            "ok": response.status().is_success() || response.status().is_client_error(),
-            "status": response.status().as_u16(),
-            "latencyMs": started.elapsed().as_millis() as i64,
-        }))),
-        Err(error) => Ok(Json(json!({ "ok": false, "error": error.to_string() }))),
-    }
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .unwrap_or("https://google.com/");
+    let host_ip_hint = body.get("hostIp").and_then(Value::as_str);
+
+    let outcome = crate::services::gateway::proxy::probe_proxy(url, target, host_ip_hint, None).await;
+    Ok(Json(json!({
+        "ok": outcome.ok,
+        "status": outcome.status,
+        "statusText": outcome.status_text,
+        "elapsedMs": outcome.elapsed_ms,
+        "latencyMs": outcome.elapsed_ms,
+        "egressIp": outcome.egress_ip,
+        "egressIpError": outcome.egress_ip_error,
+        "hostIp": outcome.host_ip,
+        "egressChanged": outcome.egress_changed,
+        "error": outcome.error,
+    })))
 }
 
 /// `GET /api/theme` — dashboard theme setting.

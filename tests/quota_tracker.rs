@@ -1,8 +1,8 @@
 use axum::Router;
 use axum::body::Body;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response as AxumResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -137,4 +137,185 @@ async fn quota_tracker_client_listing_and_usage(app: Application) {
         .assert_ok()
         .assert_json_path("quotas.credits.used", json!(25))
         .assert_json_path("quotas.credits.total", json!(100));
+}
+
+async fn codebuddy_billing_mock(headers: HeaderMap, body: String) -> AxumResponse {
+    assert_eq!(body, "{}");
+    assert_eq!(
+        headers.get("authorization").and_then(|v| v.to_str().ok()),
+        Some("Bearer cb-test-token")
+    );
+    assert_eq!(
+        headers.get("content-type").and_then(|v| v.to_str().ok()),
+        Some("application/json")
+    );
+    assert_eq!(
+        headers.get("accept").and_then(|v| v.to_str().ok()),
+        Some("application/json")
+    );
+    assert_eq!(
+        headers.get("user-agent").and_then(|v| v.to_str().ok()),
+        Some("CLI/2.190.0 CodeBuddy/2.190.0")
+    );
+    assert_eq!(
+        headers.get("x-product").and_then(|v| v.to_str().ok()),
+        Some("SaaS")
+    );
+    let payload = json!({
+        "code": 0,
+        "data": {
+            "Response": {
+                "Data": {
+                    "Accounts": [
+                        {
+                            "PackageName": "CodeBuddy Pro",
+                            "CycleStartTime": "2026-10-01T00:00:00Z",
+                            "CycleEndTime": "2026-11-01T00:00:00Z",
+                            "DeductionEndTime": "2027-10-01T00:00:00Z",
+                            "CycleCapacityUsed": 10,
+                            "CycleCapacityUsedPrecise": "12.5",
+                            "CycleCapacitySize": 500,
+                            "CycleCapacitySizePrecise": "500.0"
+                        },
+                        {
+                            "PackageName": "CodeBuddy Pro",
+                            "CycleStartTime": "2026-10-20T00:00:00Z",
+                            "CycleEndTime": "2026-10-27T00:00:00Z",
+                            "DeductionEndTime": "2027-10-01T00:00:00Z",
+                            "CycleCapacityUsed": 1,
+                            "CycleCapacityUsedPrecise": "2.25",
+                            "CycleCapacitySize": 100,
+                            "CycleCapacitySizePrecise": "100.0"
+                        },
+                        {
+                            "PackageName": "CodeBuddy Extra",
+                            "CycleStartTime": "2026-10-05T00:00:00Z",
+                            "CycleEndTime": "2026-11-05T00:00:00Z",
+                            "DeductionEndTime": "2027-11-05T00:00:00Z",
+                            "CycleCapacityUsed": 3,
+                            "CycleCapacityUsedPrecise": "3.75",
+                            "CycleCapacitySize": 200,
+                            "CycleCapacitySizePrecise": "200.0"
+                        },
+                        {
+                            "PackageName": "Bonus Later",
+                            "CycleStartTime": "2026-10-01T00:00:00Z",
+                            "CycleEndTime": "2026-12-15T00:00:00Z",
+                            "DeductionEndTime": "2026-12-15T00:00:00Z",
+                            "CapacityUsed": 5,
+                            "CapacityUsedPrecise": "6.5",
+                            "CapacitySize": 50,
+                            "CapacitySizePrecise": "50.0"
+                        },
+                        {
+                            "PackageName": "Bonus Soon",
+                            "CycleStartTime": "2026-10-01T00:00:00Z",
+                            "CycleEndTime": "2026-10-25T00:00:00Z",
+                            "DeductionEndTime": "2026-10-25T00:00:00Z",
+                            "CapacityUsed": 1,
+                            "CapacityUsedPrecise": "1.25",
+                            "CapacitySize": 25,
+                            "CapacitySizePrecise": "25.0"
+                        }
+                    ]
+                }
+            }
+        }
+    });
+    AxumResponse::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(Body::from(payload.to_string()))
+        .unwrap()
+}
+
+async fn codebuddy_intl_billing_mock(headers: HeaderMap, body: String) -> AxumResponse {
+    assert_eq!(
+        headers.get("x-domain").and_then(|v| v.to_str().ok()),
+        Some("www.codebuddy.ai")
+    );
+    codebuddy_billing_mock(headers, body).await
+}
+
+async fn codebuddy_403_mock() -> AxumResponse {
+    AxumResponse::builder()
+        .status(StatusCode::FORBIDDEN)
+        .body(Body::from("{}"))
+        .unwrap()
+}
+
+async fn start_codebuddy_mock() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new()
+        .route("/cn/v2/billing/meter/get-user-resource", post(codebuddy_billing_mock))
+        .route("/intl/v2/billing/meter/get-user-resource", post(codebuddy_intl_billing_mock))
+        .route("/403", post(codebuddy_403_mock));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn codebuddy_quota_parses_refill_and_bonus_packs_in_order() {
+    use app::services::quota::providers_ext::{fetch_codebuddy_from_url, parse_codebuddy_usage_response};
+
+    let base = start_codebuddy_mock().await;
+    let client = reqwest::Client::new();
+    let conn = json!({ "accessToken": "cb-test-token" });
+
+    for (provider, path) in [
+        ("codebuddy-cn", "/cn/v2/billing/meter/get-user-resource"),
+        ("codebuddy-intl", "/intl/v2/billing/meter/get-user-resource"),
+    ] {
+        let url = format!("{base}{path}");
+        let (status, body) = fetch_codebuddy_from_url(&client, provider, &url, &conn)
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(body["plan"], json!("CodeBuddy Pro"));
+
+        let quotas = body["quotas"].as_object().unwrap();
+        let keys: Vec<&str> = quotas.keys().map(String::as_str).collect();
+        assert_eq!(keys, vec!["Weekly", "Monthly", "Monthly 2", "Bonus Pack 1", "Bonus Pack 2"]);
+
+        assert_eq!(quotas["Weekly"]["used"], json!(2.25));
+        assert_eq!(quotas["Weekly"]["total"], json!(100.0));
+        assert_eq!(quotas["Weekly"]["recurring"], json!(true));
+        assert_eq!(quotas["Weekly"]["unlimited"], json!(false));
+
+        assert_eq!(quotas["Monthly"]["used"], json!(12.5));
+        assert_eq!(quotas["Monthly"]["total"], json!(500.0));
+        assert_eq!(quotas["Monthly"]["recurring"], json!(true));
+
+        assert_eq!(quotas["Monthly 2"]["used"], json!(3.75));
+        assert_eq!(quotas["Monthly 2"]["total"], json!(200.0));
+        assert_eq!(quotas["Monthly 2"]["recurring"], json!(true));
+
+        assert_eq!(quotas["Bonus Pack 1"]["used"], json!(1.25));
+        assert_eq!(quotas["Bonus Pack 1"]["total"], json!(25.0));
+        assert_eq!(quotas["Bonus Pack 1"]["recurring"], json!(false));
+        assert_eq!(quotas["Bonus Pack 1"]["unlimited"], json!(false));
+
+        assert_eq!(quotas["Bonus Pack 2"]["used"], json!(6.5));
+        assert_eq!(quotas["Bonus Pack 2"]["total"], json!(50.0));
+        assert_eq!(quotas["Bonus Pack 2"]["recurring"], json!(false));
+    }
+
+    // 403 maps to 401 so quota/mod.rs triggers OAuth force-refresh + retry
+    let (status, _) = fetch_codebuddy_from_url(&client, "codebuddy-cn", &format!("{base}/403"), &conn)
+        .await
+        .unwrap();
+    assert_eq!(status, 401);
+
+    // Non-zero code and empty Accounts return descriptive message
+    let err_msg = parse_codebuddy_usage_response("codebuddy-cn", &json!({ "code": 11001, "msg": "bad token" }));
+    assert!(err_msg["message"].as_str().unwrap().contains("bad token"));
+
+    let empty = parse_codebuddy_usage_response(
+        "codebuddy-intl",
+        &json!({ "code": 0, "data": { "Response": { "Data": { "Accounts": [] } } } }),
+    );
+    assert!(empty["message"].as_str().unwrap().contains("No credit package found"));
 }

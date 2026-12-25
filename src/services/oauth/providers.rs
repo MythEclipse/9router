@@ -637,12 +637,27 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
             } else {
                 "www.codebuddy.ai"
             };
+            let default_platform = if canon == "codebuddy-cn" { "CLI" } else { "ide" };
+            let platform = oauth_str(canon, "platform").unwrap_or_else(|| default_platform.to_string());
+            let user_agent =
+                oauth_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
+            let poll_interval = crate::services::gateway::providers::find(canon)
+                .and_then(|e| e.get("oauth"))
+                .and_then(|o| o.get("pollInterval"))
+                .and_then(Value::as_u64)
+                .unwrap_or(5000);
             let url = oauth_str(canon, "stateUrl")
                 .unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
             let resp = client
-                .post(&url)
+                .post(format!("{url}?platform={}", urlencode(&platform)))
                 .header(CONTENT_TYPE, "application/json")
-                .header(USER_AGENT, "CLI/2.190.0 CodeBuddy/2.190.0")
+                .header(ACCEPT, "application/json")
+                .header(USER_AGENT, &user_agent)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("X-Domain", domain)
+                .header("X-No-Authorization", "true")
+                .header("X-No-User-Id", "true")
+                .header("X-Product", "SaaS")
                 .body("{}")
                 .send()
                 .await
@@ -661,13 +676,21 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
                 .and_then(|d| d.get("authUrl"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            if data.get("code").and_then(Value::as_i64) != Some(0) || state.is_empty() || auth_url.is_empty() {
+                let msg = data
+                    .get("msg")
+                    .and_then(Value::as_str)
+                    .unwrap_or("missing state/authUrl");
+                return Err(format!("CodeBuddy state error: {msg}"));
+            }
             Ok(json!({
                 "device_code": state,
-                "user_code": state,
                 "verification_uri": auth_url,
                 "verification_uri_complete": auth_url,
+                "user_code": "",
                 "expires_in": 300,
-                "interval": 3,
+                "interval": poll_interval / 1000,
+                "_isCodeBuddy": true,
             }))
         }
         "qoder" | "qoder-cn" => {
@@ -932,30 +955,49 @@ pub async fn poll_device_token(
             } else {
                 "www.codebuddy.ai"
             };
+            let user_agent =
+                oauth_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
             let url = oauth_str(canon, "tokenUrl")
                 .unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
             let Ok(resp) = client
                 .get(format!("{url}?state={}", urlencode(device_code)))
-                .header(USER_AGENT, "CLI/2.190.0 CodeBuddy/2.190.0")
+                .header(ACCEPT, "application/json")
+                .header(USER_AGENT, &user_agent)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("X-Domain", domain)
+                .header("X-No-Authorization", "true")
+                .header("X-No-User-Id", "true")
+                .header("X-No-Enterprise-Id", "true")
+                .header("X-No-Department-Info", "true")
+                .header("X-Product", "SaaS")
                 .send()
                 .await
             else {
                 return json!({ "success": false, "error": "network_error" });
             };
+            if !resp.status().is_success() {
+                return json!({ "success": false, "error": "request_failed", "pending": false });
+            }
             let data: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-            if data.get("code").and_then(Value::as_i64) == Some(0)
+            let code = data.get("code").and_then(Value::as_i64);
+            if code == Some(0)
                 && let Some(tok) = data.get("data").and_then(|d| d.get("accessToken")).and_then(Value::as_str)
             {
                 return json!({
                     "success": true,
                     "tokens": {
                         "accessToken": tok,
-                        "refreshToken": data.get("data").and_then(|d| d.get("refreshToken")),
-                        "expiresIn": data.get("data").and_then(|d| d.get("expiresIn")),
+                        "refreshToken": data.get("data").and_then(|d| d.get("refreshToken")).and_then(Value::as_str).unwrap_or(""),
+                        "expiresIn": data.get("data").and_then(|d| d.get("expiresIn")).and_then(Value::as_i64).unwrap_or(86400),
+                        "providerSpecificData": {},
                     }
                 });
             }
-            json!({ "success": false, "error": "authorization_pending", "pending": true })
+            if code == Some(11217) {
+                return json!({ "success": false, "error": "authorization_pending", "pending": true });
+            }
+            let err = data.get("msg").and_then(Value::as_str).unwrap_or("unknown_error");
+            json!({ "success": false, "error": err, "pending": false })
         }
         "qoder" | "qoder-cn" => {
             let base = if canon == "qoder-cn" {
@@ -1179,7 +1221,7 @@ pub async fn exchange_tokens(
             .send()
             .await
             .ok()
-            .and_then(|r| if r.status().is_success() { Some(r) } else { None });
+            .filter(|r| r.status().is_success());
         let user_email = if let Some(r) = email {
             r.json::<Value>()
                 .await

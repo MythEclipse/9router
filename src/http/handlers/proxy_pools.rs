@@ -2,10 +2,55 @@ use laravel::http::Request;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::services::storage::proxy_pools as store;
+use crate::services::gateway::{proxy, vpn_rotation};
+use crate::services::storage::{now_iso, providers as provider_store, proxy_pools as store};
 
-pub async fn index() -> laravel::Result<Json<Value>> {
-    Ok(Json(json!({ "proxyPools": store::list().await? })))
+fn count_bound_connections(connections: &[Value], pool_id: &str) -> usize {
+    connections
+        .iter()
+        .filter(|c| {
+            let pid = c
+                .get("providerSpecificData")
+                .and_then(|d| d.get("proxyPoolId"))
+                .or_else(|| c.get("proxyPoolId"))
+                .and_then(Value::as_str);
+            pid == Some(pool_id)
+        })
+        .count()
+}
+
+pub async fn index(request: Request) -> laravel::Result<Json<Value>> {
+    let q: std::collections::HashMap<String, String> = request
+        .uri()
+        .query()
+        .map(|s| {
+            url::form_urlencoded::parse(s.as_bytes())
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_active_filter = q.get("isActive").map(String::as_str);
+    let connections = provider_store::list().await.unwrap_or_default();
+
+    let mut pools: Vec<Value> = store::list()
+        .await?
+        .into_iter()
+        .filter(|p| match is_active_filter {
+            Some("true") => p.get("isActive").and_then(Value::as_bool) != Some(false),
+            Some("false") => p.get("isActive").and_then(Value::as_bool) == Some(false),
+            _ => true,
+        })
+        .map(|mut p| {
+            let id = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let count = count_bound_connections(&connections, &id);
+            if let Some(map) = p.as_object_mut() {
+                map.insert("boundConnectionCount".into(), json!(count));
+            }
+            p
+        })
+        .collect();
+    let _ = &mut pools;
+    Ok(Json(json!({ "proxyPools": pools })))
 }
 
 pub async fn store(request: Request) -> laravel::Result<Response> {
@@ -34,7 +79,22 @@ pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Re
     }
 }
 
-pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn destroy(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    let force = request
+        .uri()
+        .query()
+        .is_some_and(|q| q.split('&').any(|kv| kv == "force=true" || kv == "force=1"));
+    if !force {
+        let connections = provider_store::list().await.unwrap_or_default();
+        let bound = count_bound_connections(&connections, &id);
+        if bound > 0 {
+            return Ok(Response::new(Json(json!({
+                "error": "Proxy pool is still bound to connections",
+                "boundConnectionCount": bound,
+            })))
+            .with_status(409));
+        }
+    }
     if store::delete(&id).await? {
         Ok(Response::new(Json(json!({ "ok": true }))))
     } else {
@@ -132,24 +192,22 @@ fn sanitize_netlify_name(raw: &str) -> String {
     }
 }
 
-/// `POST /api/proxy-pools/{id}/test` — test a stored proxy pool URL against an upstream endpoint.
+/// `POST /api/proxy-pools/{id}/test` — test a stored proxy pool URL against an
+/// upstream endpoint, verify its egress IP, and persist the test result.
 pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let Some(pool) = store::get(&id).await? else {
         return Ok(Response::new(Json(json!({ "ok": false, "error": "Proxy pool not found" }))).with_status(404));
     };
-    let url = pool
-        .get("url")
-        .or_else(|| pool.get("proxy"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if url.is_empty() {
+    let Some(url) = proxy::pool_proxy_url(&pool) else {
         return Ok(Response::new(Json(
-            json!({ "ok": false, "error": "Proxy pool has no url" }),
+            json!({ "ok": false, "error": "Proxy pool has no proxyUrl" }),
         )));
-    }
+    };
     let target = body
         .get("targetUrl")
+        .or_else(|| body.get("testUrl"))
+        .or_else(|| body.get("target"))
         .and_then(Value::as_str)
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .map(str::to_string)
@@ -160,33 +218,90 @@ pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Resu
                 .and_then(crate::services::gateway::providers::base_url)
                 .map(str::to_string)
         })
-        .unwrap_or_else(|| "https://api.openai.com/v1/models".to_string());
-    let Ok(proxy) = reqwest::Proxy::all(url) else {
-        return Ok(Response::new(Json(
-            json!({ "ok": false, "error": "Invalid proxy url" }),
-        )));
+        .unwrap_or_else(|| "https://google.com/".to_string());
+    let host_ip_hint = body.get("hostIp").and_then(Value::as_str);
+
+    let outcome = proxy::probe_proxy(&url, &target, host_ip_hint, None).await;
+    let tested_at = now_iso();
+    let patch = json!({
+        "testStatus": if outcome.ok { "active" } else { "error" },
+        "lastTestedAt": tested_at,
+        "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
+        "egressIp": outcome.egress_ip,
+        "egressChanged": outcome.egress_changed,
+        "isActive": outcome.ok,
+    });
+    let _ = store::update(&id, &patch).await;
+
+    let pool_name = pool.get("name").and_then(Value::as_str).unwrap_or(&id);
+    let level = if outcome.ok { "INFO" } else { "WARN" };
+    crate::services::console_log::push(format!(
+        "[{level}] [PROXY] TEST {pool_name} ({}) -> {} ({}ms) egress={} changed={}",
+        proxy::redact_proxy_url(&url),
+        outcome
+            .status
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "ERR".to_string()),
+        outcome.elapsed_ms,
+        outcome.egress_ip.as_deref().unwrap_or("unknown"),
+        outcome
+            .egress_changed
+            .map(|b| b.to_string())
+            .unwrap_or_else(|| "null".to_string()),
+    ));
+
+    Ok(Response::new(Json(json!({
+        "ok": outcome.ok,
+        "target": target,
+        "status": outcome.status,
+        "statusText": outcome.status_text,
+        "elapsedMs": outcome.elapsed_ms,
+        "latencyMs": outcome.elapsed_ms,
+        "egressIp": outcome.egress_ip,
+        "egressIpError": outcome.egress_ip_error,
+        "hostIp": outcome.host_ip,
+        "egressChanged": outcome.egress_changed,
+        "testedAt": tested_at,
+        "error": outcome.error,
+    }))))
+}
+
+/// `POST /api/proxy-pools/{id}/rotate` — manually trigger VPN exit rotation via `vpnRotateUrl`.
+pub async fn rotate(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let Some(pool) = store::get(&id).await? else {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": "Proxy pool not found" }))).with_status(404));
     };
-    let Ok(client) = reqwest::Client::builder()
-        .proxy(proxy)
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-    else {
-        return Ok(Response::new(Json(
-            json!({ "ok": false, "error": "Proxy client error" }),
-        )));
-    };
-    let started = std::time::Instant::now();
-    match client.get(&target).send().await {
-        Ok(response) => Ok(Response::new(Json(json!({
-            "ok": response.status().is_success() || response.status().is_client_error(),
-            "target": target,
-            "status": response.status().as_u16(),
-            "latencyMs": started.elapsed().as_millis() as i64,
-        })))),
-        Err(error) => Ok(Response::new(Json(json!({
+    if !vpn_rotation::is_rotatable_pool(&pool) {
+        return Ok(Response::new(Json(json!({
             "ok": false,
-            "target": target,
-            "error": error.to_string(),
-        })))),
+            "error": "Proxy pool has no vpnRotateUrl configured",
+        })))
+        .with_status(400));
     }
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("manual");
+    let result = vpn_rotation::rotate_vpn_exit(&pool, reason).await;
+    let pool_name = pool.get("name").and_then(Value::as_str).unwrap_or(&id);
+    let level = if result.ok { "INFO" } else { "WARN" };
+    crate::services::console_log::push(format!(
+        "[{level}] [PROXY] VPN ROTATE {pool_name} -> ok={} oldIp={} newIp={} profile={}",
+        result.ok,
+        result.old_ip.as_deref().unwrap_or("-"),
+        result.new_ip.as_deref().unwrap_or("-"),
+        result.profile.as_deref().unwrap_or("-"),
+    ));
+    let status = if result.ok { 200 } else { 502 };
+    Ok(Response::new(Json(json!({
+        "ok": result.ok,
+        "fromCooldown": result.from_cooldown,
+        "oldIp": result.old_ip,
+        "newIp": result.new_ip,
+        "profile": result.profile,
+        "error": result.error,
+    })))
+    .with_status(status))
 }

@@ -133,6 +133,7 @@ pub fn routes(route: &mut Router) {
             route.put("/proxy-pools/{id}", proxy_pools::update);
             route.delete("/proxy-pools/{id}", proxy_pools::destroy);
             route.post("/proxy-pools/{id}/test", proxy_pools::test);
+            route.post("/proxy-pools/{id}/rotate", proxy_pools::rotate);
 
             route.get("/usage", usage::index);
             route.get("/usage/daily", observability::usage_daily);

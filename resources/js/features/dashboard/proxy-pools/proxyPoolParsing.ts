@@ -110,6 +110,7 @@ export interface ProxyPoolFormData {
 	name: string
 	proxyUrl: string
 	noProxy: string
+	vpnRotateUrl: string
 	isActive: boolean
 	strictProxy: boolean
 }
@@ -125,6 +126,7 @@ export function normalizeFormData(
 		name?: string
 		proxyUrl?: string
 		noProxy?: string
+		vpnRotateUrl?: string
 		isActive?: boolean
 		strictProxy?: boolean
 	} = {},
@@ -133,6 +135,7 @@ export function normalizeFormData(
 		name: data.name || "",
 		proxyUrl: data.proxyUrl || "",
 		noProxy: data.noProxy || "",
+		vpnRotateUrl: data.vpnRotateUrl || "",
 		isActive: data.isActive !== false,
 		strictProxy: data.strictProxy === true,
 	}

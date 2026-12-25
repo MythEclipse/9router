@@ -1,0 +1,233 @@
+//! VPN exit rotation for proxy pools that declare `vpnRotateUrl`
+//! (e.g. the Namecheap FastVPN watchdog sidecar at `http://127.0.0.1:18889/rotate`).
+//!
+//! Three guards match the upstream `vpnRotation.ts` contract:
+//! - In-flight deduplication: concurrent rate-limit errors share one dial.
+//! - Cooldown (`VPN_ROTATE_COOLDOWN_MS` = 20s): callers inside the cooldown window
+//!   receive `ok: true, from_cooldown: true` so they retry on the freshly dialled exit.
+//! - Fail-open: an unreachable or failing rotator returns `ok: false` so the caller
+//!   falls back to excluding the pool instead of hanging.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+pub const VPN_ROTATE_COOLDOWN_MS: u64 = 20_000;
+const ROTATE_TIMEOUT_SECS: u64 = 30;
+
+#[derive(Clone, Debug)]
+pub struct VpnRotateResult {
+    pub ok: bool,
+    pub from_cooldown: bool,
+    pub old_ip: Option<String>,
+    pub new_ip: Option<String>,
+    pub profile: Option<String>,
+    pub error: Option<String>,
+}
+
+impl VpnRotateResult {
+    fn failed(error: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            from_cooldown: false,
+            old_ip: None,
+            new_ip: None,
+            profile: None,
+            error: Some(error.into()),
+        }
+    }
+}
+
+struct PoolRotationState {
+    last_rotated_at: Option<Instant>,
+    inflight: Option<watch::Receiver<Option<VpnRotateResult>>>,
+}
+
+fn state_store() -> &'static Mutex<HashMap<String, PoolRotationState>> {
+    static STORE: OnceLock<Mutex<HashMap<String, PoolRotationState>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Does this proxy pool declare a `vpnRotateUrl` sidecar endpoint?
+pub fn is_rotatable_pool(pool: &Value) -> bool {
+    pool.get("vpnRotateUrl")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+/// Should a proxy/VPN exit be rotated after this upstream status or error text?
+///
+/// Mirrors `shouldRotateProxy`: 400/404/422 are request-scoped mistakes and must
+/// not burn a clean IP.
+pub fn should_rotate_proxy(status: u16, error_text: &str) -> bool {
+    if status == 0 || status >= 500 || matches!(status, 401 | 402 | 403 | 429) {
+        return true;
+    }
+    let lower = error_text.to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    [
+        "rate limit",
+        "rate_limit",
+        "too many requests",
+        "freeusagelimiterror",
+        "quota exceeded",
+        "overloaded",
+        "capacity",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn pool_key(pool: &Value) -> String {
+    pool.get("id")
+        .or_else(|| pool.get("name"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("pool")
+        .to_string()
+}
+
+pub async fn rotate_vpn_exit(pool: &Value, reason: &str) -> VpnRotateResult {
+    rotate_vpn_exit_with_cooldown(pool, reason, Duration::from_millis(VPN_ROTATE_COOLDOWN_MS)).await
+}
+
+pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown: Duration) -> VpnRotateResult {
+    let Some(rotate_url) = pool
+        .get("vpnRotateUrl")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return VpnRotateResult::failed("Missing vpnRotateUrl");
+    };
+
+    let key = pool_key(pool);
+    enum Action {
+        Wait(watch::Receiver<Option<VpnRotateResult>>),
+        Cooldown,
+        Dial(watch::Sender<Option<VpnRotateResult>>),
+    }
+
+    let action = {
+        let mut guard = state_store().lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.entry(key.clone()).or_insert(PoolRotationState {
+            last_rotated_at: None,
+            inflight: None,
+        });
+        if let Some(rx) = entry.inflight.clone() {
+            Action::Wait(rx)
+        } else if entry
+            .last_rotated_at
+            .is_some_and(|at| at.elapsed() < cooldown)
+        {
+            Action::Cooldown
+        } else {
+            let (tx, rx) = watch::channel(None);
+            entry.inflight = Some(rx);
+            Action::Dial(tx)
+        }
+    };
+
+    match action {
+        Action::Cooldown => VpnRotateResult {
+            ok: true,
+            from_cooldown: true,
+            old_ip: None,
+            new_ip: None,
+            profile: None,
+            error: None,
+        },
+        Action::Wait(mut rx) => {
+            loop {
+                if let Some(result) = rx.borrow().clone() {
+                    return result;
+                }
+                if rx.changed().await.is_err() {
+                    return VpnRotateResult::failed("VPN rotation waiter interrupted");
+                }
+            }
+        }
+        Action::Dial(tx) => {
+            let result = perform_rotate_request(&rotate_url, reason).await;
+            {
+                let mut guard = state_store().lock().unwrap_or_else(|e| e.into_inner());
+                let entry = guard.entry(key).or_insert(PoolRotationState {
+                    last_rotated_at: None,
+                    inflight: None,
+                });
+                if result.ok {
+                    entry.last_rotated_at = Some(Instant::now());
+                }
+                entry.inflight = None;
+            }
+            let _ = tx.send(Some(result.clone()));
+            result
+        }
+    }
+}
+
+async fn perform_rotate_request(rotate_url: &str, reason: &str) -> VpnRotateResult {
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(ROTATE_TIMEOUT_SECS))
+        .build()
+    {
+        Ok(c) => c,
+        Err(err) => return VpnRotateResult::failed(err.to_string()),
+    };
+
+    let resp = match client
+        .post(rotate_url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .json(&json!({ "reason": reason }))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => return VpnRotateResult::failed(err.to_string()),
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        return VpnRotateResult::failed(format!("VPN rotator returned HTTP {}", status.as_u16()));
+    }
+
+    let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    let ok = body.get("ok").and_then(Value::as_bool) == Some(true);
+    let pick_str = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| body.get(*k).and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+
+    VpnRotateResult {
+        ok,
+        from_cooldown: false,
+        old_ip: pick_str(&["old_ip", "oldIp", "previous_ip"]),
+        new_ip: pick_str(&["new_ip", "newIp", "ip"]),
+        profile: pick_str(&["profile", "new_profile", "server"]),
+        error: if ok {
+            None
+        } else {
+            pick_str(&["error", "message"]).or_else(|| Some("VPN rotator reported ok=false".to_string()))
+        },
+    }
+}
+
+/// Test hook: clear recorded rotation history.
+pub fn reset_vpn_rotation(pool_id: Option<&str>) {
+    let mut guard = state_store().lock().unwrap_or_else(|e| e.into_inner());
+    match pool_id {
+        Some(id) => {
+            guard.remove(id);
+        }
+        None => guard.clear(),
+    }
+}
