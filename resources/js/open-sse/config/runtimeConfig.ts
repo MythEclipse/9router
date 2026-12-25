@@ -26,6 +26,9 @@ export const CACHE_TTL = {
 	modelAlias: 3600, // 1 hour
 }
 
+const ENV: Record<string, string | undefined> =
+	typeof process !== "undefined" && process.env ? process.env : {}
+
 // Memory management config
 export const MEMORY_CONFIG = {
 	sessionTtlMs: 2 * 60 * 60 * 1000,
@@ -33,9 +36,6 @@ export const MEMORY_CONFIG = {
 	dnsCacheTtlMs: 5 * 60 * 1000,
 	proxyDispatchersMaxSize: envMs("PROXY_DISPATCHERS_MAX_SIZE", 100),
 }
-
-const ENV: Record<string, string | undefined> =
-	typeof process !== "undefined" && process.env ? process.env : {}
 
 // Parse a positive integer env override, falling back to a default.
 function envMs(name, def) {

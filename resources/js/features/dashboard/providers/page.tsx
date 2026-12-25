@@ -810,24 +810,6 @@ function ProviderCard({ providerId, provider, stats, authType, onToggle }) {
 	)
 }
 
-ProviderCard.propTypes = {
-	providerId: PropTypes.string.isRequired,
-	provider: PropTypes.shape({
-		id: PropTypes.string.isRequired,
-		name: PropTypes.string.isRequired,
-		color: PropTypes.string,
-		textIcon: PropTypes.string,
-	}).isRequired,
-	stats: PropTypes.shape({
-		connected: PropTypes.number,
-		error: PropTypes.number,
-		errorCode: PropTypes.string,
-		errorTime: PropTypes.string,
-	}).isRequired,
-	authType: PropTypes.string,
-	onToggle: PropTypes.func,
-}
-
 function ApiKeyProviderCard({ providerId, provider, stats, authType, onToggle }) {
 	const { connected, error, errorCode, errorTime, allDisabled } = stats
 	const isCompatible = providerId.startsWith(OPENAI_COMPATIBLE_PREFIX)
@@ -927,25 +909,6 @@ function ApiKeyProviderCard({ providerId, provider, stats, authType, onToggle })
 			</Card>
 		</Link>
 	)
-}
-
-ApiKeyProviderCard.propTypes = {
-	providerId: PropTypes.string.isRequired,
-	provider: PropTypes.shape({
-		id: PropTypes.string.isRequired,
-		name: PropTypes.string.isRequired,
-		color: PropTypes.string,
-		textIcon: PropTypes.string,
-		apiType: PropTypes.string,
-	}).isRequired,
-	stats: PropTypes.shape({
-		connected: PropTypes.number,
-		error: PropTypes.number,
-		errorCode: PropTypes.string,
-		errorTime: PropTypes.string,
-	}).isRequired,
-	authType: PropTypes.string,
-	onToggle: PropTypes.func,
 }
 
 function ProviderTestResultsView({ results }) {
