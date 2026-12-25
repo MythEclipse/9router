@@ -42,7 +42,8 @@ jobs:
                   cp Dockerfile image-context/Dockerfile
                   test -x image-context/9router
                   test -d image-context/public
-                  test -d image-context/resources/views
+                  test -f image-context/public/build/halogen-extensions/extensions.js
+                  test -f image-context/public/build/halogen/theme.css
                   test -d image-context/database/migrations
 
             - uses: docker/setup-buildx-action@v3

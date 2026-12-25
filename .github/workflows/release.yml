@@ -71,15 +71,19 @@ jobs:
               with:
                   ref: ${{ needs.version.outputs.tag }}
 
+            - uses: pnpm/action-setup@v4
+              with:
+                  version: 12
+
             - uses: actions/setup-node@v7
               with:
                   node-version: 24
-                  cache: npm
+                  cache: pnpm
 
             - name: Build frontend
               run: |
-                  npm ci --legacy-peer-deps
-                  npm run build
+                  pnpm install --frozen-lockfile
+                  pnpm run build
 
             - name: Upload built public assets
               uses: actions/upload-artifact@v4
@@ -136,16 +140,18 @@ jobs:
               run: |
                   set -euo pipefail
                   rm -rf payload 9router-linux-amd64.tar.gz
-                  mkdir -p payload/resources payload/public payload/database payload/deploy/imrnes payload/deploy/orange
+                  mkdir -p payload/public payload/database payload/deploy/imrnes payload/deploy/orange
                   echo "${{ needs.version.outputs.tag }}" > payload/.deploy-sha
                   cp target/release/9router payload/9router
                   chmod +x payload/9router
-                  cp -r resources/views payload/resources/
                   cp -r public payload/
                   cp -r database/migrations payload/database/
                   cp deploy/imrnes/9router.service payload/deploy/imrnes/
                   cp deploy/orange/launcher.sh payload/deploy/orange/
                   [ -f CHANGELOG.md ] && cp CHANGELOG.md payload/ || true
+                  test -f payload/public/build/halogen-extensions/extensions.js
+                  test -f payload/public/build/halogen-extensions/manifest.json
+                  test -f payload/public/build/halogen/theme.css
                   tar -czf 9router-linux-amd64.tar.gz -C payload .
                   echo "download_url=https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.tag }}/9router-linux-amd64.tar.gz" >> "$GITHUB_OUTPUT"
 
@@ -182,7 +188,7 @@ jobs:
                   bin: 9router
                   target: aarch64-unknown-linux-gnu
                   archive: 9router-linux-arm64
-                  include: resources/views,public,database/migrations,CHANGELOG.md
+                  include: public,database/migrations,CHANGELOG.md
                   ref: refs/tags/${{ needs.version.outputs.tag }}
                   token: ${{ secrets.GITHUB_TOKEN }}
 

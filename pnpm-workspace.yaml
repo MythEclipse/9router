@@ -1,5 +1,5 @@
 allowBuilds:
-  '@parcel/watcher': set this to true or false
+  '@parcel/watcher': false
 minimumReleaseAgeExclude:
   - '@halogenhq/core@0.6.3'
   - '@halogenhq/react@0.6.3'
