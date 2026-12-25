@@ -1,5 +1,5 @@
 {
-    "name": "9router",
+    "name": "@asepharyana/9router",
     "version": "38.2.0",
     "description": "9router AI gateway launcher",
     "bin": {
