@@ -43,7 +43,7 @@ url = "2"
 rand = "0.8"
 aes-gcm = "0.10"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-rsa = { version = "0.9", features = ["sha2"] }
+aws-lc-rs = "1"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

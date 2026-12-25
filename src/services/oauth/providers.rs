@@ -6,9 +6,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use rand::rngs::OsRng;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
-use rsa::pkcs1::EncodeRsaPublicKey;
-use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey};
-use rsa::{Oaep, RsaPrivateKey, RsaPublicKey};
+use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
+use aws_lc_rs::rsa::{
+    KeyPair as RsaKeyPair, KeySize as RsaKeySize, OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey,
+    PrivateDecryptingKey,
+};
+use aws_lc_rs::signature::KeyPair as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519Secret};
@@ -46,17 +49,14 @@ pub fn is_valid_aws_region(region: &str) -> bool {
 /// Generate a fresh RSA-2048 keypair for Zed native-app sign-in.
 /// Returns `(public_key_spki_b64url, private_key_pkcs8_b64url)`.
 pub fn generate_zed_rsa_keypair() -> Result<(String, String), String> {
-    let priv_key = RsaPrivateKey::new(&mut OsRng, 2048).map_err(|e| format!("RSA keygen failed: {e}"))?;
-    let pub_key = RsaPublicKey::from(&priv_key);
-    let pub_der = pub_key
-        .to_pkcs1_der()
-        .map_err(|e| format!("RSA pubkey encode failed: {e}"))?;
-    let priv_der = priv_key
-        .to_pkcs8_der()
+    let key_pair = RsaKeyPair::generate(RsaKeySize::Rsa2048)
+        .map_err(|e| format!("RSA keygen failed: {e}"))?;
+    let pub_der = key_pair.public_key().as_ref();
+    let priv_der = AsDer::<Pkcs8V1Der>::as_der(&key_pair)
         .map_err(|e| format!("RSA privkey encode failed: {e}"))?;
     Ok((
-        URL_SAFE_NO_PAD.encode(pub_der.as_bytes()),
-        URL_SAFE_NO_PAD.encode(priv_der.as_bytes()),
+        URL_SAFE_NO_PAD.encode(pub_der),
+        URL_SAFE_NO_PAD.encode(priv_der.as_ref()),
     ))
 }
 
@@ -66,16 +66,19 @@ pub fn decrypt_zed_access_token(encrypted_b64: &str, priv_key_b64url: &str) -> R
         .decode(priv_key_b64url.trim_end_matches('='))
         .or_else(|_| BASE64.decode(priv_key_b64url))
         .map_err(|e| format!("Invalid private key encoding: {e}"))?;
-    let priv_key =
-        RsaPrivateKey::from_pkcs8_der(&priv_bytes).map_err(|e| format!("Invalid RSA private key: {e}"))?;
+    let priv_key = PrivateDecryptingKey::from_pkcs8(&priv_bytes)
+        .map_err(|e| format!("Invalid RSA private key: {e}"))?;
+    let oaep_key = OaepPrivateDecryptingKey::new(priv_key)
+        .map_err(|e| format!("Invalid RSA-OAEP key: {e}"))?;
     let cipher = URL_SAFE_NO_PAD
         .decode(encrypted_b64.trim_end_matches('='))
         .or_else(|_| BASE64.decode(encrypted_b64))
         .map_err(|e| format!("Invalid encrypted token encoding: {e}"))?;
-    let plain = priv_key
-        .decrypt(Oaep::new::<Sha256>(), &cipher)
+    let mut buf = vec![0u8; cipher.len()];
+    let plain = oaep_key
+        .decrypt(&OAEP_SHA256_MGF1SHA256, &cipher, &mut buf, None)
         .map_err(|e| format!("RSA decrypt failed: {e}"))?;
-    String::from_utf8(plain).map_err(|e| format!("Decrypted token is not UTF-8: {e}"))
+    String::from_utf8(plain.to_vec()).map_err(|e| format!("Decrypted token is not UTF-8: {e}"))
 }
 
 /// Generate an X25519 keypair for Xiaomi MiMo ECDH callback handshake.

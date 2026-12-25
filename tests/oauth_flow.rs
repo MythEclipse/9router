@@ -171,10 +171,12 @@ async fn oauth_builtin_providers_and_callback_page(app: Application) {
 fn zed_rsa_and_xiaomi_x25519_roundtrip() {
     use aes_gcm::aead::{Aead, KeyInit};
     use aes_gcm::{Aes256Gcm, Nonce};
+    use aws_lc_rs::encoding::{AsDer, PublicKeyX509Der};
+    use aws_lc_rs::rsa::{
+        OAEP_SHA256_MGF1SHA256, OaepPublicEncryptingKey, PublicEncryptingKey, PublicKey as RsaPublicKey,
+    };
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
-    use rsa::pkcs1::DecodeRsaPublicKey;
-    use rsa::{Oaep, RsaPublicKey};
     use sha2::{Digest, Sha256};
     use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519Secret};
 
@@ -183,9 +185,13 @@ fn zed_rsa_and_xiaomi_x25519_roundtrip() {
     let pub_der = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(pub_b64)
         .unwrap();
-    let pub_key = RsaPublicKey::from_pkcs1_der(&pub_der).unwrap();
-    let cipher = pub_key
-        .encrypt(&mut rand::rngs::OsRng, Oaep::new::<Sha256>(), b"zed-secret-token")
+    let pk = RsaPublicKey::from_der(&pub_der).unwrap();
+    let spki = AsDer::<PublicKeyX509Der>::as_der(&pk).unwrap();
+    let enc_key = PublicEncryptingKey::from_der(spki.as_ref()).unwrap();
+    let oaep_key = OaepPublicEncryptingKey::new(enc_key).unwrap();
+    let mut ciphertext = vec![0u8; oaep_key.ciphertext_size()];
+    let cipher = oaep_key
+        .encrypt(&OAEP_SHA256_MGF1SHA256, b"zed-secret-token", &mut ciphertext, None)
         .unwrap();
     let enc_b64 = STANDARD.encode(cipher);
     let decrypted = app::services::oauth::providers::decrypt_zed_access_token(&enc_b64, &priv_b64).unwrap();
