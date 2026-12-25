@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+target
+logs
+storage/framework/sessions
+public/build
+public/hot
+tests
+docs
+.env
+.env.*
+*.log
+.DS_Store
