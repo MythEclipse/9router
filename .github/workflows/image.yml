@@ -22,29 +22,10 @@ jobs:
     image:
         name: Build and publish image
         runs-on: ubuntu-latest
-        env:
-            RELEASE_TAG: ${{ inputs.release_tag }}
         steps:
             - uses: actions/checkout@v7
               with:
                   ref: ${{ inputs.release_tag }}
-
-            - name: Download release archive
-              env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-              run: |
-                  set -euo pipefail
-                  gh release download "$RELEASE_TAG" \
-                    --repo "$GITHUB_REPOSITORY" \
-                    --pattern '9router-linux-amd64.tar.gz'
-                  mkdir -p image-context
-                  tar -xzf 9router-linux-amd64.tar.gz -C image-context
-                  cp Dockerfile image-context/Dockerfile
-                  test -x image-context/9router
-                  test -d image-context/public
-                  test -f image-context/public/build/halogen-extensions/extensions.js
-                  test -f image-context/public/build/halogen/theme.css
-                  test -d image-context/database/migrations
 
             - uses: docker/setup-buildx-action@v3
 
@@ -56,9 +37,11 @@ jobs:
 
             - uses: docker/build-push-action@v6
               with:
-                  context: ./image-context
+                  context: .
                   platforms: linux/amd64
                   push: true
+                  cache-from: type=gha
+                  cache-to: type=gha,mode=max
                   build-args: APP_VERSION=${{ inputs.release_tag }}
                   tags: |
                       ghcr.io/mytheclipse/9router:latest

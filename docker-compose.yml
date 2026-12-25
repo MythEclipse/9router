@@ -1,0 +1,16 @@
+services:
+  9router:
+    image: ghcr.io/mytheclipse/9router:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "20128:20128"
+    environment:
+      - INITIAL_PASSWORD=${INITIAL_PASSWORD:-change-me}
+      # - APP_KEY=
+      # - JWT_SECRET=
+    volumes:
+      - 9router-data:/var/lib/9router
+
+volumes:
+  9router-data:
