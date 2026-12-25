@@ -3,10 +3,46 @@ use laravel::prelude::*;
 use crate::http::handlers::dashboard;
 
 pub fn routes(route: &mut Router) {
-    route.get("/", dashboard::legacy_app);
-    route.get("/login", dashboard::legacy_app);
-    route.get("/dashboard", dashboard::legacy_app);
-    route.get("/dashboard/{*path}", dashboard::legacy_app);
+    route.redirect("/", "/dashboard");
+    route.inertia("/login", "Login");
+
+    route.get("/dashboard", dashboard::endpoint_page);
+    route.get("/dashboard/endpoint", dashboard::endpoint_page);
+
+    route.inertia("/dashboard/providers", "Dashboard/Providers");
+    route.inertia("/dashboard/providers/new", "Dashboard/ProvidersNew");
+    route.get("/dashboard/providers/{id}", dashboard::provider_detail_page);
+
+    route.inertia("/dashboard/combos", "Dashboard/Combos");
+    route.inertia("/dashboard/usage", "Dashboard/Usage");
+    route.inertia("/dashboard/api-key-usage", "Dashboard/ApiKeyUsage");
+    route.inertia("/dashboard/quota", "Dashboard/Quota");
+    route.inertia("/dashboard/token-saver", "Dashboard/TokenSaver");
+
+    route.get("/dashboard/cli-tools", dashboard::cli_tools_page);
+    route.get("/dashboard/cli-tools/{tool_id}", dashboard::cli_tool_detail_page);
+
+    route.inertia("/dashboard/audit", "Dashboard/Audit");
+    route.inertia("/dashboard/arena", "Dashboard/Arena");
+    route.inertia("/dashboard/model-editor", "Dashboard/ModelEditor");
+    route.inertia("/dashboard/plugins", "Dashboard/Plugins");
+    route.inertia("/dashboard/console-log", "Dashboard/ConsoleLog");
+    route.inertia("/dashboard/error-log", "Dashboard/ErrorLog");
+    route.inertia("/dashboard/logs", "Dashboard/Logs");
+    route.inertia("/dashboard/translator", "Dashboard/Translator");
+    route.inertia("/dashboard/proxy-pools", "Dashboard/ProxyPools");
+
+    route.inertia("/dashboard/media-providers/web", "Dashboard/MediaWeb");
+    route.get("/dashboard/media-providers/combo/{id}", dashboard::media_combo_page);
+    route.get("/dashboard/media-providers/{kind}/{id}", dashboard::media_detail_page);
+    route.get("/dashboard/media-providers/{kind}", dashboard::media_kind_page);
+
+    route.inertia("/dashboard/mitm", "Dashboard/Mitm");
+    route.inertia("/dashboard/profile", "Dashboard/Profile");
+    route.inertia("/dashboard/pxpipe", "Dashboard/Pxpipe");
+    route.inertia("/dashboard/experiments", "Dashboard/Experiments");
+    route.inertia("/dashboard/basic-chat", "Dashboard/BasicChat");
+
     route.redirect("/providers", "/dashboard/providers");
     route.redirect("/combos", "/dashboard/combos");
     route.redirect("/keys", "/dashboard/endpoint");

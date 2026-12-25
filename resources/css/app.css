@@ -1,9 +1,8 @@
 @import 'tailwindcss';
 
 @source '../js';
-@source '../js/legacy';
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
 
-@import '../js/legacy/app/globals.css';
+@import './globals.css';

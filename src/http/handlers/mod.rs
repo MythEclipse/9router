@@ -20,4 +20,3 @@ pub mod tray;
 pub mod usage;
 pub mod v1;
 pub mod v1_compat;
-pub mod welcome;

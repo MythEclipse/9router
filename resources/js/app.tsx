@@ -1,10 +1,17 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
+import AuthShellLayout from './layouts/AuthShellLayout';
+import DashboardShellLayout from './layouts/DashboardShellLayout';
 
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: '#F53003',
+        color: '#E56A4A',
+    },
+    layout: (name) => {
+        if (name === 'Login') return AuthShellLayout;
+        if (name.startsWith('Dashboard/')) return DashboardShellLayout;
+        return undefined;
     },
 });
 

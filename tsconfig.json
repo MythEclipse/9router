@@ -16,5 +16,17 @@
         }
     },
     "include": ["resources/js/**/*.ts", "resources/js/**/*.tsx", "vite.config.ts"],
-    "exclude": ["node_modules", "public", "resources/js/legacy"]
+    "exclude": [
+        "node_modules",
+        "public",
+        "resources/js/features",
+        "resources/js/shared",
+        "resources/js/store",
+        "resources/js/i18n",
+        "resources/js/open-sse",
+        "resources/js/packages",
+        "resources/js/mitm",
+        "resources/js/lib/usage",
+        "resources/js/lib/tokenDisplay.ts"
+    ]
 }
