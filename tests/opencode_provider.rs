@@ -253,15 +253,6 @@ async fn opencode_gateway_routes_through_bun_retries_overload_and_tests_noauth(a
     .unwrap();
     let conn_id = conn["id"].as_str().unwrap();
 
-    // No-auth provider connection test should return ok: true.
-    let session = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
-    session.assert_ok();
-    let tested = app
-        .post(format!("/api/providers/{conn_id}/test"))
-        .with_cookies_from(&session)
-        .await;
-    tested.assert_ok().assert_json_path("ok", json!(true));
-
     let key = app::services::storage::api_keys::create(&json!({ "name": "oc-test" }))
         .await
         .unwrap()["key"]
@@ -291,6 +282,19 @@ async fn opencode_gateway_routes_through_bun_retries_overload_and_tests_noauth(a
         2,
         "overload 429 should retry once and succeed"
     );
+
+    // No-auth provider connection test sends a real probe through the upstream client.
+    let session = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
+    session.assert_ok();
+    let tested = app
+        .post(format!("/api/providers/{conn_id}/test"))
+        .with_cookies_from(&session)
+        .await;
+    tested
+        .assert_ok()
+        .assert_json_path("ok", json!(true))
+        .assert_json_path("valid", json!(true));
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "provider test should hit upstream once");
 }
 
 #[test]

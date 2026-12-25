@@ -1,10 +1,9 @@
 {
     "name": "@asepharyana/9router",
-    "version": "38.12.0",
+    "version": "38.11.0",
     "description": "Self-hosted AI routing gateway & dashboard (149 providers, OpenAI/Claude/Responses/Gemini compatible) — single Rust binary with npm launcher.",
     "license": "MIT",
     "author": "Asep Haryana (https://github.com/MythEclipse)",
-    "homepage": "https://9router.asepharyana.my.id",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/MythEclipse/9router.git"

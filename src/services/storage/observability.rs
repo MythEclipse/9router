@@ -142,6 +142,52 @@ pub async fn insert_security_event(input: &Value) -> laravel::Result<()> {
     Ok(())
 }
 
+/// List recent non-read dashboard mutations from `accessEvents`, newest first.
+pub async fn list_audit_events(limit: i64) -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT id, at, method, path, status, ms, ip, role FROM accessEvents WHERE UPPER(COALESCE(method, '')) NOT IN ('GET', 'HEAD', 'OPTIONS', '') ORDER BY id DESC LIMIT {limit}"
+    )
+    .select()
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let id: i64 = row.try_get("id")?;
+        let at: String = row.try_get("at")?;
+        let method = row
+            .try_get::<Option<String>>("method")?
+            .unwrap_or_default()
+            .to_uppercase();
+        let path = row.try_get::<Option<String>>("path")?.unwrap_or_default();
+        let status: i64 = row.try_get::<Option<i64>>("status")?.unwrap_or(0);
+        let ms: i64 = row.try_get::<Option<i64>>("ms")?.unwrap_or(0);
+        let ip = row
+            .try_get::<Option<String>>("ip")?
+            .unwrap_or_else(|| "unknown".into());
+        let role = row
+            .try_get::<Option<String>>("role")?
+            .unwrap_or_else(|| "admin".into());
+        out.push(json!({
+            "id": id,
+            "at": at,
+            "action": method,
+            "subject": path,
+            "method": method,
+            "path": path,
+            "status": status,
+            "ms": ms,
+            "ip": ip,
+            "role": role,
+            "detail": {
+                "status": status,
+                "duration": format!("{ms}ms"),
+                "ip": ip,
+                "role": role,
+            },
+        }));
+    }
+    Ok(out)
+}
+
 pub async fn list_access_events(limit: i64) -> laravel::Result<Vec<Value>> {
     let rows = db::query!(
         "SELECT id, at, method, path, status, ms, ip, role FROM accessEvents ORDER BY at DESC LIMIT {limit}"

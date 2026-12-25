@@ -5,8 +5,9 @@ interface ErrorData {
 	total: number
 	errors: number
 	errorRate: number
-	byStatus: Record<string, { count: number }>
-	topErrorModels: { model: string; errors: number; totalTokens: number }[]
+	byStatus?: Record<string, { count: number }>
+	topErrorModels?: { model: string; errors: number; totalTokens: number }[]
+	byModel?: { model: string; errors: number; totalTokens: number }[]
 }
 
 export default function ErrorClassificationTab({ period }: { period: string }) {
@@ -14,16 +15,29 @@ export default function ErrorClassificationTab({ period }: { period: string }) {
 	const [loading, setLoading] = useState(true)
 
 	useEffect(() => {
+		let cancelled = false
 		fetch(`/api/usage/errors?period=${period}`)
-			.then((r) => r.json())
-			.then(setData)
-			.catch(() => setData(null))
-			.finally(() => setLoading(false))
+			.then((r) => (r.ok ? r.json() : null))
+			.then((d) => {
+				if (!cancelled) setData(d)
+			})
+			.catch(() => {
+				if (!cancelled) setData(null)
+			})
+			.finally(() => {
+				if (!cancelled) setLoading(false)
+			})
+		return () => {
+			cancelled = true
+		}
 	}, [period])
 
 	if (loading) return <div className="text-text-muted text-sm">Loading error data...</div>
 	if (!data || data.total === 0) {
-		return (
+		const byStatus = data.byStatus ?? {}
+	const topErrorModels = data.topErrorModels ?? data.byModel ?? []
+
+	return (
 			<EmptyWithAction
 				icon="check_circle"
 				title="No errors in this period"
@@ -33,6 +47,9 @@ export default function ErrorClassificationTab({ period }: { period: string }) {
 			/>
 		)
 	}
+
+	const byStatus = data.byStatus ?? {}
+	const topErrorModels = data.topErrorModels ?? data.byModel ?? []
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -56,7 +73,7 @@ export default function ErrorClassificationTab({ period }: { period: string }) {
 			<div className="rounded-xl border border-border bg-surface-2 p-4">
 				<h3 className="text-sm font-medium text-text-main mb-3">Errors by Status</h3>
 				<div className="space-y-2">
-					{Object.entries(data.byStatus)
+					{Object.entries(byStatus)
 						.sort((a, b) => b[1].count - a[1].count)
 						.map(([status, info]) => (
 							<div key={status} className="flex items-center justify-between">
@@ -78,7 +95,7 @@ export default function ErrorClassificationTab({ period }: { period: string }) {
 			</div>
 
 			{/* Top error models */}
-			{data.topErrorModels.length > 0 && (
+			{topErrorModels.length > 0 && (
 				<div className="rounded-xl border border-border bg-surface-2 p-4">
 					<h3 className="text-sm font-medium text-text-main mb-3">Top Error Models</h3>
 					<div className="overflow-x-auto">
@@ -91,7 +108,7 @@ export default function ErrorClassificationTab({ period }: { period: string }) {
 								</tr>
 							</thead>
 							<tbody>
-								{data.topErrorModels.map((m, i) => (
+								{topErrorModels.map((m, i) => (
 									<tr key={i} className="border-b border-border/50">
 										<td className="max-w-[200px] truncate py-2 text-text-main">{m.model}</td>
 										<td className="py-2 text-right text-red-400">{m.errors.toLocaleString()}</td>

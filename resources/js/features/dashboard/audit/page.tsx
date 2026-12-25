@@ -16,7 +16,9 @@ function Entry({ entry }) {
 			>
 				<span className="font-mono text-xs text-accent">{entry.action}</span>
 				<span className="text-text-main">{entry.subject}</span>
-				<span className="text-text-muted">{new Date(entry.at).toLocaleString()}</span>
+				<span className="text-text-muted">
+					{entry.at ? new Date(entry.at).toLocaleString() : "-"}
+				</span>
 			</button>
 			{open && (
 				<div className="mt-2 flex flex-col gap-1 text-xs text-text-muted">
@@ -63,7 +65,7 @@ export default function AuditLogPage() {
 		fetch(`/api/audit-log?limit=${limit}`)
 			.then(async (response) => {
 				const body = await response.json()
-				if (!response.ok) throw new Error(body?.error?.message || "Request failed")
+				if (!response.ok) throw new Error(body?.error?.message || body?.error || "Request failed")
 				return body
 			})
 			.then((body) => {

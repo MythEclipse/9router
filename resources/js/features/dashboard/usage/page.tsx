@@ -21,9 +21,6 @@ const RequestDetailsTab = dynamic(() => import("./components/RequestDetailsTab.t
 const TokenSavingsTab = dynamic(() => import("./components/TokenSavingsTab.tsx"), {
 	loading: CardSkeleton,
 })
-const ConsoleLogClient = dynamic(() => import("../console-log/ConsoleLogClient.tsx"), {
-	loading: CardSkeleton,
-})
 
 const PERIODS = [
 	{ value: "today", label: "Today" },
@@ -51,7 +48,7 @@ function UsageContent() {
 	const tabFromUrl = searchParams.get("tab")
 	const activeTab =
 		tabFromUrl &&
-		["overview", "logs", "console", "details", "errors", "leaderboard", "savings", "health"].includes(tabFromUrl)
+		["overview", "logs", "details", "errors", "leaderboard", "savings", "health"].includes(tabFromUrl)
 			? tabFromUrl
 			: "overview"
 
@@ -76,7 +73,6 @@ function UsageContent() {
 						{ value: "leaderboard", label: "Leaderboard" },
 						{ value: "savings", label: "Savings" },
 						{ value: "health", label: "Health" },
-						{ value: "console", label: "Console Log" },
 					]}
 					value={activeTab}
 					onChange={handleTabChange}
@@ -108,7 +104,6 @@ function UsageContent() {
 			{activeTab === "leaderboard" && <ModelLeaderboardTab period={period} />}
 			{activeTab === "savings" && <TokenSavingsTab period={period} />}
 			{activeTab === "health" && <HealthTab period={period} />}
-			{activeTab === "console" && <ConsoleLogClient />}
 		</div>
 	)
 }

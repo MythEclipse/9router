@@ -149,33 +149,44 @@ pub async fn availability() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "providers": providers_out })))
 }
 
-/// `POST /api/models/test` — check whether a model id resolves to a provider or combo.
+/// `POST /api/models/test` — probe a model via an active connection using the real upstream client payload.
 pub async fn test_model(request: Request) -> laravel::Result<Json<Value>> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
     if model.is_empty() {
-        return Ok(Json(json!({ "ok": false, "error": "Missing model" })));
+        return Ok(Json(json!({ "ok": false, "valid": false, "error": "Missing model" })));
     }
     if combos::find_by_name(model).await?.is_some() {
-        return Ok(Json(json!({ "ok": true, "kind": "combo", "model": model })));
+        return Ok(Json(json!({ "ok": true, "valid": true, "kind": "combo", "model": model })));
     }
     let (provider, model_id) = model.split_once('/').unwrap_or(("", model));
     if !provider.is_empty() {
-        if let Some(entry) = providers::find(provider) {
+        let entry = providers::find(provider);
+        let canonical = entry.map(providers::id_of).unwrap_or(provider);
+        let conns = provider_store::list_by_provider(canonical).await?;
+        let active_conn = conns
+            .iter()
+            .find(|c| c.get("isActive").and_then(Value::as_bool).unwrap_or(true));
+        if let Some(conn) = active_conn {
+            let mut result = crate::services::gateway::chat::probe_connection(conn, Some(model_id)).await;
+            if let Some(obj) = result.as_object_mut() {
+                obj.insert("kind".into(), json!("provider"));
+                obj.insert("probed".into(), json!(true));
+            }
+            return Ok(Json(result));
+        }
+        if entry.is_some() {
             return Ok(Json(json!({
                 "ok": true,
+                "valid": true,
                 "kind": "provider",
-                "provider": providers::id_of(entry),
+                "provider": canonical,
                 "model": model_id,
+                "probed": false,
             })));
         }
-        if provider_store::list_by_provider(provider).await?.is_empty() {
-            return Ok(Json(
-                json!({ "ok": false, "error": "Provider not configured", "provider": provider }),
-            ));
-        }
         return Ok(Json(
-            json!({ "ok": true, "kind": "connection", "provider": provider, "model": model_id }),
+            json!({ "ok": false, "valid": false, "error": "Provider not configured", "provider": provider }),
         ));
     }
     for entry in providers::all() {
@@ -183,15 +194,30 @@ pub async fn test_model(request: Request) -> laravel::Result<Json<Value>> {
             .iter()
             .any(|m| m.get("id").and_then(Value::as_str) == Some(model))
         {
+            let canonical = providers::id_of(entry);
+            let conns = provider_store::list_by_provider(canonical).await?;
+            if let Some(conn) = conns
+                .iter()
+                .find(|c| c.get("isActive").and_then(Value::as_bool).unwrap_or(true))
+            {
+                let mut result = crate::services::gateway::chat::probe_connection(conn, Some(model)).await;
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("kind".into(), json!("registry"));
+                    obj.insert("probed".into(), json!(true));
+                }
+                return Ok(Json(result));
+            }
             return Ok(Json(json!({
                 "ok": true,
+                "valid": true,
                 "kind": "registry",
-                "provider": providers::id_of(entry),
+                "provider": canonical,
                 "model": model,
+                "probed": false,
             })));
         }
     }
-    Ok(Json(json!({ "ok": false, "error": "Model not found" })))
+    Ok(Json(json!({ "ok": false, "valid": false, "error": "Model not found" })))
 }
 
 /// `POST /api/models/catalog-sync` — refresh the catalogue metadata from the registry.

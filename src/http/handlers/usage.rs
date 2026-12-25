@@ -313,14 +313,15 @@ pub async fn errors(request: laravel::http::Request) -> laravel::Result<Json<Val
         mslot.0 += 1;
         mslot.1 += tokens(entry);
     }
-    let by_model: Vec<Value> = by_model_map
+    let mut by_model: Vec<Value> = by_model_map
         .into_iter()
         .map(|(model, (errors, total_tokens))| json!({ "model": model, "errors": errors, "totalTokens": total_tokens }))
         .collect();
+    by_model.sort_by_key(|row| std::cmp::Reverse(row.get("errors").and_then(Value::as_i64).unwrap_or(0)));
     let error_rate = if total == 0 {
         0.0
     } else {
-        error_count as f64 / total as f64
+        ((error_count as f64 / total as f64) * 1000.0).round() / 10.0
     };
     Ok(Json(json!({
         "total": total,
@@ -328,6 +329,7 @@ pub async fn errors(request: laravel::http::Request) -> laravel::Result<Json<Val
         "errorRate": error_rate,
         "byStatus": by_status,
         "byModel": by_model,
+        "topErrorModels": by_model,
         "entries": error_entries,
     })))
 }

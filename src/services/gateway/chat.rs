@@ -3139,6 +3139,272 @@ fn truncate_tool_text(text: &str, max: usize) -> String {
     format!("{head}\n...[RTK truncated {omitted} chars]...\n{tail}")
 }
 
+fn default_probe_model(connection: &Value, provider_alias: &str) -> String {
+    if let Some(m) = connection
+        .get("providerSpecificData")
+        .and_then(|d| d.get("defaultModel").or_else(|| d.get("model")))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return m.to_string();
+    }
+    if let Some(entry) = providers::find(provider_alias)
+        && let Some(first) = providers::models(entry).first()
+    {
+        if let Some(id) = first.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            return id.to_string();
+        }
+        if let Some(s) = first.as_str().filter(|s| !s.is_empty()) {
+            return s.to_string();
+        }
+    }
+    "gpt-4o-mini".to_string()
+}
+
+fn classify_probe_status(status: u16) -> &'static str {
+    match status {
+        401 | 403 => "auth_error",
+        429 => "rate_limited",
+        404 => "model_not_found",
+        400 | 422 => "bad_request",
+        500..=599 => "upstream_error",
+        _ => "error",
+    }
+}
+
+fn extract_probe_error(raw: &str, status: u16) -> String {
+    if let Ok(parsed) = serde_json::from_str::<Value>(raw)
+        && let Some(msg) = parsed
+            .pointer("/error/message")
+            .or_else(|| parsed.get("message"))
+            .or_else(|| parsed.get("error").filter(|v| v.is_string()))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+    {
+        return msg.trim().chars().take(240).collect();
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        format!("Upstream returned HTTP {status}")
+    } else {
+        trimmed.chars().take(240).collect()
+    }
+}
+
+async fn persist_probe_status(connection_id: &str, valid: bool, error: Option<&str>) {
+    if connection_id.is_empty() {
+        return;
+    }
+    let now = crate::services::storage::now_iso();
+    let patch = if valid {
+        json!({
+            "testStatus": "active",
+            "lastError": Value::Null,
+            "lastErrorAt": Value::Null,
+            "lastTestedAt": now,
+        })
+    } else {
+        json!({
+            "testStatus": "error",
+            "lastError": error.unwrap_or("Test failed"),
+            "lastErrorAt": now,
+            "lastTestedAt": now,
+        })
+    };
+    let _ = crate::services::storage::providers::update(connection_id, &patch).await;
+}
+
+/// Probe a stored provider connection using the exact same upstream URL, auth headers,
+/// proxy resolution, OAuth refresh, and request body translation as real client traffic.
+pub async fn probe_connection(connection: &Value, model_override: Option<&str>) -> Value {
+    let started = std::time::Instant::now();
+    let connection_id = connection.get("id").and_then(Value::as_str).unwrap_or("");
+    let connection_name = connection
+        .get("name")
+        .or_else(|| connection.get("email"))
+        .or_else(|| connection.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("Connection");
+    let provider_alias = connection.get("provider").and_then(Value::as_str).unwrap_or("");
+    let auth_type = connection
+        .get("authType")
+        .and_then(Value::as_str)
+        .unwrap_or("apikey");
+    let model_id = model_override
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| default_probe_model(connection, provider_alias));
+
+    let make_err = |status_code: u16, diag_type: &str, msg: String, latency_ms: u64| {
+        json!({
+            "connectionId": connection_id,
+            "connectionName": connection_name,
+            "provider": provider_alias,
+            "authType": auth_type,
+            "model": model_id,
+            "valid": false,
+            "ok": false,
+            "statusCode": status_code,
+            "latencyMs": latency_ms,
+            "error": msg,
+            "diagnosis": {
+                "type": diag_type,
+                "message": msg,
+            },
+        })
+    };
+
+    if provider_alias.is_empty() {
+        let err = "Missing provider on connection".to_string();
+        persist_probe_status(connection_id, false, Some(&err)).await;
+        return make_err(0, "config_error", err, started.elapsed().as_millis() as u64);
+    }
+
+    let model_ref = format!("{provider_alias}/{model_id}");
+    let target = resolve_single(&model_ref)
+        .await
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| {
+            let entry = providers::find(provider_alias);
+            let upstream_model = entry
+                .map(|e| providers::upstream_model_id(e, &model_id))
+                .unwrap_or_else(|| model_id.clone());
+            Target {
+                provider_alias: provider_alias.to_string(),
+                provider_entry: entry,
+                model_id: model_id.clone(),
+                is_combo: false,
+                upstream_model,
+                node_provider_id: None,
+                node_base_url: None,
+                node_format: None,
+                node_headers: None,
+            }
+        });
+
+    let downstream = opencode::DownstreamHeaders::default();
+    let Some(mut upstream) =
+        build_upstream_for_connection(&target, Some(connection.clone()), false, &[], &downstream).await
+    else {
+        let err = "Missing credentials for provider connection".to_string();
+        persist_probe_status(connection_id, false, Some(&err)).await;
+        return make_err(0, "auth_error", err, started.elapsed().as_millis() as u64);
+    };
+
+    let probe_input = json!({
+        "model": model_ref,
+        "messages": [{ "role": "user", "content": "ping" }],
+        "max_tokens": 1,
+        "stream": false,
+    });
+    let (upstream_body, _) = build_upstream_body(
+        upstream.format,
+        ClientFormat::OpenAi,
+        &probe_input,
+        &target,
+        upstream.force_stream,
+        upstream.connection.as_ref(),
+        &upstream.provider_id,
+        &downstream,
+    );
+
+    let client_http = match super::proxy::build_http_client(
+        upstream.proxy_url(),
+        Some(std::time::Duration::from_secs(20)),
+    ) {
+        Ok(c) => c,
+        Err(err) => {
+            persist_probe_status(connection_id, false, Some(&err)).await;
+            return make_err(0, "proxy_error", err, started.elapsed().as_millis() as u64);
+        }
+    };
+
+    let mut refreshed_once = false;
+    let mut current_url = upstream.url.clone();
+    loop {
+        let mut req_headers = upstream.headers.clone();
+        if upstream.format == UpstreamFormat::Kiro
+            && let Some(conn) = upstream.connection.as_ref()
+            && let Some(secret) = connection_secret(conn)
+        {
+            req_headers = kiro::build_kiro_headers(conn, &secret, &current_url);
+        }
+
+        let send_res = if upstream.use_bun_transport {
+            opencode::send_via_bun(
+                &current_url,
+                &req_headers,
+                &upstream_body,
+                upstream.proxy_url(),
+                None,
+            )
+            .await
+            .map(|r| UpstreamResponse::Bun(Box::new(r)))
+        } else {
+            client_http
+                .post(&current_url)
+                .headers(req_headers)
+                .json(&upstream_body)
+                .send()
+                .await
+                .map(UpstreamResponse::Reqwest)
+                .map_err(|e| e.to_string())
+        };
+
+        let latency_ms = started.elapsed().as_millis() as u64;
+        match send_res {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                if status == 401
+                    && !refreshed_once
+                    && let Some(current_conn) = upstream.connection.clone()
+                    && let Some(refreshed) = oauth_refresh::refresh_if_needed(
+                        &upstream.provider_id,
+                        target.provider_entry,
+                        &current_conn,
+                        true,
+                        upstream.proxy_url(),
+                    )
+                    .await
+                    && let Some(rebuilt) =
+                        build_upstream_for_connection(&target, Some(refreshed), false, &[], &downstream).await
+                {
+                    refreshed_once = true;
+                    current_url = rebuilt.url.clone();
+                    upstream = rebuilt;
+                    continue;
+                }
+                if (200..300).contains(&status) {
+                    persist_probe_status(connection_id, true, None).await;
+                    return json!({
+                        "connectionId": connection_id,
+                        "connectionName": connection_name,
+                        "provider": provider_alias,
+                        "authType": auth_type,
+                        "model": model_id,
+                        "valid": true,
+                        "ok": true,
+                        "statusCode": status,
+                        "latencyMs": latency_ms,
+                        "error": Value::Null,
+                        "diagnosis": Value::Null,
+                    });
+                }
+                let raw = resp.text().await;
+                let err = extract_probe_error(&raw, status);
+                let diag = classify_probe_status(status);
+                persist_probe_status(connection_id, false, Some(&err)).await;
+                return make_err(status, diag, err, latency_ms);
+            }
+            Err(err) => {
+                persist_probe_status(connection_id, false, Some(&err)).await;
+                return make_err(0, "network_error", err, latency_ms);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -305,6 +305,23 @@ pub async fn validate(request: Request) -> laravel::Result<Json<Value>> {
 /// `POST /api/providers/test` — test a provider configuration or existing connection.
 pub async fn test(request: Request) -> laravel::Result<Json<Value>> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let model = body.get("model").and_then(Value::as_str);
+    if let Some(conn_id) = body
+        .get("connectionId")
+        .or_else(|| body.get("id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        && let Some(conn) = providers::get(conn_id).await?
+    {
+        let mut result = crate::services::gateway::chat::probe_connection(&conn, model).await;
+        if let Some(obj) = result.as_object_mut() {
+            let p = conn.get("provider").and_then(Value::as_str).unwrap_or("");
+            obj.insert("known".into(), json!(registry::find(p).is_some()));
+            obj.insert("configured".into(), json!(true));
+        }
+        return Ok(Json(result));
+    }
+
     let provider = body.get("provider").and_then(Value::as_str).unwrap_or("");
     let known = registry::find(provider).is_some();
     let connections = if provider.is_empty() {
@@ -313,12 +330,26 @@ pub async fn test(request: Request) -> laravel::Result<Json<Value>> {
         providers::list_by_provider(provider).await?
     };
     let configured = !connections.is_empty();
+    if let Some(first_active) = connections
+        .iter()
+        .find(|c| c.get("isActive").and_then(Value::as_bool).unwrap_or(true))
+    {
+        let mut result = crate::services::gateway::chat::probe_connection(first_active, model).await;
+        if let Some(obj) = result.as_object_mut() {
+            obj.insert("known".into(), json!(known));
+            obj.insert("configured".into(), json!(configured));
+            obj.insert("connections".into(), json!(connections.len()));
+        }
+        return Ok(Json(result));
+    }
     Ok(Json(json!({
         "ok": known || configured,
+        "valid": false,
         "provider": provider,
         "known": known,
         "configured": configured,
         "connections": connections.len(),
+        "error": if configured { "No active connection" } else { "No connection configured" },
     })))
 }
 
@@ -334,34 +365,23 @@ pub async fn models(Params(id): Params<String>) -> laravel::Result<Response> {
     Ok(Response::new(Json(json!({ "models": models }))))
 }
 
-/// `POST /api/providers/{id}/test` — verify a stored connection is active.
-pub async fn test_connection(Params(id): Params<String>) -> laravel::Result<Response> {
+/// `POST /api/providers/{id}/test` — probe a stored connection using the real upstream client payload.
+pub async fn test_connection(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let Some(connection) = providers::get(&id).await? else {
         return Ok(
-            Response::new(Json(json!({ "ok": false, "error": "Provider connection not found" }))).with_status(404),
+            Response::new(Json(json!({
+                "ok": false,
+                "valid": false,
+                "error": "Provider connection not found",
+                "diagnosis": { "type": "not_found", "message": "Provider connection not found" },
+            })))
+            .with_status(404),
         );
     };
-    let active = connection.get("isActive").and_then(Value::as_bool).unwrap_or(true);
-    let has_auth = connection
-        .get("apiKey")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty())
-        || connection
-            .get("accessToken")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty());
-    let is_no_auth = connection
-        .get("provider")
-        .and_then(Value::as_str)
-        .and_then(registry::find)
-        .is_some_and(registry::no_auth);
-    let ok = active && (has_auth || is_no_auth);
-    Ok(Response::new(Json(json!({
-        "ok": ok,
-        "active": active,
-        "hasAuth": has_auth || is_no_auth,
-        "provider": connection.get("provider"),
-    }))))
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let model = body.get("model").and_then(Value::as_str);
+    let result = crate::services::gateway::chat::probe_connection(&connection, model).await;
+    Ok(Response::new(Json(result)))
 }
 
 /// `GET /api/providers/{id}/overrides` — stored model overrides for a connection.

@@ -490,9 +490,20 @@ pub async fn queue_status() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "pending": pending, "failed": failed })))
 }
 
-/// `GET /api/audit-log` — dashboard mutation/access events list.
-pub async fn audit_log() -> laravel::Result<Json<Value>> {
-    let entries = crate::services::storage::observability::list_access_events(200).await?;
+/// `GET /api/audit-log` — dashboard mutation events list (`?limit=1..500`).
+pub async fn audit_log(request: Request) -> laravel::Result<Json<Value>> {
+    let limit = request
+        .uri()
+        .query()
+        .and_then(|q| {
+            q.split('&').find_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                (k == "limit").then(|| v.parse::<i64>().ok()).flatten()
+            })
+        })
+        .unwrap_or(100)
+        .clamp(1, 500);
+    let entries = crate::services::storage::observability::list_audit_events(limit).await?;
     Ok(Json(json!({ "entries": entries })))
 }
 
@@ -581,8 +592,59 @@ pub async fn tunnel_tailscale_check() -> Json<Value> {
     Json(json!({ "installed": false, "connected": false }))
 }
 
-/// `POST /api/providers/test-batch` — batch connection test ack.
-pub async fn providers_test_batch() -> laravel::Result<Json<Value>> {
+/// `POST /api/providers/test-batch` — probe active connections filtered by `{ mode, providerId }`.
+pub async fn providers_test_batch(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("all");
+    let provider_id = body.get("providerId").and_then(Value::as_str).filter(|s| !s.is_empty());
+
     let list = crate::services::storage::providers::list().await?;
-    Ok(Json(json!({ "ok": true, "tested": list.len(), "results": [] })))
+    let targets: Vec<Value> = list
+        .into_iter()
+        .filter(|conn| {
+            if !conn.get("isActive").and_then(Value::as_bool).unwrap_or(true) {
+                return false;
+            }
+            if let Some(pid) = provider_id {
+                return conn.get("provider").and_then(Value::as_str) == Some(pid);
+            }
+            let auth_type = conn.get("authType").and_then(Value::as_str).unwrap_or("apikey");
+            let is_no_auth = conn
+                .get("provider")
+                .and_then(Value::as_str)
+                .and_then(crate::services::gateway::providers::find)
+                .is_some_and(crate::services::gateway::providers::no_auth);
+            match mode {
+                "oauth" => auth_type == "oauth",
+                "free" => is_no_auth || auth_type == "free",
+                "apikey" => auth_type != "oauth" && !is_no_auth && auth_type != "free",
+                _ => true,
+            }
+        })
+        .collect();
+
+    let mut results = Vec::with_capacity(targets.len());
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for conn in &targets {
+        let res = crate::services::gateway::chat::probe_connection(conn, None).await;
+        if res.get("valid").and_then(Value::as_bool).unwrap_or(false) {
+            passed += 1;
+        } else {
+            failed += 1;
+        }
+        results.push(res);
+    }
+
+    Ok(Json(json!({
+        "ok": true,
+        "mode": mode,
+        "tested": results.len(),
+        "summary": {
+            "total": results.len(),
+            "passed": passed,
+            "failed": failed,
+        },
+        "results": results,
+    })))
 }

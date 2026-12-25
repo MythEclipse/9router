@@ -4,7 +4,7 @@
 [![GitHub Release](https://img.shields.io/github/v/release/MythEclipse/9router)](https://github.com/MythEclipse/9router/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
-A self-hosted AI routing gateway and dashboard built with [Laravel for Rust](https://laravel.com/rust/docs), Inertia v3, React, TypeScript, and Tailwind CSS.
+A self-hosted AI routing gateway and dashboard — a **Rust fork of [decolua/9router](https://github.com/decolua/9router)** built with [Laravel for Rust](https://laravel.com/rust/docs), Inertia v3, React, TypeScript, and Tailwind CSS.
 
 One binary (`9router`) serves the OpenAI, Claude Messages, OpenAI Responses, and Gemini-compatible gateway, the management API, and the full web dashboard. Provider connections, API keys, combos, usage history, and settings live in a single SQLite database under `storage/app` (or `DATA_DIR`).
 
@@ -125,9 +125,9 @@ See [AGENTS.md](AGENTS.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for 
 
 ## Links
 
-- Dashboard / Homepage: https://9router.asepharyana.my.id
 - npm Package: https://www.npmjs.com/package/@asepharyana/9router
 - Releases: https://github.com/MythEclipse/9router/releases
+- Upstream (original): https://github.com/decolua/9router
 
 ## License
 

@@ -1,6 +1,6 @@
 # @asepharyana/9router
 
-Self-hosted AI routing gateway and dashboard in a single Rust binary — built with [Laravel for Rust](https://laravel.com/rust/docs) and an Inertia + React dashboard.
+Self-hosted AI routing gateway and dashboard in a single Rust binary — a **Rust fork of [decolua/9router](https://github.com/decolua/9router)** built with [Laravel for Rust](https://laravel.com/rust/docs) and an Inertia + React dashboard.
 
 Supports **149 providers** behind OpenAI, Claude Messages, OpenAI Responses, and Gemini-compatible APIs, with multi-account OAuth, real-time quota tracking, sequential account rotation, model combos, proxy pools, and period-filtered usage analytics.
 
@@ -67,10 +67,10 @@ Authenticate requests with `Authorization: Bearer <key>` or `x-api-key: <key>`. 
 
 ## Links
 
-- Homepage: https://9router.asepharyana.my.id
 - Source & Documentation: https://github.com/MythEclipse/9router
 - Releases: https://github.com/MythEclipse/9router/releases
 - Issues: https://github.com/MythEclipse/9router/issues
+- Upstream (original): https://github.com/decolua/9router
 
 ## License
 
