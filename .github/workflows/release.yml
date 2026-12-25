@@ -199,17 +199,18 @@ jobs:
 
     publish-npm:
         name: Publish npm wrapper
-        needs: [version, build-and-release]
+        needs: [version, build]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
               with:
-                  ref: ${{ needs.version.outputs.tag }}
+                  ref: v${{ needs.version.outputs.version }}
 
-            - uses: actions/setup-node@v7
+            - uses: actions/setup-node@v6
               with:
-                  node-version: 24
+                  node-version: 22
                   registry-url: https://registry.npmjs.org
+                  scope: "@asepharyana"
 
             - name: Publish
               working-directory: npm
