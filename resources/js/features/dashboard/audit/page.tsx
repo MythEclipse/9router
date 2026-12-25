@@ -57,12 +57,15 @@ export default function AuditLogPage() {
 	const [error, setError] = useState(null)
 	const [loading, setLoading] = useState(true)
 	const [limit, setLimit] = useState("100")
+	const [action, setAction] = useState("all")
 
 	useEffect(() => {
 		let alive = true
 		setLoading(true)
 		setError(null)
-		fetch(`/api/audit-log?limit=${limit}`)
+		const params = new URLSearchParams({ limit })
+		if (action !== "all") params.set("action", action)
+		fetch(`/api/audit-log?${params.toString()}`)
 			.then(async (response) => {
 				const body = await response.json()
 				if (!response.ok) throw new Error(body?.error?.message || body?.error || "Request failed")
@@ -80,9 +83,23 @@ export default function AuditLogPage() {
 		return () => {
 			alive = false
 		}
-	}, [limit])
+	}, [limit, action])
 
 	const entries = data?.entries || []
+	const actionOptions = Array.from(
+		new Set([
+			"provider",
+			"api_key",
+			"settings",
+			"combo",
+			"model",
+			"proxy_pool",
+			"pricing",
+			"usage",
+			"auth",
+			...entries.map((entry) => entry.action).filter(Boolean),
+		]),
+	)
 
 	return (
 		<div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
@@ -93,20 +110,37 @@ export default function AuditLogPage() {
 						Every dashboard mutation that landed, newest first. Reads are not recorded.
 					</p>
 				</div>
-				<label className="flex items-center gap-2 text-xs text-text-muted">
-					Show
-					<select
-						value={limit}
-						onChange={(event) => setLimit(event.target.value)}
-						className="rounded-md border border-border bg-surface-2 px-2 py-1 text-text-main"
-					>
-						{[50, 100, 250, 500].map((value) => (
-							<option key={value} value={String(value)}>
-								{value}
-							</option>
-						))}
-					</select>
-				</label>
+				<div className="flex flex-wrap items-center gap-3">
+					<label className="flex items-center gap-2 text-xs text-text-muted">
+						Action
+						<select
+							value={action}
+							onChange={(event) => setAction(event.target.value)}
+							className="rounded-md border border-border bg-surface-2 px-2 py-1 text-text-main"
+						>
+							<option value="all">All actions</option>
+							{actionOptions.map((value) => (
+								<option key={value} value={value}>
+									{value}
+								</option>
+							))}
+						</select>
+					</label>
+					<label className="flex items-center gap-2 text-xs text-text-muted">
+						Show
+						<select
+							value={limit}
+							onChange={(event) => setLimit(event.target.value)}
+							className="rounded-md border border-border bg-surface-2 px-2 py-1 text-text-main"
+						>
+							{[50, 100, 250, 500].map((value) => (
+								<option key={value} value={String(value)}>
+									{value}
+								</option>
+							))}
+						</select>
+					</label>
+				</div>
 			</div>
 
 			<div className="rounded-xl border border-border bg-surface-2 p-4">

@@ -490,20 +490,29 @@ pub async fn queue_status() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "pending": pending, "failed": failed })))
 }
 
-/// `GET /api/audit-log` — dashboard mutation events list (`?limit=1..500`).
+/// `GET /api/audit-log` — dashboard mutation events list (`?limit=1..500&action=...`).
 pub async fn audit_log(request: Request) -> laravel::Result<Json<Value>> {
-    let limit = request
-        .uri()
-        .query()
-        .and_then(|q| {
-            q.split('&').find_map(|pair| {
-                let (k, v) = pair.split_once('=')?;
-                (k == "limit").then(|| v.parse::<i64>().ok()).flatten()
-            })
-        })
-        .unwrap_or(100)
-        .clamp(1, 500);
-    let entries = crate::services::storage::observability::list_audit_events(limit).await?;
+    let query = request.uri().query().unwrap_or("");
+    let mut limit = 100i64;
+    let mut action_filter: Option<String> = None;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            match k {
+                "limit" => {
+                    if let Ok(parsed) = v.parse::<i64>() {
+                        limit = parsed;
+                    }
+                }
+                "action" if !v.is_empty() => {
+                    action_filter = Some(v.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    let limit = limit.clamp(1, 500);
+    let entries =
+        crate::services::storage::observability::list_audit_events(limit, action_filter.as_deref()).await?;
     Ok(Json(json!({ "entries": entries })))
 }
 

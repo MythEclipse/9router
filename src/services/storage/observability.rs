@@ -142,14 +142,92 @@ pub async fn insert_security_event(input: &Value) -> laravel::Result<()> {
     Ok(())
 }
 
+fn audit_action_and_subject(method: &str, path: &str) -> (String, String) {
+    let trimmed = path
+        .strip_prefix("/api/")
+        .or_else(|| path.strip_prefix('/'))
+        .unwrap_or(path)
+        .trim_matches('/');
+    let parts: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    let default_verb = match method {
+        "POST" => "create",
+        "PUT" | "PATCH" => "update",
+        "DELETE" => "delete",
+        other => other,
+    };
+
+    let resource = match parts.first().copied().unwrap_or("system") {
+        "keys" => "api_key",
+        "providers" => "provider",
+        "provider-nodes" => "provider_node",
+        "proxy-pools" => "proxy_pool",
+        "combos" => "combo",
+        "models" => "model",
+        "settings" => "settings",
+        "pricing" => "pricing",
+        "usage" => "usage",
+        "backup" => "backup",
+        "notifications" => "notification",
+        "tags" => "tag",
+        "auth" => "auth",
+        "oauth" => "oauth",
+        other => other,
+    };
+
+    let verb = match parts.as_slice() {
+        ["providers", "test-batch"] => "test_batch",
+        ["auth", "oidc", "test"] | ["auth", "saml", "test"] => "sso_test",
+        [_, "test"] | [_, _, "test"] => "test",
+        [_, "validate"] => "validate",
+        ["proxy-pools", _, "rotate"] => "rotate",
+        ["keys", _, "reset-usage"] => "reset_usage",
+        ["settings", "password"] => "password_change",
+        ["settings", "rollback"] => "rollback",
+        ["models", "alias"] => "alias_update",
+        ["models", "catalog-sync"] => "catalog_sync",
+        ["usage", _, "claude-reset"] => "claude_reset",
+        ["usage", _, "codex-reset-credits"] => "codex_reset_credits",
+        ["auth", "login"] => "login",
+        ["auth", "logout"] => "logout",
+        _ => default_verb,
+    };
+
+    let action = format!("{resource}.{}", verb.to_ascii_lowercase().replace('-', "_"));
+    let subject = if trimmed.is_empty() {
+        "/".to_string()
+    } else {
+        trimmed.to_string()
+    };
+    (action, subject)
+}
+
+fn is_audit_noise(path: &str) -> bool {
+    let trimmed = path.trim_end_matches('/');
+    trimmed.ends_with("/poll")
+        || trimmed.ends_with("/health")
+        || trimmed.ends_with("/ping")
+        || trimmed.ends_with("/status")
+        || trimmed.ends_with("/check")
+        || trimmed.ends_with("/stream")
+        || trimmed.ends_with("/test")
+        || trimmed.ends_with("/test-batch")
+        || trimmed.ends_with("/validate")
+        || trimmed.ends_with("/refresh")
+}
+
 /// List recent non-read dashboard mutations from `accessEvents`, newest first.
-pub async fn list_audit_events(limit: i64) -> laravel::Result<Vec<Value>> {
+/// Excludes polling/health/probe endpoints and matches `action_filter` by exact action or resource prefix.
+pub async fn list_audit_events(limit: i64, action_filter: Option<&str>) -> laravel::Result<Vec<Value>> {
+    let fetch_limit = (limit * 10).clamp(limit, 5000);
     let rows = db::query!(
-        "SELECT id, at, method, path, status, ms, ip, role FROM accessEvents WHERE UPPER(COALESCE(method, '')) NOT IN ('GET', 'HEAD', 'OPTIONS', '') ORDER BY id DESC LIMIT {limit}"
+        "SELECT id, at, method, path, status, ms, ip, role FROM accessEvents WHERE UPPER(COALESCE(method, '')) NOT IN ('GET', 'HEAD', 'OPTIONS', '') ORDER BY id DESC LIMIT {fetch_limit}"
     )
     .select()
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
+    let filter_norm = action_filter
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+    let mut out = Vec::with_capacity(rows.len().min(limit as usize));
     for row in &rows {
         let id: i64 = row.try_get("id")?;
         let at: String = row.try_get("at")?;
@@ -158,6 +236,9 @@ pub async fn list_audit_events(limit: i64) -> laravel::Result<Vec<Value>> {
             .unwrap_or_default()
             .to_uppercase();
         let path = row.try_get::<Option<String>>("path")?.unwrap_or_default();
+        if is_audit_noise(&path) {
+            continue;
+        }
         let status: i64 = row.try_get::<Option<i64>>("status")?.unwrap_or(0);
         let ms: i64 = row.try_get::<Option<i64>>("ms")?.unwrap_or(0);
         let ip = row
@@ -166,11 +247,18 @@ pub async fn list_audit_events(limit: i64) -> laravel::Result<Vec<Value>> {
         let role = row
             .try_get::<Option<String>>("role")?
             .unwrap_or_else(|| "admin".into());
+        let (action, subject) = audit_action_and_subject(&method, &path);
+        if let Some(ref f) = filter_norm
+            && action != *f
+            && !action.starts_with(&format!("{f}."))
+        {
+            continue;
+        }
         out.push(json!({
             "id": id,
             "at": at,
-            "action": method,
-            "subject": path,
+            "action": action,
+            "subject": subject,
             "method": method,
             "path": path,
             "status": status,
@@ -178,12 +266,17 @@ pub async fn list_audit_events(limit: i64) -> laravel::Result<Vec<Value>> {
             "ip": ip,
             "role": role,
             "detail": {
+                "method": method,
+                "path": path,
                 "status": status,
                 "duration": format!("{ms}ms"),
                 "ip": ip,
                 "role": role,
             },
         }));
+        if out.len() >= limit as usize {
+            break;
+        }
     }
     Ok(out)
 }
