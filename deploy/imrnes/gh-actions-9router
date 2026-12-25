@@ -82,7 +82,7 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
       DATA_DIR=/var/lib/9router
       SERVICE_USER=9router
       PORT=2028
-      DOWNLOAD_URL="https://github.com/MythEclipse/9router/releases/download/${RELEASE_TAG}/9router-linux-amd64.tar.gz"
+      DOWNLOAD_URL="https://github.com/MythEclipse/9router/releases/latest/download/9router-linux-amd64.tar.gz"
       TMP=/tmp/9router-linux-amd64.tar.gz
 
       curl -fsSL -o "$TMP" "$DOWNLOAD_URL"

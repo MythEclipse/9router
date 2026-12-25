@@ -96,7 +96,7 @@ jobs:
     build-and-release:
         name: Build and publish release ${{ needs.version.outputs.tag }}
         needs: [version, frontend]
-        runs-on: ubuntu-latest
+        runs-on: ubuntu-24.04
         outputs:
             version: ${{ needs.version.outputs.version }}
             tag: ${{ needs.version.outputs.tag }}
