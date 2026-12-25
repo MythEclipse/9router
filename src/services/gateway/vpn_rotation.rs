@@ -148,10 +148,7 @@ pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown:
         });
         if let Some(rx) = entry.inflight.clone() {
             Action::Wait(rx)
-        } else if entry
-            .last_rotated_at
-            .is_some_and(|at| at.elapsed() < cooldown)
-        {
+        } else if entry.last_rotated_at.is_some_and(|at| at.elapsed() < cooldown) {
             Action::Cooldown
         } else {
             let (tx, rx) = watch::channel(None);
@@ -170,16 +167,14 @@ pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown:
             latency_ms: None,
             error: None,
         },
-        Action::Wait(mut rx) => {
-            loop {
-                if let Some(result) = rx.borrow().clone() {
-                    return result;
-                }
-                if rx.changed().await.is_err() {
-                    return VpnRotateResult::failed("VPN rotation waiter interrupted");
-                }
+        Action::Wait(mut rx) => loop {
+            if let Some(result) = rx.borrow().clone() {
+                return result;
             }
-        }
+            if rx.changed().await.is_err() {
+                return VpnRotateResult::failed("VPN rotation waiter interrupted");
+            }
+        },
         Action::Dial(tx) => {
             let result = perform_rotate_request(&rotate_url, reason, &regions).await;
             {

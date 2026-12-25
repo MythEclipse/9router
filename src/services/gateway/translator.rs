@@ -1689,6 +1689,8 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
                 }
                 if let Some(r) = delta.get("reasoning_content").and_then(Value::as_str) {
                     reasoning.push_str(r);
+                } else if let Some(r) = delta.get("reasoning").and_then(Value::as_str) {
+                    reasoning.push_str(r);
                 }
                 if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
                     for tc in tcs {

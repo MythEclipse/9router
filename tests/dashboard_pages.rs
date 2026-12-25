@@ -117,7 +117,5 @@ async fn legacy_shorthand_redirects_still_work(app: Application) {
 
 #[laravel::test]
 async fn halogen_doctor_passes(app: Application) {
-    app.command("halogen:doctor --strict")
-        .await
-        .assert_successful();
+    app.command("halogen:doctor --strict").await.assert_successful();
 }

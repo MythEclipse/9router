@@ -72,9 +72,7 @@ fn codebuddy_num(precise: Option<&Value>, plain: Option<&Value>) -> f64 {
 }
 
 fn codebuddy_cycle_end_ms(acc: &Value) -> i64 {
-    acc.get("CycleEndTime")
-        .and_then(parse_timestamp_ms)
-        .unwrap_or(i64::MAX)
+    acc.get("CycleEndTime").and_then(parse_timestamp_ms).unwrap_or(i64::MAX)
 }
 
 fn codebuddy_is_refill(acc: &Value) -> bool {
@@ -230,10 +228,16 @@ pub async fn fetch_codebuddy_from_url(
 
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
-        return Ok((401, json!({ "error": format!("{label} credential invalid or expired.") })));
+        return Ok((
+            401,
+            json!({ "error": format!("{label} credential invalid or expired.") }),
+        ));
     }
     if !resp.status().is_success() {
-        return Ok((status, json!({ "error": format!("{label} quota API error ({status}).") })));
+        return Ok((
+            status,
+            json!({ "error": format!("{label} quota API error ({status}).") }),
+        ));
     }
 
     let data: Value = resp.json().await.map_err(|e| e.to_string())?;
@@ -283,11 +287,7 @@ pub async fn fetch_kimi(client: &reqwest::Client, connection: &Value) -> Result<
     Ok((200, data))
 }
 
-pub async fn fetch_qoder(
-    client: &reqwest::Client,
-    provider: &str,
-    connection: &Value,
-) -> Result<(u16, Value), String> {
+pub async fn fetch_qoder(client: &reqwest::Client, provider: &str, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Qoder access token" })));
@@ -333,11 +333,7 @@ pub async fn fetch_cursor(client: &reqwest::Client, connection: &Value) -> Resul
     Ok((200, data))
 }
 
-pub async fn fetch_glm(
-    client: &reqwest::Client,
-    provider: &str,
-    connection: &Value,
-) -> Result<(u16, Value), String> {
+pub async fn fetch_glm(client: &reqwest::Client, provider: &str, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection
         .get("apiKey")
         .or_else(|| connection.get("accessToken"))
@@ -529,15 +525,18 @@ pub async fn fetch_groq(client: &reqwest::Client, connection: &Value) -> Result<
     if !resp.status().is_success() {
         return Ok((status, json!({ "error": format!("Groq API returned {status}") })));
     }
-    Ok((200, json!({
-        "quotas": {
-            "requests": {
-                "used": (req_limit - req_rem).max(0.0),
-                "total": req_limit,
-                "resetAt": Value::Null,
+    Ok((
+        200,
+        json!({
+            "quotas": {
+                "requests": {
+                    "used": (req_limit - req_rem).max(0.0),
+                    "total": req_limit,
+                    "resetAt": Value::Null,
+                }
             }
-        }
-    })))
+        }),
+    ))
 }
 
 /// Custom credits endpoint for OpenAI/Anthropic compatible provider nodes with `quotaEnabled: true`.
@@ -579,7 +578,10 @@ pub async fn fetch_custom_credits(
         .map_err(|e| format!("Custom credits error: {e}"))?;
     let status = resp.status().as_u16();
     if !resp.status().is_success() {
-        return Ok((status, json!({ "error": format!("Credits endpoint returned {status}") })));
+        return Ok((
+            status,
+            json!({ "error": format!("Credits endpoint returned {status}") }),
+        ));
     }
     let data: Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok((200, data))

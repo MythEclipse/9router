@@ -81,9 +81,15 @@ fn proxy_helpers_parse_egress_ip_and_no_proxy_and_redact_credentials() {
     assert!(is_ip_address("103.209.252.86"));
     assert!(!is_ip_address("not-an-ip"));
 
-    assert!(should_bypass_no_proxy("http://127.0.0.1:8080/v1", "localhost,127.0.0.1"));
+    assert!(should_bypass_no_proxy(
+        "http://127.0.0.1:8080/v1",
+        "localhost,127.0.0.1"
+    ));
     assert!(should_bypass_no_proxy("https://api.internal/v1", ".internal"));
-    assert!(!should_bypass_no_proxy("https://api.openai.com/v1", "localhost,.internal"));
+    assert!(!should_bypass_no_proxy(
+        "https://api.openai.com/v1",
+        "localhost,.internal"
+    ));
 
     assert_eq!(
         redact_proxy_url("http://user:secret@127.0.0.1:18888"),
@@ -134,12 +140,20 @@ async fn vpn_rotation_dedupes_inflight_applies_cooldown_and_fails_open() {
         assert!(res.ok);
         assert_eq!(res.new_ip.as_deref(), Some("36.255.206.88"));
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "concurrent callers must share one dial");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "concurrent callers must share one dial"
+    );
 
     let cooled = rotate_vpn_exit_with_cooldown(&pool, "rate_limit_429", Duration::from_secs(20)).await;
     assert!(cooled.ok);
     assert!(cooled.from_cooldown);
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "cooldown must not trigger a second dial");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "cooldown must not trigger a second dial"
+    );
 
     let fail_calls = Arc::new(AtomicUsize::new(0));
     let fail_url = start_rotate_mock(fail_calls, false).await;
@@ -253,7 +267,10 @@ fn region_proximity_and_latency_ranking_prefer_nearest_and_fastest() {
     assert_eq!(region_proximity_rank(&json!({ "name": "JP-Tokyo" })), 2);
     assert_eq!(region_proximity_rank(&json!({ "name": "US-NewYork" })), 3);
     // Generic "id" inside an id field must NOT be treated as Indonesia.
-    assert_eq!(region_proximity_rank(&json!({ "id": "pool-id-1", "name": "generic" })), 3);
+    assert_eq!(
+        region_proximity_rank(&json!({ "id": "pool-id-1", "name": "generic" })),
+        3
+    );
 
     // Unmeasured pools rank by nearest region first.
     let mut unmeasured = vec![
@@ -285,9 +302,7 @@ fn region_proximity_and_latency_ranking_prefer_nearest_and_fastest() {
 
 #[laravel::test]
 async fn lowest_latency_strategy_selects_fastest_and_fails_over(_app: Application) {
-    use app::services::gateway::proxy::{
-        mark_proxy_unhealthy, reset_proxy_routing_state, resolve_proxy_for_request,
-    };
+    use app::services::gateway::proxy::{mark_proxy_unhealthy, reset_proxy_routing_state, resolve_proxy_for_request};
     use app::services::storage::{proxy_pools, settings};
     use std::time::Duration;
 

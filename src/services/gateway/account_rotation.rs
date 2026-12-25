@@ -80,12 +80,7 @@ pub fn prime_quota_observation(connection_id: &str, _provider: &str, quotas: &Va
         return;
     }
     let mut guard = quota_cache().lock().unwrap_or_else(|e| e.into_inner());
-    guard.insert(
-        connection_id.to_string(),
-        QuotaObservation {
-            quotas: quotas.clone(),
-        },
-    );
+    guard.insert(connection_id.to_string(), QuotaObservation { quotas: quotas.clone() });
 }
 
 pub fn codebuddy_paid_quota_min_pct() -> f64 {
@@ -181,8 +176,12 @@ fn candidate_product_paths() -> Vec<PathBuf> {
         paths.push(home_path.join(".bun/install/global/node_modules/@tencent-ai/codebuddy-code/product.json"));
         paths.push(home_path.join(".codebuddy/product.json"));
     }
-    paths.push(PathBuf::from("/usr/local/lib/node_modules/@tencent-ai/codebuddy-code/product.json"));
-    paths.push(PathBuf::from("/usr/lib/node_modules/@tencent-ai/codebuddy-code/product.json"));
+    paths.push(PathBuf::from(
+        "/usr/local/lib/node_modules/@tencent-ai/codebuddy-code/product.json",
+    ));
+    paths.push(PathBuf::from(
+        "/usr/lib/node_modules/@tencent-ai/codebuddy-code/product.json",
+    ));
     paths
 }
 
@@ -698,11 +697,7 @@ fn failure_count(conn: &Value) -> i64 {
 
 fn base_sort_key(conn: &Value) -> (i64, String, String) {
     let priority = conn.get("priority").and_then(Value::as_i64).unwrap_or(999);
-    let created = conn
-        .get("createdAt")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let created = conn.get("createdAt").and_then(Value::as_str).unwrap_or("").to_string();
     let id = conn.get("id").and_then(Value::as_str).unwrap_or("").to_string();
     (priority, created, id)
 }
@@ -736,7 +731,11 @@ pub async fn select_ordered_connections(
     let is_cb = is_codebuddy_provider(provider_id);
     let is_cb_free = is_cb && model.is_some_and(is_codebuddy_free_model);
     let is_cb_paid = is_cb && model.is_some() && !is_cb_free;
-    let min_pct = if is_cb_paid { codebuddy_paid_quota_min_pct() } else { 0.0 };
+    let min_pct = if is_cb_paid {
+        codebuddy_paid_quota_min_pct()
+    } else {
+        0.0
+    };
 
     let mut available: Vec<Value> = Vec::new();
     for conn in &all {
@@ -758,11 +757,15 @@ pub async fn select_ordered_connections(
         let mut expiries: Vec<String> = Vec::new();
         for conn in &all {
             if is_cb_free {
-                if let Some(u) = get_codebuddy_tier_lock_until(conn, "free").or_else(|| get_earliest_model_lock_until(conn)) {
+                if let Some(u) =
+                    get_codebuddy_tier_lock_until(conn, "free").or_else(|| get_earliest_model_lock_until(conn))
+                {
                     expiries.push(u);
                 }
             } else if is_cb_paid {
-                if let Some(u) = get_codebuddy_tier_lock_until(conn, "paid").or_else(|| get_earliest_model_lock_until(conn)) {
+                if let Some(u) =
+                    get_codebuddy_tier_lock_until(conn, "paid").or_else(|| get_earliest_model_lock_until(conn))
+                {
                     expiries.push(u);
                 }
             } else if let Some(u) = get_earliest_model_lock_until(conn) {
@@ -827,7 +830,10 @@ pub async fn select_ordered_connections(
             });
 
         let chosen_idx = if let Some(ref lid) = last_id {
-            if let Some(pos) = available.iter().position(|c| c.get("id").and_then(Value::as_str) == Some(lid)) {
+            if let Some(pos) = available
+                .iter()
+                .position(|c| c.get("id").and_then(Value::as_str) == Some(lid))
+            {
                 let count = available[pos]
                     .get("consecutiveUseCount")
                     .and_then(Value::as_i64)
@@ -846,9 +852,7 @@ pub async fn select_ordered_connections(
                     .unwrap_or(0);
                 let mut found = 0usize;
                 for offset in 1..=all.len() {
-                    let cand_id = all[(all_pos + offset) % all.len()]
-                        .get("id")
-                        .and_then(Value::as_str);
+                    let cand_id = all[(all_pos + offset) % all.len()].get("id").and_then(Value::as_str);
                     if let Some(p) = available
                         .iter()
                         .position(|c| c.get("id").and_then(Value::as_str) == cand_id)
@@ -867,10 +871,7 @@ pub async fn select_ordered_connections(
         if let Some(chosen) = available.first()
             && let Some(chosen_id) = chosen.get("id").and_then(Value::as_str)
         {
-            let prev_count = chosen
-                .get("consecutiveUseCount")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let prev_count = chosen.get("consecutiveUseCount").and_then(Value::as_i64).unwrap_or(0);
             let new_count = if last_id.as_deref() == Some(chosen_id) && prev_count < sticky_limit {
                 prev_count + 1
             } else {

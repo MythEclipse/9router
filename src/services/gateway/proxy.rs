@@ -346,8 +346,7 @@ pub async fn resolve_proxy_for_request(
             .and_then(Value::as_bool)
             != Some(false);
         let direct_url = if legacy_enabled {
-            psd.and_then(|d| d.get("connectionProxyUrl"))
-                .and_then(Value::as_str)
+            psd.and_then(|d| d.get("connectionProxyUrl")).and_then(Value::as_str)
         } else {
             None
         }
@@ -382,10 +381,7 @@ pub async fn resolve_proxy_for_request(
         .and_then(|s| s.get("providerStrategies"))
         .and_then(|m| m.get(provider_id))
     {
-        let rotate = strategy
-            .get("rotateStrategy")
-            .and_then(Value::as_str)
-            .unwrap_or("none");
+        let rotate = strategy.get("rotateStrategy").and_then(Value::as_str).unwrap_or("none");
 
         if matches!(
             rotate,
@@ -467,7 +463,11 @@ pub async fn resolve_proxy_for_request(
                             .cloned();
                         let idx = last_id
                             .as_deref()
-                            .and_then(|lid| pools.iter().position(|p| p.get("id").and_then(Value::as_str) == Some(lid)))
+                            .and_then(|lid| {
+                                pools
+                                    .iter()
+                                    .position(|p| p.get("id").and_then(Value::as_str) == Some(lid))
+                            })
                             .map(|pos| (pos + 1) % pools.len())
                             .unwrap_or(0);
                         let chosen = pools[idx].clone();

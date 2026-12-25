@@ -40,21 +40,23 @@ async fn load_code_assist(client: &reqwest::Client, token: &str) -> Option<Value
 pub async fn fetch_gemini(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
-        return Ok((200, json!({ "plan": "Free", "message": "Gemini CLI access token not available." })));
+        return Ok((
+            200,
+            json!({ "plan": "Free", "message": "Gemini CLI access token not available." }),
+        ));
     }
-    let mut project_id = normalize_project_id(connection.get("projectId")).or_else(|| {
-        normalize_project_id(
-            connection
-                .get("providerSpecificData")
-                .and_then(|d| d.get("projectId")),
-        )
-    });
+    let mut project_id = normalize_project_id(connection.get("projectId"))
+        .or_else(|| normalize_project_id(connection.get("providerSpecificData").and_then(|d| d.get("projectId"))));
     let mut plan = "Free".to_string();
     if project_id.is_none()
         && let Some(sub) = load_code_assist(client, token).await
     {
         project_id = normalize_project_id(sub.get("cloudaicompanionProject"));
-        if let Some(name) = sub.get("currentTier").and_then(|t| t.get("name")).and_then(Value::as_str) {
+        if let Some(name) = sub
+            .get("currentTier")
+            .and_then(|t| t.get("name"))
+            .and_then(Value::as_str)
+        {
             plan = name.to_string();
         }
     }
@@ -77,7 +79,10 @@ pub async fn fetch_gemini(client: &reqwest::Client, connection: &Value) -> Resul
         .map_err(|e| format!("Gemini CLI error: {e}"))?;
     let status = resp.status().as_u16();
     if !resp.status().is_success() {
-        return Ok((200, json!({ "plan": plan, "message": format!("Gemini CLI quota error ({status}).") })));
+        return Ok((
+            200,
+            json!({ "plan": plan, "message": format!("Gemini CLI quota error ({status}).") }),
+        ));
     }
     let data: Value = resp.json().await.map_err(|e| e.to_string())?;
     let mut quotas = serde_json::Map::new();

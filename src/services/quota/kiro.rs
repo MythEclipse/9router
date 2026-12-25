@@ -20,7 +20,10 @@ fn parse_kiro_payload(data: &Value) -> Value {
                 .and_then(Value::as_str)
                 .unwrap_or("unknown")
                 .to_lowercase();
-            let used = b.get("currentUsageWithPrecision").and_then(Value::as_f64).unwrap_or(0.0);
+            let used = b
+                .get("currentUsageWithPrecision")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             let total = b.get("usageLimitWithPrecision").and_then(Value::as_f64).unwrap_or(0.0);
             quotas.insert(
                 rt.clone(),
@@ -33,7 +36,10 @@ fn parse_kiro_payload(data: &Value) -> Value {
                 }),
             );
             if let Some(ft) = b.get("freeTrialInfo") {
-                let fu = ft.get("currentUsageWithPrecision").and_then(Value::as_f64).unwrap_or(0.0);
+                let fu = ft
+                    .get("currentUsageWithPrecision")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
                 let ftot = ft.get("usageLimitWithPrecision").and_then(Value::as_f64).unwrap_or(0.0);
                 let exp = ft
                     .get("freeTrialExpiry")

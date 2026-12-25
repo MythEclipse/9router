@@ -157,10 +157,7 @@ async fn codebuddy_billing_mock(headers: HeaderMap, body: String) -> AxumRespons
         headers.get("user-agent").and_then(|v| v.to_str().ok()),
         Some("CLI/2.190.0 CodeBuddy/2.190.0")
     );
-    assert_eq!(
-        headers.get("x-product").and_then(|v| v.to_str().ok()),
-        Some("SaaS")
-    );
+    assert_eq!(headers.get("x-product").and_then(|v| v.to_str().ok()), Some("SaaS"));
     let payload = json!({
         "code": 0,
         "data": {
@@ -249,7 +246,10 @@ async fn start_codebuddy_mock() -> String {
     let addr = listener.local_addr().unwrap();
     let app = Router::new()
         .route("/cn/v2/billing/meter/get-user-resource", post(codebuddy_billing_mock))
-        .route("/intl/v2/billing/meter/get-user-resource", post(codebuddy_intl_billing_mock))
+        .route(
+            "/intl/v2/billing/meter/get-user-resource",
+            post(codebuddy_intl_billing_mock),
+        )
         .route("/403", post(codebuddy_403_mock));
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
@@ -270,15 +270,16 @@ async fn codebuddy_quota_parses_refill_and_bonus_packs_in_order() {
         ("codebuddy-intl", "/intl/v2/billing/meter/get-user-resource"),
     ] {
         let url = format!("{base}{path}");
-        let (status, body) = fetch_codebuddy_from_url(&client, provider, &url, &conn)
-            .await
-            .unwrap();
+        let (status, body) = fetch_codebuddy_from_url(&client, provider, &url, &conn).await.unwrap();
         assert_eq!(status, 200);
         assert_eq!(body["plan"], json!("CodeBuddy Pro"));
 
         let quotas = body["quotas"].as_object().unwrap();
         let keys: Vec<&str> = quotas.keys().map(String::as_str).collect();
-        assert_eq!(keys, vec!["Weekly", "Monthly", "Monthly 2", "Bonus Pack 1", "Bonus Pack 2"]);
+        assert_eq!(
+            keys,
+            vec!["Weekly", "Monthly", "Monthly 2", "Bonus Pack 1", "Bonus Pack 2"]
+        );
 
         assert_eq!(quotas["Weekly"]["used"], json!(2.25));
         assert_eq!(quotas["Weekly"]["total"], json!(100.0));

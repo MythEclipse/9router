@@ -13,7 +13,8 @@ async fn make_halogen_user(
     password: String,
     verified: Option<String>,
 ) -> laravel::Result<()> {
-    let verified_at: Option<Timestamp> = matches!(verified.as_deref(), Some("true" | "1" | "yes")).then(|| laravel::now().into());
+    let verified_at: Option<Timestamp> =
+        matches!(verified.as_deref(), Some("true" | "1" | "yes")).then(|| laravel::now().into());
     let user = create!(User {
         name,
         email,

@@ -325,7 +325,11 @@ pub async fn provider_detail(
     if !AdminPolicy::view_panel(&user) {
         return Err(laravel::abort(403));
     }
-    Ok(render_custom_route("ProviderDetailPage", "Provider Details", json!({ "id": id })))
+    Ok(render_custom_route(
+        "ProviderDetailPage",
+        "Provider Details",
+        json!({ "id": id }),
+    ))
 }
 
 pub async fn cli_tool_detail(
@@ -335,14 +339,22 @@ pub async fn cli_tool_detail(
     if !AdminPolicy::view_panel(&user) {
         return Err(laravel::abort(403));
     }
-    Ok(render_custom_route("CliToolDetailPage", "CLI Tool", json!({ "toolId": tool_id })))
+    Ok(render_custom_route(
+        "CliToolDetailPage",
+        "CLI Tool",
+        json!({ "toolId": tool_id }),
+    ))
 }
 
 pub async fn media_web(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     if !AdminPolicy::view_panel(&user) {
         return Err(laravel::abort(403));
     }
-    Ok(render_custom_route("MediaWebPage", "Web Fetch & Search", json!({ "kind": "web" })))
+    Ok(render_custom_route(
+        "MediaWebPage",
+        "Web Fetch & Search",
+        json!({ "kind": "web" }),
+    ))
 }
 
 pub async fn media_combo(
@@ -352,7 +364,11 @@ pub async fn media_combo(
     if !AdminPolicy::view_panel(&user) {
         return Err(laravel::abort(403));
     }
-    Ok(render_custom_route("MediaComboPage", "Media Combo", json!({ "id": id })))
+    Ok(render_custom_route(
+        "MediaComboPage",
+        "Media Combo",
+        json!({ "id": id }),
+    ))
 }
 
 pub async fn media_kind(

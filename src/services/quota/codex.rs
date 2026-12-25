@@ -63,7 +63,10 @@ pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16,
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Codex access token" })));
     }
-    let mut req = client.get(USAGE_URL).bearer_auth(token).header(ACCEPT, "application/json");
+    let mut req = client
+        .get(USAGE_URL)
+        .bearer_auth(token)
+        .header(ACCEPT, "application/json");
     if let Some(acct_id) = connection
         .get("providerSpecificData")
         .and_then(|d| d.get("chatgptAccountId").or_else(|| d.get("accountId")))
@@ -92,10 +95,13 @@ pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16,
     {
         append_windows(&mut quotas, "spark", spark);
     }
-    Ok((200, json!({
-        "plan": data.get("plan_type").or_else(|| data.get("plan")),
-        "quotas": Value::Object(quotas),
-    })))
+    Ok((
+        200,
+        json!({
+            "plan": data.get("plan_type").or_else(|| data.get("plan")),
+            "quotas": Value::Object(quotas),
+        }),
+    ))
 }
 
 pub async fn reset_credits(connection: &Value, redeem: bool) -> (u16, Value) {
@@ -110,7 +116,10 @@ pub async fn reset_credits(connection: &Value, redeem: bool) -> (u16, Value) {
         client.get(RESET_CREDITS_URL).bearer_auth(token)
     };
     let Ok(resp) = req.header(ACCEPT, "application/json").send().await else {
-        return (502, json!({ "error": "Failed to contact Codex reset credits endpoint" }));
+        return (
+            502,
+            json!({ "error": "Failed to contact Codex reset credits endpoint" }),
+        );
     };
     let status = resp.status().as_u16();
     let data: Value = resp.json().await.unwrap_or_else(|_| json!({}));

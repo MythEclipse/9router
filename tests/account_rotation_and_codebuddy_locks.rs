@@ -27,7 +27,10 @@ fn codebuddy_free_credits_and_error_parser_handle_all_shapes() {
     )
     .unwrap();
     assert!(is_codebuddy_free_model_from_file("deepseek-v4.1-flash", &prod_path));
-    assert!(is_codebuddy_free_model_from_file("cbai/DEEPSEEK-V4.1-FLASH", &prod_path));
+    assert!(is_codebuddy_free_model_from_file(
+        "cbai/DEEPSEEK-V4.1-FLASH",
+        &prod_path
+    ));
     assert!(!is_codebuddy_free_model_from_file("glm-5.2", &prod_path));
     assert!(!is_codebuddy_free_model_from_file("unknown-model", &prod_path));
 
@@ -159,8 +162,8 @@ async fn fill_first_advances_on_lock_and_stops_when_all_locked(_app: Application
 #[laravel::test]
 async fn codebuddy_two_tier_locks_separate_free_and_paid_credits(_app: Application) {
     use app::services::gateway::account_rotation::{
-        MODEL_LOCK_CODEBUDDY_FREE, MODEL_LOCK_CODEBUDDY_PAID, clear_quota_observations,
-        is_conn_locked_for_request, mark_account_unavailable, prime_quota_observation,
+        MODEL_LOCK_CODEBUDDY_FREE, MODEL_LOCK_CODEBUDDY_PAID, clear_quota_observations, is_conn_locked_for_request,
+        mark_account_unavailable, prime_quota_observation,
     };
     use app::services::storage::providers;
 

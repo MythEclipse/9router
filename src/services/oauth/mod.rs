@@ -58,8 +58,20 @@ pub fn flow_type(provider: &str) -> &'static str {
         "claude" | "codex" | "xai" | "gitlab" | "perchai" => "authorization_code_pkce",
         "antigravity" | "gemini" | "iflow" | "cline" | "clinepass" | "kimchi" | "trae" | "windsurf" | "zed"
         | "xiaomi-mimo" => "authorization_code",
-        "github" | "kiro" | "kimi" | "kilocode" | "codebuddy-cn" | "codebuddy-intl" | "qoder" | "qoder-cn"
-        | "grok-cli" | "muse" | "glm" | "minimax-code" | "minimax-code-global" | "nous" => "device_code",
+        "github"
+        | "kiro"
+        | "kimi"
+        | "kilocode"
+        | "codebuddy-cn"
+        | "codebuddy-intl"
+        | "qoder"
+        | "qoder-cn"
+        | "grok-cli"
+        | "muse"
+        | "glm"
+        | "minimax-code"
+        | "minimax-code-global"
+        | "nous" => "device_code",
         "cursor" => "import",
         _ => "authorization_code",
     }

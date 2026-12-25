@@ -24,7 +24,10 @@ fn format_snapshot(q: Option<&Value>) -> Value {
 pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
-        return Ok((401, json!({ "error": "No GitHub access token available. Please re-authorize." })));
+        return Ok((
+            401,
+            json!({ "error": "No GitHub access token available. Please re-authorize." }),
+        ));
     }
     let resp = client
         .get(USAGE_URL)
@@ -52,38 +55,47 @@ pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16,
                 m.insert("resetAt".into(), json!(reset_at));
             }
         }
-        return Ok((200, json!({
-            "plan": data.get("copilot_plan"),
-            "resetDate": data.get("quota_reset_date"),
-            "quotas": {
-                "chat": chat,
-                "completions": completions,
-                "premium_interactions": premium,
-            }
-        })));
+        return Ok((
+            200,
+            json!({
+                "plan": data.get("copilot_plan"),
+                "resetDate": data.get("quota_reset_date"),
+                "quotas": {
+                    "chat": chat,
+                    "completions": completions,
+                    "premium_interactions": premium,
+                }
+            }),
+        ));
     }
     if data.get("monthly_quotas").is_some() || data.get("limited_user_quotas").is_some() {
         let monthly = data.get("monthly_quotas").cloned().unwrap_or_else(|| json!({}));
         let used = data.get("limited_user_quotas").cloned().unwrap_or_else(|| json!({}));
         let reset_at = data.get("limited_user_reset_date").and_then(parse_reset_time);
-        return Ok((200, json!({
-            "plan": data.get("copilot_plan").or_else(|| data.get("access_type_sku")),
-            "resetDate": data.get("limited_user_reset_date"),
-            "quotas": {
-                "chat": {
-                    "used": used.get("chat").and_then(Value::as_f64).unwrap_or(0.0),
-                    "total": monthly.get("chat").and_then(Value::as_f64).unwrap_or(0.0),
-                    "unlimited": false,
-                    "resetAt": reset_at,
-                },
-                "completions": {
-                    "used": used.get("completions").and_then(Value::as_f64).unwrap_or(0.0),
-                    "total": monthly.get("completions").and_then(Value::as_f64).unwrap_or(0.0),
-                    "unlimited": false,
-                    "resetAt": reset_at,
+        return Ok((
+            200,
+            json!({
+                "plan": data.get("copilot_plan").or_else(|| data.get("access_type_sku")),
+                "resetDate": data.get("limited_user_reset_date"),
+                "quotas": {
+                    "chat": {
+                        "used": used.get("chat").and_then(Value::as_f64).unwrap_or(0.0),
+                        "total": monthly.get("chat").and_then(Value::as_f64).unwrap_or(0.0),
+                        "unlimited": false,
+                        "resetAt": reset_at,
+                    },
+                    "completions": {
+                        "used": used.get("completions").and_then(Value::as_f64).unwrap_or(0.0),
+                        "total": monthly.get("completions").and_then(Value::as_f64).unwrap_or(0.0),
+                        "unlimited": false,
+                        "resetAt": reset_at,
+                    }
                 }
-            }
-        })));
+            }),
+        ));
     }
-    Ok((200, json!({ "message": "GitHub Copilot connected. Unable to parse quota data." })))
+    Ok((
+        200,
+        json!({ "message": "GitHub Copilot connected. Unable to parse quota data." }),
+    ))
 }

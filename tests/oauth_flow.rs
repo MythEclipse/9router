@@ -108,7 +108,19 @@ async fn oauth_authorize_callback_poll_and_refresh(app: Application) {
 async fn oauth_builtin_providers_and_callback_page(app: Application) {
     let session = login(&app).await;
 
-    for provider in ["claude", "codex", "antigravity", "gemini-cli", "github", "kiro", "kimi", "kilocode", "nous", "glm", "zed"] {
+    for provider in [
+        "claude",
+        "codex",
+        "antigravity",
+        "gemini-cli",
+        "github",
+        "kiro",
+        "kimi",
+        "kilocode",
+        "nous",
+        "glm",
+        "zed",
+    ] {
         app.get(format!("/api/oauth/{provider}"))
             .with_cookies_from(&session)
             .await
@@ -116,15 +128,33 @@ async fn oauth_builtin_providers_and_callback_page(app: Application) {
             .assert_json_path("configured", json!(true));
     }
 
-    for provider in ["claude", "codex", "antigravity", "gemini-cli", "gitlab", "iflow", "cline", "perchai", "zed"] {
+    for provider in [
+        "claude",
+        "codex",
+        "antigravity",
+        "gemini-cli",
+        "gitlab",
+        "iflow",
+        "cline",
+        "perchai",
+        "zed",
+    ] {
         let resp = app
-            .get(format!("/api/oauth/{provider}/authorize?redirect_uri=http://localhost:20128/callback"))
+            .get(format!(
+                "/api/oauth/{provider}/authorize?redirect_uri=http://localhost:20128/callback"
+            ))
             .with_cookies_from(&session)
             .await;
         resp.assert_ok();
         let data: Value = resp.json();
-        assert!(data["authUrl"].as_str().is_some_and(|u| u.starts_with("https://")), "missing authUrl for {provider}");
-        assert!(data["state"].as_str().is_some_and(|s| !s.is_empty()), "missing state for {provider}");
+        assert!(
+            data["authUrl"].as_str().is_some_and(|u| u.starts_with("https://")),
+            "missing authUrl for {provider}"
+        );
+        assert!(
+            data["state"].as_str().is_some_and(|s| !s.is_empty()),
+            "missing state for {provider}"
+        );
     }
 
     // Kiro SSRF protection rejects invalid AWS region
@@ -135,10 +165,7 @@ async fn oauth_builtin_providers_and_callback_page(app: Application) {
         .assert_json_path("error", json!("Invalid region"));
 
     // Dynamic-port local proxy lifecycle
-    let started = app
-        .get("/api/oauth/trae/start-proxy")
-        .with_cookies_from(&session)
-        .await;
+    let started = app.get("/api/oauth/trae/start-proxy").with_cookies_from(&session).await;
     started.assert_ok();
     let sdata: Value = started.json();
     assert_eq!(sdata["success"], json!(true));
@@ -160,10 +187,7 @@ async fn oauth_builtin_providers_and_callback_page(app: Application) {
         .assert_json_path("success", json!(true));
 
     // /callback self-contained OAuth relay page
-    app.get("/callback")
-        .await
-        .assert_ok()
-        .assert_see("oauth_callback");
+    app.get("/callback").await.assert_ok().assert_see("oauth_callback");
 }
 
 #[test]
@@ -210,13 +234,16 @@ fn zed_rsa_and_xiaomi_x25519_roundtrip() {
     let aes = Aes256Gcm::new_from_slice(&key).unwrap();
     let nonce_bytes = [7u8; 12];
     let payload_json = br#"{"uid":"u1","sk":"sk-test-123"}"#;
-    let ct = aes.encrypt(Nonce::from_slice(&nonce_bytes), payload_json.as_ref()).unwrap();
+    let ct = aes
+        .encrypt(Nonce::from_slice(&nonce_bytes), payload_json.as_ref())
+        .unwrap();
 
     let mut wire = Vec::new();
     wire.extend_from_slice(&nonce_bytes);
     wire.extend_from_slice(eph_pub.as_bytes());
     wire.extend_from_slice(&ct);
-    let decoded = app::services::oauth::providers::decrypt_xiaomi_callback(&client_priv, &STANDARD.encode(wire)).unwrap();
+    let decoded =
+        app::services::oauth::providers::decrypt_xiaomi_callback(&client_priv, &STANDARD.encode(wire)).unwrap();
     assert_eq!(decoded["uid"], "u1");
     assert_eq!(decoded["sk"], "sk-test-123");
 }

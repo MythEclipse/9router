@@ -13,9 +13,6 @@ async fn the_dashboard_is_the_default_page(app: Application) -> laravel::Result<
         .acting_as(&user)
         .await
         .assert_redirect_to("/dashboard/endpoint");
-    app.get("/dashboard/endpoint")
-        .acting_as(&user)
-        .await
-        .assert_ok();
+    app.get("/dashboard/endpoint").acting_as(&user).await.assert_ok();
     Ok(())
 }

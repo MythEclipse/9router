@@ -188,10 +188,7 @@ pub async fn client(request: Request) -> laravel::Result<Json<Value>> {
 
     let provider_filtered: Vec<Value> = eligible
         .iter()
-        .filter(|c| {
-            provider_filter == "all"
-                || c.get("provider").and_then(Value::as_str) == Some(provider_filter)
-        })
+        .filter(|c| provider_filter == "all" || c.get("provider").and_then(Value::as_str) == Some(provider_filter))
         .cloned()
         .collect();
 
@@ -353,10 +350,16 @@ pub async fn test_connection(Params(id): Params<String>) -> laravel::Result<Resp
             .get("accessToken")
             .and_then(Value::as_str)
             .is_some_and(|s| !s.is_empty());
+    let is_no_auth = connection
+        .get("provider")
+        .and_then(Value::as_str)
+        .and_then(registry::find)
+        .is_some_and(registry::no_auth);
+    let ok = active && (has_auth || is_no_auth);
     Ok(Response::new(Json(json!({
-        "ok": active && has_auth,
+        "ok": ok,
         "active": active,
-        "hasAuth": has_auth,
+        "hasAuth": has_auth || is_no_auth,
         "provider": connection.get("provider"),
     }))))
 }

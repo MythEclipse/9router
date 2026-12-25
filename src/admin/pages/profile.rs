@@ -28,11 +28,7 @@ impl halogen::Page for ProfilePage {
     }
 
     async fn submit(user: &User, profile: ProfileForm) -> laravel::Result<ActionResult> {
-        user.clone()
-            .update()
-            .name(profile.name)
-            .email(profile.email)
-            .await?;
+        user.clone().update().name(profile.name).email(profile.email).await?;
         Ok(ActionResult::success("Profile saved."))
     }
 }

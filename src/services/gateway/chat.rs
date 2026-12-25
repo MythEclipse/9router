@@ -1,5 +1,9 @@
+use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::Arc;
 
+use axum::body::Bytes;
+use futures::{Stream, StreamExt};
 use laravel::http::{Request, Response, Streamed};
 use laravel::prelude::*;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -8,6 +12,7 @@ use serde_json::{Value, json};
 use crate::services::gateway::account_rotation;
 use crate::services::gateway::kiro;
 use crate::services::gateway::oauth_refresh;
+use crate::services::gateway::opencode;
 use crate::services::gateway::providers;
 use crate::services::gateway::translator;
 use crate::services::storage::{api_keys, combos, provider_nodes, settings, usage};
@@ -58,6 +63,56 @@ struct UpstreamAuth {
     proxy: Option<super::proxy::ProxyResolution>,
     force_stream: bool,
     provider_id: String,
+    use_bun_transport: bool,
+    opencode_session: Option<String>,
+    reasoning_alias_fields: bool,
+}
+
+enum UpstreamResponse {
+    Reqwest(reqwest::Response),
+    Bun(Box<opencode::BunResponse>),
+}
+
+impl UpstreamResponse {
+    fn status(&self) -> reqwest::StatusCode {
+        match self {
+            Self::Reqwest(r) => r.status(),
+            Self::Bun(b) => b.status(),
+        }
+    }
+
+    fn content_type(&self) -> String {
+        match self {
+            Self::Reqwest(r) => r
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+            Self::Bun(b) => b.content_type(),
+        }
+    }
+
+    async fn text(self) -> String {
+        match self {
+            Self::Reqwest(r) => r.text().await.unwrap_or_default(),
+            Self::Bun(b) => b.text().await,
+        }
+    }
+
+    async fn bytes(self) -> Vec<u8> {
+        match self {
+            Self::Reqwest(r) => r.bytes().await.map(|b| b.to_vec()).unwrap_or_default(),
+            Self::Bun(b) => b.bytes().await,
+        }
+    }
+
+    fn bytes_stream(self) -> Pin<Box<dyn Stream<Item = Result<Bytes, String>> + Send>> {
+        match self {
+            Self::Reqwest(r) => Box::pin(r.bytes_stream().map(|res| res.map_err(|e| e.to_string()))),
+            Self::Bun(b) => b.bytes_stream(),
+        }
+    }
 }
 
 impl UpstreamAuth {
@@ -619,6 +674,7 @@ async fn build_upstream_for_connection(
     initial_connection: Option<Value>,
     client_stream: bool,
     excluded_pool_ids: &[String],
+    downstream: &opencode::DownstreamHeaders,
 ) -> Option<UpstreamAuth> {
     let entry = target.provider_entry;
     let provider_id = target
@@ -626,12 +682,13 @@ async fn build_upstream_for_connection(
         .clone()
         .or_else(|| entry.map(|e| providers::id_of(e).to_string()))
         .unwrap_or_else(|| target.provider_alias.clone());
-    let format = target
+    let mut format = target
         .node_format
         .or_else(|| entry.map(format_from_entry))
         .unwrap_or(UpstreamFormat::OpenAi);
-    let force_stream = entry.is_some_and(providers::force_stream)
+    let mut force_stream = entry.is_some_and(providers::force_stream)
         || matches!(format, UpstreamFormat::Kiro | UpstreamFormat::OpenAiResponses);
+    let is_opencode = opencode::is_opencode_family(&provider_id);
     let upstream_stream = client_stream || force_stream;
     let no_auth = entry.is_some_and(providers::no_auth);
 
@@ -693,40 +750,71 @@ async fn build_upstream_for_connection(
         .or_else(|| entry.and_then(providers::base_url))
         .unwrap_or("");
 
-    let (url, fallback_urls) = match format {
-        UpstreamFormat::Kiro => {
-            let dummy = json!({});
-            let mut urls = kiro::ordered_kiro_urls(connection.as_ref().unwrap_or(&dummy));
-            let first = urls.remove(0);
-            (first, urls)
+    let (url, fallback_urls) = if is_opencode {
+        let (ep_url, ep_kind) = opencode::resolve_endpoint(&provider_id, base, &target.upstream_model, upstream_stream);
+        format = match ep_kind {
+            opencode::OpencodeEndpointKind::OpenAi => UpstreamFormat::OpenAi,
+            opencode::OpencodeEndpointKind::OpenAiResponses => UpstreamFormat::OpenAiResponses,
+            opencode::OpencodeEndpointKind::Claude => UpstreamFormat::Claude,
+            opencode::OpencodeEndpointKind::Gemini => UpstreamFormat::Gemini,
+        };
+        if matches!(format, UpstreamFormat::OpenAiResponses)
+            || opencode::is_free_lane_request(&provider_id, &target.upstream_model)
+        {
+            force_stream = true;
         }
-        UpstreamFormat::Vertex => {
-            let mut u = vertex_url(base, connection.as_ref(), &target.upstream_model);
-            if upstream_stream {
-                u = u.replace(":generateContent", ":streamGenerateContent");
-                u.push_str(if u.contains('?') { "&alt=sse" } else { "?alt=sse" });
+        (ep_url, Vec::new())
+    } else {
+        match format {
+            UpstreamFormat::Kiro => {
+                let dummy = json!({});
+                let mut urls = kiro::ordered_kiro_urls(connection.as_ref().unwrap_or(&dummy));
+                let first = urls.remove(0);
+                (first, urls)
             }
-            (u, Vec::new())
-        }
-        UpstreamFormat::Antigravity => {
-            let trimmed = base.trim_end_matches('/');
-            let action = if upstream_stream {
-                "streamGenerateContent?alt=sse"
-            } else {
-                "generateContent"
-            };
-            (format!("{trimmed}/v1internal:{action}"), Vec::new())
-        }
-        UpstreamFormat::Gemini => {
-            let mut u = normalize_base_url(base, format, &target.upstream_model);
-            if upstream_stream {
-                u = u.replace(":generateContent", ":streamGenerateContent");
-                u.push_str(if u.contains('?') { "&alt=sse" } else { "?alt=sse" });
+            UpstreamFormat::Vertex => {
+                let mut u = vertex_url(base, connection.as_ref(), &target.upstream_model);
+                if upstream_stream {
+                    u = u.replace(":generateContent", ":streamGenerateContent");
+                    u.push_str(if u.contains('?') { "&alt=sse" } else { "?alt=sse" });
+                }
+                (u, Vec::new())
             }
-            (u, Vec::new())
+            UpstreamFormat::Antigravity => {
+                let trimmed = base.trim_end_matches('/');
+                let action = if upstream_stream {
+                    "streamGenerateContent?alt=sse"
+                } else {
+                    "generateContent"
+                };
+                (format!("{trimmed}/v1internal:{action}"), Vec::new())
+            }
+            UpstreamFormat::Gemini => {
+                let mut u = normalize_base_url(base, format, &target.upstream_model);
+                if upstream_stream {
+                    u = u.replace(":generateContent", ":streamGenerateContent");
+                    u.push_str(if u.contains('?') { "&alt=sse" } else { "?alt=sse" });
+                }
+                (u, Vec::new())
+            }
+            _ => (normalize_base_url(base, format, &target.upstream_model), Vec::new()),
         }
-        _ => (normalize_base_url(base, format, &target.upstream_model), Vec::new()),
     };
+
+    let use_bun_transport = is_opencode && opencode::is_free_lane_request(&provider_id, &target.upstream_model);
+    let opencode_session = if is_opencode {
+        Some(opencode::resolve_session_id(
+            &provider_id,
+            connection_id.as_deref(),
+            downstream,
+        ))
+    } else {
+        None
+    };
+    let reasoning_alias_fields = entry
+        .and_then(|e| e.pointer("/transport/quirks/reasoningAliasFields"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     let headers = if format == UpstreamFormat::Kiro {
         let dummy = json!({});
@@ -756,6 +844,17 @@ async fn build_upstream_for_connection(
         }
         if !secret.is_empty() {
             apply_auth(&mut h, entry, &secret, format, auth_type.as_deref());
+        }
+        if is_opencode && let Some(ref session_id) = opencode_session {
+            opencode::apply_headers(
+                &mut h,
+                &provider_id,
+                &target.upstream_model,
+                &secret,
+                &url,
+                session_id,
+                downstream,
+            );
         }
         if provider_id == "codebuddy-intl" || provider_id == "codebuddy-cn" {
             apply_codebuddy_headers(&mut h, connection.as_ref());
@@ -799,6 +898,9 @@ async fn build_upstream_for_connection(
         proxy,
         force_stream,
         provider_id,
+        use_bun_transport,
+        opencode_session,
+        reasoning_alias_fields,
     })
 }
 
@@ -810,9 +912,23 @@ async fn build_upstream(target: &Target, stream: bool) -> Option<UpstreamAuth> {
         .unwrap_or_else(|| target.provider_alias.clone());
     let connections = find_connections(&target.provider_alias, &provider_id, &target.model_id).await;
     let first = connections.into_iter().next();
-    build_upstream_for_connection(target, first, stream, &[]).await
+    build_upstream_for_connection(target, first, stream, &[], &opencode::DownstreamHeaders::default()).await
 }
 
+fn model_display_name(target: &Target) -> String {
+    target
+        .provider_entry
+        .and_then(|entry| {
+            providers::models(entry)
+                .iter()
+                .find(|m| m.get("id").and_then(Value::as_str) == Some(&target.model_id))
+                .and_then(|m| m.get("name").and_then(Value::as_str))
+        })
+        .unwrap_or(&target.model_id)
+        .to_string()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_upstream_body(
     format: UpstreamFormat,
     client: ClientFormat,
@@ -821,7 +937,8 @@ fn build_upstream_body(
     stream: bool,
     connection: Option<&Value>,
     provider_id: &str,
-) -> Value {
+    downstream: &opencode::DownstreamHeaders,
+) -> (Value, HashMap<String, String>) {
     let mut internal = match client {
         ClientFormat::OpenAi => body.clone(),
         ClientFormat::Claude => translator::claude_request_to_openai(body, &target.model_id),
@@ -834,10 +951,13 @@ fn build_upstream_body(
             map.insert("stream".into(), json!(true));
         }
     }
-    if stream && format == UpstreamFormat::OpenAi {
+    if stream
+        && format == UpstreamFormat::OpenAi
+        && !opencode::should_skip_stream_usage_injection(provider_id, downstream)
+    {
         include_stream_usage(&mut internal);
     }
-    match format {
+    let mut out = match format {
         UpstreamFormat::OpenAi | UpstreamFormat::Ollama => {
             if let Some(map) = internal.as_object_mut()
                 && target
@@ -868,7 +988,22 @@ fn build_upstream_body(
         UpstreamFormat::OpenAiResponses => {
             translator::openai_to_responses_request(&internal, &target.upstream_model, provider_id == "codex")
         }
-    }
+    };
+    let renamed = if opencode::is_opencode_family(provider_id) {
+        let display_name = model_display_name(target);
+        opencode::prepare_request_body(
+            &mut out,
+            provider_id,
+            &target.upstream_model,
+            &display_name,
+            format == UpstreamFormat::OpenAiResponses,
+            format == UpstreamFormat::Claude,
+            downstream,
+        )
+    } else {
+        HashMap::new()
+    };
+    (out, renamed)
 }
 
 fn openai_to_client_response(client: ClientFormat, openai: Value, model: &str) -> Value {
@@ -1183,6 +1318,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
     }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let endpoint = request.path().to_string();
+    let downstream = opencode::DownstreamHeaders::from_request(&request);
     let started = std::time::Instant::now();
 
     let targets = resolve_candidates(&model_str).await;
@@ -1231,13 +1367,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         for (acct_idx, conn_opt) in candidate_connections.into_iter().enumerate() {
             let has_more_accounts = acct_idx + 1 < total_accounts;
             let Some(mut upstream) =
-                build_upstream_for_connection(&target, conn_opt, stream, &excluded_pool_ids).await
+                build_upstream_for_connection(&target, conn_opt, stream, &excluded_pool_ids, &downstream).await
             else {
                 last_error = Some(format!("No credentials for provider {}", target.provider_alias));
                 continue;
             };
             let upstream_stream = stream || upstream.force_stream;
-            let mut upstream_body = build_upstream_body(
+            let (mut upstream_body, mut renamed_tools) = build_upstream_body(
                 upstream.format,
                 client,
                 &body,
@@ -1245,6 +1381,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 upstream_stream,
                 upstream.connection.as_ref(),
                 &upstream.provider_id,
+                &downstream,
             );
             let prov_upper = target.provider_alias.to_ascii_uppercase();
             let conn_label = upstream
@@ -1299,10 +1436,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
 
             let mut urls = vec![upstream.url.clone()];
             urls.extend(upstream.fallback_urls.clone());
-            let mut selected_response: Option<reqwest::Response>;
+            let mut selected_response: Option<UpstreamResponse>;
             let mut last_transport_error: Option<String>;
             let mut vpn_rotated_any = false;
             let mut vpn_rotated_this_attempt = false;
+            let mut overload_attempt = 0u8;
 
             'vpn_retry: loop {
                 selected_response = None;
@@ -1315,17 +1453,36 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     {
                         req_headers = kiro::build_kiro_headers(conn, &secret, url_candidate);
                     }
+                    let max_retries = if upstream.use_bun_transport {
+                        opencode::NETWORK_MAX_RETRIES
+                    } else {
+                        MAX_UPSTREAM_RETRIES
+                    };
                     let mut attempt = 0u8;
-                    let mut url_response: Option<reqwest::Response> = None;
+                    let mut url_response: Option<UpstreamResponse> = None;
                     let mut fallback_next_url = false;
-                    while attempt <= MAX_UPSTREAM_RETRIES {
-                        match client_http
-                            .post(url_candidate)
-                            .headers(req_headers.clone())
-                            .json(&upstream_body)
-                            .send()
+                    while attempt <= max_retries {
+                        let send_res = if upstream.use_bun_transport {
+                            opencode::send_via_bun(
+                                url_candidate,
+                                &req_headers,
+                                &upstream_body,
+                                upstream.proxy_url(),
+                                None,
+                            )
                             .await
-                        {
+                            .map(|r| UpstreamResponse::Bun(Box::new(r)))
+                        } else {
+                            client_http
+                                .post(url_candidate)
+                                .headers(req_headers.clone())
+                                .json(&upstream_body)
+                                .send()
+                                .await
+                                .map(UpstreamResponse::Reqwest)
+                                .map_err(|e| e.to_string())
+                        };
+                        match send_res {
                             Ok(resp) => {
                                 let st = resp.status();
                                 if st.as_u16() == 401
@@ -1344,12 +1501,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         Some(refreshed),
                                         stream,
                                         &excluded_pool_ids,
+                                        &downstream,
                                     )
                                     .await
                                 {
                                     upstream = rebuilt;
                                     req_headers = upstream.headers.clone();
-                                    upstream_body = build_upstream_body(
+                                    let (new_body, new_renamed) = build_upstream_body(
                                         upstream.format,
                                         client,
                                         &body,
@@ -1357,7 +1515,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         upstream_stream,
                                         upstream.connection.as_ref(),
                                         &upstream.provider_id,
+                                        &downstream,
                                     );
+                                    upstream_body = new_body;
+                                    renamed_tools = new_renamed;
                                     attempt += 1;
                                     continue;
                                 }
@@ -1373,9 +1534,14 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 break;
                             }
                             Err(err) => {
-                                if attempt < MAX_UPSTREAM_RETRIES {
+                                if attempt < max_retries {
                                     attempt += 1;
-                                    tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
+                                    let delay_ms = if upstream.use_bun_transport {
+                                        1000
+                                    } else {
+                                        200 * attempt as u64
+                                    };
+                                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                                     continue;
                                 }
                                 let msg = format!("Upstream request failed: {err}");
@@ -1456,148 +1622,104 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             );
                         }
                     }
+                    break;
                 }
-                break;
-            }
 
-            let Some(response) = selected_response else {
-                continue;
-            };
-            let status = response.status();
-            let content_type = response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !status.is_success() {
-                let code = status.as_u16();
-                let text = response.text().await.unwrap_or_default();
-                let elapsed = started.elapsed().as_millis() as i64;
-                let proxy_suffix = proxy_label
-                    .as_deref()
-                    .map(|n| format!(" · proxy={n}"))
-                    .unwrap_or_default();
-                crate::services::console_log::push(format!(
-                    "[WARN] [PROXY] {prov_upper} | {} | ✗ ERROR {code} · {}/{} · {elapsed}ms{proxy_suffix}",
-                    target.model_id, target.provider_alias, target.model_id
-                ));
-                let _ = crate::services::storage::observability::insert_error_log(&json!({
-                    "provider": target.provider_alias,
-                    "model": format!("{}/{}", target.provider_alias, target.model_id),
-                    "endpoint": endpoint,
-                    "statusCode": code,
-                    "errorMessage": &text,
-                    "errorType": if code == 429 { "rate_limit" } else { "upstream_error" },
-                    "payload": {
-                        "proxyPoolId": proxy_pool_id,
-                        "proxyPoolName": proxy_label,
-                        "proxyUrl": proxy_redacted,
-                        "vpnRotated": vpn_rotated_any,
-                    },
-                }))
-                .await;
+                let Some(response) = selected_response else {
+                    break;
+                };
+                let status = response.status();
+                if !status.is_success() {
+                    let code = status.as_u16();
+                    let text = response.text().await;
+                    let elapsed = started.elapsed().as_millis() as i64;
+                    let proxy_suffix = proxy_label
+                        .as_deref()
+                        .map(|n| format!(" · proxy={n}"))
+                        .unwrap_or_default();
 
-                if super::vpn_rotation::should_rotate_proxy(code, &text)
-                    && let Some(ref p) = upstream.proxy
-                {
-                    if let Some(ref pool) = p.pool
-                        && super::vpn_rotation::is_rotatable_pool(pool)
-                        && !vpn_rotated_this_attempt
+                    if upstream.use_bun_transport
+                        && opencode::is_overload_error(code, &text)
+                        && overload_attempt < opencode::OVERLOAD_MAX_RETRIES
                     {
-                        let rot =
-                            super::vpn_rotation::rotate_vpn_exit(pool, &format!("rate_limit_{code}")).await;
-                        if rot.ok {
-                            let detail = format_vpn_rotate_detail(&rot);
-                            crate::services::console_log::push(format!(
-                                "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → VPN EXIT ROTATED{detail}, pool kept",
-                                target.model_id
-                            ));
-                            if let Ok(fresh) = super::proxy::build_http_client(upstream.proxy_url(), None) {
-                                client_http = fresh;
-                            }
-                            // Retry once directly on the same pool after exit rotation.
-                            if let Some(retry_url) = urls.first()
-                                && let Ok(retry_resp) = client_http
-                                    .post(retry_url)
-                                    .headers(upstream.headers.clone())
-                                    .json(&upstream_body)
-                                    .send()
-                                    .await
-                                && retry_resp.status().is_success()
-                            {
-                                let _ = proxy_label;
-                                // Fall through by handling retry_resp via non-error path below
-                                let retry_bytes = retry_resp.bytes().await.unwrap_or_default();
-                                let model_name = format!("{}/{}", target.provider_alias, target.model_id);
-                                let api_key_id = key_record
-                                    .as_ref()
-                                    .and_then(|k| k.get("id"))
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
-                                let openai_equivalent = serde_json::from_slice::<Value>(&retry_bytes)
-                                    .unwrap_or_else(|_| json!({}));
-                                if has_valid_openai_choices(&openai_equivalent) {
-                                    let (prompt_tokens, completion_tokens) = usage_from_openai(&openai_equivalent);
-                                    let cached_tokens = cached_tokens_from_openai(&openai_equivalent);
-                                    let request_id = uuid::Uuid::new_v4().to_string();
-                                    let latency_ms = started.elapsed().as_millis() as i64;
-                                    let proxy_info = proxy_label
-                                        .as_deref()
-                                        .map(|n| format!(" · proxy={n}"))
+                        let delay = opencode::overload_backoff(overload_attempt);
+                        overload_attempt += 1;
+                        crate::services::console_log::push(format!(
+                            "[WARN] [OPENCODE] {prov_upper} | {} | overloaded 429, retry {overload_attempt}/{} after {}ms",
+                            target.model_id,
+                            opencode::OVERLOAD_MAX_RETRIES,
+                            delay.as_millis()
+                        ));
+                        tokio::time::sleep(delay).await;
+                        continue 'vpn_retry;
+                    }
+
+                    if upstream.use_bun_transport
+                        && opencode::is_session_rejection(code, &text)
+                        && let Some(ref ses) = upstream.opencode_session
+                    {
+                        opencode::forget_session(ses);
+                    }
+
+                    crate::services::console_log::push(format!(
+                        "[WARN] [PROXY] {prov_upper} | {} | ✗ ERROR {code} · {}/{} · {elapsed}ms{proxy_suffix}",
+                        target.model_id, target.provider_alias, target.model_id
+                    ));
+                    let _ = crate::services::storage::observability::insert_error_log(&json!({
+                        "provider": target.provider_alias,
+                        "model": format!("{}/{}", target.provider_alias, target.model_id),
+                        "endpoint": endpoint,
+                        "statusCode": code,
+                        "errorMessage": &text,
+                        "errorType": if code == 429 { "rate_limit" } else { "upstream_error" },
+                        "payload": {
+                            "proxyPoolId": proxy_pool_id,
+                            "proxyPoolName": proxy_label,
+                            "proxyUrl": proxy_redacted,
+                            "vpnRotated": vpn_rotated_any,
+                        },
+                    }))
+                    .await;
+
+                    if super::vpn_rotation::should_rotate_proxy(code, &text)
+                        && let Some(ref p) = upstream.proxy
+                    {
+                        if let Some(ref pool) = p.pool
+                            && super::vpn_rotation::is_rotatable_pool(pool)
+                            && !vpn_rotated_this_attempt
+                        {
+                            let rot = super::vpn_rotation::rotate_vpn_exit(pool, &format!("rate_limit_{code}")).await;
+                            vpn_rotated_this_attempt = true;
+                            if rot.ok {
+                                vpn_rotated_any = true;
+                                let detail = format_vpn_rotate_detail(&rot);
+                                crate::services::console_log::push(format!(
+                                    "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → VPN EXIT ROTATED{detail}, pool kept",
+                                    target.model_id
+                                ));
+                                if upstream.opencode_session.is_some() {
+                                    let fresh_ses = opencode::generate_session_id();
+                                    let secret = upstream
+                                        .connection
+                                        .as_ref()
+                                        .and_then(connection_secret)
                                         .unwrap_or_default();
-                                    crate::services::console_log::push(format!(
-                                        "[INFO] [CHAT] {prov_upper} | {} | ✓ DONE {latency_ms}ms · {model_name} · IN {prompt_tokens} · OUT {completion_tokens}{proxy_info} · vpn-rotated",
-                                        target.model_id
-                                    ));
-                                    let _ = usage::record(&usage::UsageEntry {
-                                        provider: &target.provider_alias,
-                                        model: &model_name,
-                                        requested_model: Some(&model_str),
-                                        is_combo: target.is_combo,
-                                        connection_id: upstream.connection_id.as_deref(),
-                                        api_key: api_key_id.as_deref(),
-                                        endpoint: &endpoint,
-                                        prompt_tokens,
-                                        completion_tokens,
-                                        cached_tokens,
-                                        cost: 0.0,
-                                        status: "success",
-                                        request_id: &request_id,
-                                        latency_ms: Some(latency_ms),
-                                        ttft_ms: None,
-                                        cached: cached_tokens > 0,
-                                        meta: None,
-                                    })
-                                    .await;
-                                    let _ = crate::services::storage::observability::insert_request_detail(&json!({
-                                        "id": request_id,
-                                        "provider": target.provider_alias,
-                                        "model": model_name,
-                                        "connectionId": upstream.connection_id,
-                                        "status": "success",
-                                        "endpoint": endpoint,
-                                        "client": match client { ClientFormat::OpenAi => "openai", ClientFormat::Claude => "claude", ClientFormat::Responses => "responses", ClientFormat::Gemini => "gemini" },
-                                        "promptTokens": prompt_tokens,
-                                        "completionTokens": completion_tokens,
-                                        "latencyMs": latency_ms,
-                                        "proxyPoolId": proxy_pool_id,
-                                        "proxyPoolName": proxy_label,
-                                        "proxyUrl": proxy_redacted,
-                                        "vpnRotated": true,
-                                        "request": body,
-                                        "response": openai_equivalent,
-                                    }))
-                                    .await;
-                                    if let Some(key_id) = &api_key_id {
-                                        let _ = api_keys::add_usage(key_id, prompt_tokens + completion_tokens, 1).await;
-                                        let _ = api_keys::add_cost(key_id, 0.0).await;
-                                    }
-                                    let client_json = openai_to_client_response(client, openai_equivalent, &model_name);
-                                    return Ok(Response::new(Json(client_json)));
+                                    opencode::apply_headers(
+                                        &mut upstream.headers,
+                                        &upstream.provider_id,
+                                        &target.upstream_model,
+                                        &secret,
+                                        &upstream.url,
+                                        &fresh_ses,
+                                        &downstream,
+                                    );
+                                    upstream.opencode_session = Some(fresh_ses);
                                 }
+                                if let Ok(fresh) = super::proxy::build_http_client(upstream.proxy_url(), None) {
+                                    client_http = fresh;
+                                }
+                                continue 'vpn_retry;
                             }
-                        } else {
                             let reason = rot.error.as_deref().unwrap_or("unavailable");
                             crate::services::console_log::push(format!(
                                 "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → VPN rotation unavailable ({reason}), excluding pool",
@@ -1609,47 +1731,56 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 }
                                 super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
                             }
+                        } else if let Some(ref pid) = p.pool_id {
+                            if !excluded_pool_ids.contains(pid) {
+                                excluded_pool_ids.push(pid.clone());
+                            }
+                            super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
                         }
-                    } else if let Some(ref pid) = p.pool_id {
-                        if !excluded_pool_ids.contains(pid) {
-                            excluded_pool_ids.push(pid.clone());
-                        }
-                        super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
                     }
-                }
 
-                if account_rotation::is_codebuddy_provider(&upstream.provider_id)
-                    && let Some(parsed) = account_rotation::parse_codebuddy_error(&text)
-                {
-                    if let Some(conn) = upstream.connection.as_ref() {
+                    if account_rotation::is_codebuddy_provider(&upstream.provider_id)
+                        && let Some(parsed) = account_rotation::parse_codebuddy_error(&text)
+                    {
+                        if let Some(conn) = upstream.connection.as_ref() {
+                            account_rotation::mark_account_unavailable(
+                                conn,
+                                parsed.status,
+                                &parsed.message,
+                                &upstream.provider_id,
+                                Some(&target.model_id),
+                                parsed.resets_at_ms,
+                            )
+                            .await;
+                        }
+                    } else if let Some(conn) = upstream.connection.as_ref() {
                         account_rotation::mark_account_unavailable(
                             conn,
-                            parsed.status,
-                            &parsed.message,
+                            code,
+                            &text,
                             &upstream.provider_id,
                             Some(&target.model_id),
-                            parsed.resets_at_ms,
+                            None,
                         )
                         .await;
                     }
-                } else if let Some(conn) = upstream.connection.as_ref() {
-                    account_rotation::mark_account_unavailable(
-                        conn,
-                        code,
-                        &text,
-                        &upstream.provider_id,
-                        Some(&target.model_id),
-                        None,
-                    )
-                    .await;
+
+                    if status.is_client_error() && code != 429 && !has_more_accounts && !has_more_targets {
+                        return Ok(error_response(client, code, &text));
+                    }
+                    last_error = Some(format!("Upstream returned {status}: {text}"));
+                    selected_response = None;
+                    break;
                 }
 
-                if status.is_client_error() && code != 429 && !has_more_accounts && !has_more_targets {
-                    return Ok(error_response(client, code, &text));
-                }
-                last_error = Some(format!("Upstream returned {status}: {text}"));
-                continue;
+                selected_response = Some(response);
+                break;
             }
+
+            let Some(response) = selected_response else {
+                continue;
+            };
+            let content_type = response.content_type();
 
             let model_name = format!("{}/{}", target.provider_alias, target.model_id);
             let api_key_id = key_record
@@ -1660,6 +1791,14 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let est_prompt_tokens = (serde_json::to_string(&body).map(|s| s.len()).unwrap_or(0) / 4) as i64;
 
             if stream {
+                let transparent_passthrough = opencode::is_opencode_family(&upstream.provider_id)
+                    && downstream.is_opencode_cli()
+                    && matches!(
+                        (client, upstream.format),
+                        (ClientFormat::OpenAi, UpstreamFormat::OpenAi)
+                            | (ClientFormat::Responses, UpstreamFormat::OpenAiResponses)
+                            | (ClientFormat::Claude, UpstreamFormat::Claude)
+                    );
                 let transform = StreamContext {
                     upstream: upstream.format,
                     client,
@@ -1671,6 +1810,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     api_key_id: api_key_id.clone(),
                     endpoint: endpoint.clone(),
                     started,
+                    renamed_tools: renamed_tools.clone(),
+                    reasoning_alias_fields: upstream.reasoning_alias_fields,
+                    transparent_passthrough,
                 };
                 let bytes_stream = response.bytes_stream();
                 let streamed = Streamed::channel(move |sender| async move {
@@ -1818,12 +1960,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 ));
             }
 
-            let raw_bytes = response.bytes().await.unwrap_or_default();
+            let raw_bytes = response.bytes().await;
             let looks_sse = content_type.contains("text/event-stream")
                 || raw_bytes.starts_with(b"data:")
                 || raw_bytes.starts_with(b"event:");
 
-            let openai_equivalent = match upstream.format {
+            let mut openai_equivalent = match upstream.format {
                 UpstreamFormat::Kiro => {
                     match kiro::decode_response_to_openai(&raw_bytes, &model_name, est_prompt_tokens) {
                         Ok(val) => val,
@@ -1942,6 +2084,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 }
             };
 
+            opencode::restore_tool_names(&mut openai_equivalent, &renamed_tools);
             if !has_valid_openai_choices(&openai_equivalent) {
                 let msg = format!(
                     "Upstream returned no choices for {}/{}",
@@ -2077,6 +2220,9 @@ struct StreamContext {
     api_key_id: Option<String>,
     endpoint: String,
     started: std::time::Instant,
+    renamed_tools: HashMap<String, String>,
+    reasoning_alias_fields: bool,
+    transparent_passthrough: bool,
 }
 
 struct SseState {
@@ -2150,12 +2296,55 @@ fn transform_line_with_state(
     }
     if let Some(rest) = line.strip_prefix("data:") {
         let data = rest.trim();
+        if ctx.transparent_passthrough {
+            if data == "[DONE]" {
+                state.finished = true;
+                return vec!["data: [DONE]\n\n".to_string()];
+            }
+            if let Ok(mut payload) = serde_json::from_str::<Value>(data) {
+                if state.ttft_ms.is_none() {
+                    state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                }
+                if let Some(usage) = payload
+                    .get("usage")
+                    .or_else(|| payload.get("response").and_then(|r| r.get("usage")))
+                    .or_else(|| payload.get("message").and_then(|m| m.get("usage")))
+                {
+                    if let Some(p) = usage
+                        .get("prompt_tokens")
+                        .or_else(|| usage.get("input_tokens"))
+                        .and_then(Value::as_i64)
+                    {
+                        *usage_prompt = p;
+                    }
+                    if let Some(c) = usage
+                        .get("completion_tokens")
+                        .or_else(|| usage.get("output_tokens"))
+                        .and_then(Value::as_i64)
+                    {
+                        *usage_completion = c;
+                    }
+                    let cached = cached_tokens_from_usage(usage);
+                    if cached > 0 {
+                        state.cached_tokens = cached;
+                        *usage_prompt = (*usage_prompt).max(cached);
+                    }
+                }
+                if !ctx.renamed_tools.is_empty() && opencode::restore_tool_names(&mut payload, &ctx.renamed_tools) {
+                    return vec![format!("data: {payload}\n\n")];
+                }
+            }
+            return vec![format!("data: {data}\n\n")];
+        }
         if data == "[DONE]" {
             return finish_stream(ctx, state, *usage_prompt, *usage_completion);
         }
-        let Ok(payload) = serde_json::from_str::<Value>(data) else {
+        let Ok(mut payload) = serde_json::from_str::<Value>(data) else {
             return Vec::new();
         };
+        if !ctx.renamed_tools.is_empty() {
+            opencode::restore_tool_names(&mut payload, &ctx.renamed_tools);
+        }
         return match ctx.upstream {
             UpstreamFormat::OpenAi => transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion),
             UpstreamFormat::Claude => transform_claude_payload(ctx, &payload, state, usage_prompt, usage_completion),
@@ -2195,6 +2384,9 @@ fn transform_line_with_state(
                 transform_openai_payload(ctx, &payload, state, usage_prompt, usage_completion)
             }
         };
+    }
+    if ctx.transparent_passthrough {
+        return vec![format!("{line}\n")];
     }
     if ctx.upstream == ctx_client_format(ctx) && !line.starts_with("event:") && !line.starts_with(':') {
         // Unknown non-data line; pass through for same-format streams.
@@ -2244,13 +2436,30 @@ fn transform_openai_payload(
             *usage_prompt = (*usage_prompt).max(cached);
         }
     }
-    let delta = payload
+    let mut delta = payload
         .get("choices")
         .and_then(Value::as_array)
         .and_then(|l| l.first())
         .and_then(|c| c.get("delta"))
         .cloned()
         .unwrap_or_else(|| json!({}));
+    if ctx.reasoning_alias_fields
+        && let Some(delta_obj) = delta.as_object_mut()
+    {
+        let missing_rc = delta_obj
+            .get("reasoning_content")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty);
+        if missing_rc
+            && let Some(alias) = delta_obj
+                .get("reasoning")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        {
+            delta_obj.insert("reasoning_content".into(), json!(alias));
+        }
+    }
     let finish = payload
         .get("choices")
         .and_then(Value::as_array)
@@ -2740,6 +2949,9 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
         return Vec::new();
     }
     state.finished = true;
+    if ctx.transparent_passthrough {
+        return Vec::new();
+    }
     match ctx.client {
         ClientFormat::OpenAi => vec!["data: [DONE]\n\n".to_string()],
         ClientFormat::Claude => {

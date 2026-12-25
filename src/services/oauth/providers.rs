@@ -2,16 +2,16 @@
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
-use rand::rngs::OsRng;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
 use aws_lc_rs::rsa::{
     KeyPair as RsaKeyPair, KeySize as RsaKeySize, OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey,
     PrivateDecryptingKey,
 };
 use aws_lc_rs::signature::KeyPair as _;
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
+use rand::rngs::OsRng;
+use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519Secret};
@@ -49,11 +49,9 @@ pub fn is_valid_aws_region(region: &str) -> bool {
 /// Generate a fresh RSA-2048 keypair for Zed native-app sign-in.
 /// Returns `(public_key_spki_b64url, private_key_pkcs8_b64url)`.
 pub fn generate_zed_rsa_keypair() -> Result<(String, String), String> {
-    let key_pair = RsaKeyPair::generate(RsaKeySize::Rsa2048)
-        .map_err(|e| format!("RSA keygen failed: {e}"))?;
+    let key_pair = RsaKeyPair::generate(RsaKeySize::Rsa2048).map_err(|e| format!("RSA keygen failed: {e}"))?;
     let pub_der = key_pair.public_key().as_ref();
-    let priv_der = AsDer::<Pkcs8V1Der>::as_der(&key_pair)
-        .map_err(|e| format!("RSA privkey encode failed: {e}"))?;
+    let priv_der = AsDer::<Pkcs8V1Der>::as_der(&key_pair).map_err(|e| format!("RSA privkey encode failed: {e}"))?;
     Ok((
         URL_SAFE_NO_PAD.encode(pub_der),
         URL_SAFE_NO_PAD.encode(priv_der.as_ref()),
@@ -66,10 +64,9 @@ pub fn decrypt_zed_access_token(encrypted_b64: &str, priv_key_b64url: &str) -> R
         .decode(priv_key_b64url.trim_end_matches('='))
         .or_else(|_| BASE64.decode(priv_key_b64url))
         .map_err(|e| format!("Invalid private key encoding: {e}"))?;
-    let priv_key = PrivateDecryptingKey::from_pkcs8(&priv_bytes)
-        .map_err(|e| format!("Invalid RSA private key: {e}"))?;
-    let oaep_key = OaepPrivateDecryptingKey::new(priv_key)
-        .map_err(|e| format!("Invalid RSA-OAEP key: {e}"))?;
+    let priv_key =
+        PrivateDecryptingKey::from_pkcs8(&priv_bytes).map_err(|e| format!("Invalid RSA private key: {e}"))?;
+    let oaep_key = OaepPrivateDecryptingKey::new(priv_key).map_err(|e| format!("Invalid RSA-OAEP key: {e}"))?;
     let cipher = URL_SAFE_NO_PAD
         .decode(encrypted_b64.trim_end_matches('='))
         .or_else(|_| BASE64.decode(encrypted_b64))
@@ -174,8 +171,8 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
     let (auth_url, flow, code_verifier, state, extra) = match canon {
         "claude" => {
             let cid = client_id.unwrap_or_else(|| CLAUDE_CLIENT_ID.to_string());
-            let base = oauth_str("claude", "authorizeUrl")
-                .unwrap_or_else(|| "https://claude.ai/oauth/authorize".to_string());
+            let base =
+                oauth_str("claude", "authorizeUrl").unwrap_or_else(|| "https://claude.ai/oauth/authorize".to_string());
             let scope = oauth_scopes("claude", "org:create_api_key user:profile user:inference");
             let url = format!(
                 "{base}?code=true&client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}",
@@ -185,7 +182,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(&pkce.code_challenge),
                 urlencode(&pkce.state),
             );
-            (Some(url), "authorization_code_pkce", pkce.code_verifier, pkce.state, json!({}))
+            (
+                Some(url),
+                "authorization_code_pkce",
+                pkce.code_verifier,
+                pkce.state,
+                json!({}),
+            )
         }
         "codex" => {
             let cid = client_id.unwrap_or_else(|| CODEX_CLIENT_ID.to_string());
@@ -200,7 +203,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(&pkce.code_challenge),
                 urlencode(&pkce.state),
             );
-            (Some(url), "authorization_code_pkce", pkce.code_verifier, pkce.state, json!({ "fixedPort": 1455, "callbackPath": "/auth/callback" }))
+            (
+                Some(url),
+                "authorization_code_pkce",
+                pkce.code_verifier,
+                pkce.state,
+                json!({ "fixedPort": 1455, "callbackPath": "/auth/callback" }),
+            )
         }
         "xai" => {
             let cid = client_id.unwrap_or_else(|| XAI_CLIENT_ID.to_string());
@@ -214,7 +223,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(&pkce.code_challenge),
                 urlencode(&pkce.state),
             );
-            (Some(url), "authorization_code_pkce", pkce.code_verifier, pkce.state, json!({ "fixedPort": 56121, "callbackPath": "/callback" }))
+            (
+                Some(url),
+                "authorization_code_pkce",
+                pkce.code_verifier,
+                pkce.state,
+                json!({ "fixedPort": 56121, "callbackPath": "/callback" }),
+            )
         }
         "antigravity" | "gemini" => {
             let cid = client_id.ok_or_else(|| format!("Missing Google OAuth client_id for {provider}"))?;
@@ -228,7 +243,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(&scope),
                 urlencode(&pkce.state),
             );
-            (Some(url), "authorization_code", pkce.code_verifier, pkce.state, json!({}))
+            (
+                Some(url),
+                "authorization_code",
+                pkce.code_verifier,
+                pkce.state,
+                json!({}),
+            )
         }
         "gitlab" => {
             let base_url = meta
@@ -247,19 +268,30 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(&pkce.code_challenge),
                 urlencode(&pkce.state),
             );
-            (Some(url), "authorization_code_pkce", pkce.code_verifier, pkce.state, json!({}))
+            (
+                Some(url),
+                "authorization_code_pkce",
+                pkce.code_verifier,
+                pkce.state,
+                json!({}),
+            )
         }
         "iflow" => {
             let cid = client_id.unwrap_or_else(|| IFLOW_CLIENT_ID.to_string());
-            let base = oauth_str("iflow", "authorizeUrl")
-                .unwrap_or_else(|| "https://iflow.cn/oauth".to_string());
+            let base = oauth_str("iflow", "authorizeUrl").unwrap_or_else(|| "https://iflow.cn/oauth".to_string());
             let url = format!(
                 "{base}?loginMethod=phone&type=phone&redirect={}&state={}&client_id={}",
                 urlencode(redirect_uri),
                 urlencode(&pkce.state),
                 urlencode(&cid),
             );
-            (Some(url), "authorization_code", pkce.code_verifier, pkce.state, json!({}))
+            (
+                Some(url),
+                "authorization_code",
+                pkce.code_verifier,
+                pkce.state,
+                json!({}),
+            )
         }
         "cline" | "clinepass" => {
             let base = oauth_str(canon, "authorizeUrl")
@@ -269,7 +301,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(redirect_uri),
                 urlencode(redirect_uri),
             );
-            (Some(url), "authorization_code", pkce.code_verifier, pkce.state, json!({}))
+            (
+                Some(url),
+                "authorization_code",
+                pkce.code_verifier,
+                pkce.state,
+                json!({}),
+            )
         }
         "perchai" => {
             let base = oauth_str("perchai", "authorizeUrl")
@@ -279,7 +317,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(redirect_uri),
                 urlencode(&pkce.code_challenge),
             );
-            (Some(url), "authorization_code_pkce", pkce.code_verifier, pkce.state, json!({}))
+            (
+                Some(url),
+                "authorization_code_pkce",
+                pkce.code_verifier,
+                pkce.state,
+                json!({}),
+            )
         }
         "trae" => {
             let cid = client_id.unwrap_or_else(|| TRAE_CLIENT_ID.to_string());
@@ -291,7 +335,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(redirect_uri),
                 urlencode(&trace_id),
             );
-            (Some(url), "authorization_code", pkce.code_verifier, trace_id, json!({ "callbackPath": "/callback" }))
+            (
+                Some(url),
+                "authorization_code",
+                pkce.code_verifier,
+                trace_id,
+                json!({ "callbackPath": "/callback" }),
+            )
         }
         "windsurf" => {
             let cid = client_id.unwrap_or_else(|| WINDSURF_CLIENT_ID.to_string());
@@ -301,7 +351,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 urlencode(redirect_uri),
                 urlencode(&pkce.state),
             );
-            (Some(url), "authorization_code", pkce.code_verifier, pkce.state, json!({ "callbackPath": "/windsurf-auth-callback" }))
+            (
+                Some(url),
+                "authorization_code",
+                pkce.code_verifier,
+                pkce.state,
+                json!({ "callbackPath": "/windsurf-auth-callback" }),
+            )
         }
         "zed" => {
             let (pub_b64, priv_b64) = generate_zed_rsa_keypair()?;
@@ -323,10 +379,20 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 json!({ "systemId": system_id, "callbackPath": "/" }),
             )
         }
-        "github" | "kiro" | "kimi" | "kilocode" | "codebuddy-cn" | "codebuddy-intl" | "qoder" | "qoder-cn"
-        | "grok-cli" | "muse" | "glm" | "minimax-code" | "minimax-code-global" | "nous" => {
-            (None, "device_code", pkce.code_verifier, pkce.state, json!({}))
-        }
+        "github"
+        | "kiro"
+        | "kimi"
+        | "kilocode"
+        | "codebuddy-cn"
+        | "codebuddy-intl"
+        | "qoder"
+        | "qoder-cn"
+        | "grok-cli"
+        | "muse"
+        | "glm"
+        | "minimax-code"
+        | "minimax-code-global"
+        | "nous" => (None, "device_code", pkce.code_verifier, pkce.state, json!({})),
         _ => {
             let cid = client_id.ok_or_else(|| format!("Missing OAuth client_id for {provider}"))?;
             let base = meta
@@ -350,7 +416,13 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
             if !scope.is_empty() {
                 url.push_str(&format!("&scope={}", urlencode(&scope)));
             }
-            (Some(url), "authorization_code", pkce.code_verifier, pkce.state, json!({}))
+            (
+                Some(url),
+                "authorization_code",
+                pkce.code_verifier,
+                pkce.state,
+                json!({}),
+            )
         }
     };
 
@@ -532,7 +604,10 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
             let resp = client
                 .post(&url)
                 .header(ACCEPT, "application/json")
-                .form(&[("client_id", cid.as_str()), ("scope", "openid profile email offline_access")])
+                .form(&[
+                    ("client_id", cid.as_str()),
+                    ("scope", "openid profile email offline_access"),
+                ])
                 .send()
                 .await
                 .map_err(|e| format!("Grok CLI device code failed: {e}"))?;
@@ -649,8 +724,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
                 .and_then(|o| o.get("pollInterval"))
                 .and_then(Value::as_u64)
                 .unwrap_or(5000);
-            let url = oauth_str(canon, "stateUrl")
-                .unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
+            let url = oauth_str(canon, "stateUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
             let resp = client
                 .post(format!("{url}?platform={}", urlencode(&platform)))
                 .header(CONTENT_TYPE, "application/json")
@@ -727,12 +801,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
 }
 
 /// Poll for a device-code token.
-pub async fn poll_device_token(
-    provider: &str,
-    device_code: &str,
-    code_verifier: Option<&str>,
-    extra: &Value,
-) -> Value {
+pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier: Option<&str>, extra: &Value) -> Value {
     let canon = canonical_oauth_id(provider);
     let client = reqwest::Client::new();
 
@@ -765,7 +834,10 @@ pub async fn poll_device_token(
                     }
                 });
             }
-            let err = data.get("error").and_then(Value::as_str).unwrap_or("authorization_pending");
+            let err = data
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("authorization_pending");
             json!({
                 "success": false,
                 "error": err,
@@ -818,7 +890,10 @@ pub async fn poll_device_token(
                     }
                 });
             }
-            let err = data.get("error").and_then(Value::as_str).unwrap_or("authorization_pending");
+            let err = data
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("authorization_pending");
             json!({
                 "success": false,
                 "error": err,
@@ -856,8 +931,8 @@ pub async fn poll_device_token(
         }
         "kimi" => {
             let cid = resolve_client_id("kimi").unwrap_or_else(|| KIMI_CLIENT_ID.to_string());
-            let url = oauth_str("kimi", "tokenUrl")
-                .unwrap_or_else(|| "https://auth.kimi.com/api/oauth/token".to_string());
+            let url =
+                oauth_str("kimi", "tokenUrl").unwrap_or_else(|| "https://auth.kimi.com/api/oauth/token".to_string());
             let mut req = client.post(&url).header(ACCEPT, "application/json");
             if let Some(dev_id) = extra.get("_kimiDeviceId").and_then(Value::as_str) {
                 req = req.header("X-Msh-Device-Id", dev_id);
@@ -888,7 +963,10 @@ pub async fn poll_device_token(
                     }
                 });
             }
-            let err = data.get("error").and_then(Value::as_str).unwrap_or("authorization_pending");
+            let err = data
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("authorization_pending");
             json!({ "success": false, "error": err, "pending": err == "authorization_pending" })
         }
         "grok-cli" | "muse" | "nous" | "minimax-code" | "minimax-code-global" => {
@@ -909,7 +987,13 @@ pub async fn poll_device_token(
             if let Some(v) = code_verifier {
                 form.push(("code_verifier", v));
             }
-            let Ok(resp) = client.post(&url).header(ACCEPT, "application/json").form(&form).send().await else {
+            let Ok(resp) = client
+                .post(&url)
+                .header(ACCEPT, "application/json")
+                .form(&form)
+                .send()
+                .await
+            else {
                 return json!({ "success": false, "error": "network_error" });
             };
             let data: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -923,7 +1007,10 @@ pub async fn poll_device_token(
                     }
                 });
             }
-            let err = data.get("error").and_then(Value::as_str).unwrap_or("authorization_pending");
+            let err = data
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("authorization_pending");
             json!({ "success": false, "error": err, "pending": err == "authorization_pending" })
         }
         "glm" => {
@@ -960,8 +1047,7 @@ pub async fn poll_device_token(
             };
             let user_agent =
                 oauth_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
-            let url = oauth_str(canon, "tokenUrl")
-                .unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
+            let url = oauth_str(canon, "tokenUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
             let Ok(resp) = client
                 .get(format!("{url}?state={}", urlencode(device_code)))
                 .header(ACCEPT, "application/json")
@@ -984,7 +1070,10 @@ pub async fn poll_device_token(
             let data: Value = resp.json().await.unwrap_or_else(|_| json!({}));
             let code = data.get("code").and_then(Value::as_i64);
             if code == Some(0)
-                && let Some(tok) = data.get("data").and_then(|d| d.get("accessToken")).and_then(Value::as_str)
+                && let Some(tok) = data
+                    .get("data")
+                    .and_then(|d| d.get("accessToken"))
+                    .and_then(Value::as_str)
             {
                 return json!({
                     "success": true,
@@ -1087,7 +1176,11 @@ pub async fn exchange_tokens(
         let firebase_token = if code.contains("access_token=") {
             url::Url::parse(code)
                 .ok()
-                .and_then(|u| u.query_pairs().find(|(k, _)| k == "access_token").map(|(_, v)| v.to_string()))
+                .and_then(|u| {
+                    u.query_pairs()
+                        .find(|(k, _)| k == "access_token")
+                        .map(|(_, v)| v.to_string())
+                })
                 .unwrap_or_else(|| code.to_string())
         } else {
             code.to_string()
@@ -1123,8 +1216,8 @@ pub async fn exchange_tokens(
             None => (code, state),
         };
         let cid = resolve_client_id("claude").unwrap_or_else(|| CLAUDE_CLIENT_ID.to_string());
-        let token_url = oauth_str("claude", "tokenUrl")
-            .unwrap_or_else(|| "https://api.anthropic.com/v1/oauth/token".to_string());
+        let token_url =
+            oauth_str("claude", "tokenUrl").unwrap_or_else(|| "https://api.anthropic.com/v1/oauth/token".to_string());
         let resp = client
             .post(&token_url)
             .header(CONTENT_TYPE, "application/json")
@@ -1269,7 +1362,13 @@ pub async fn exchange_tokens(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| resolve_client_id(canon))
-        .unwrap_or_else(|| if canon == "iflow" { IFLOW_CLIENT_ID.to_string() } else { String::new() });
+        .unwrap_or_else(|| {
+            if canon == "iflow" {
+                IFLOW_CLIENT_ID.to_string()
+            } else {
+                String::new()
+            }
+        });
     let csec = meta
         .get("clientSecret")
         .and_then(Value::as_str)

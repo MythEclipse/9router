@@ -563,7 +563,9 @@ pub async fn claude_reset(
 }
 
 /// `GET /api/usage/{connectionId}/codex-reset-credits` — read available Codex reset credits.
-pub async fn codex_reset_credits_get(Params(connection_id): Params<String>) -> laravel::Result<laravel::http::Response> {
+pub async fn codex_reset_credits_get(
+    Params(connection_id): Params<String>,
+) -> laravel::Result<laravel::http::Response> {
     let Some(conn) = crate::services::storage::providers::get(&connection_id).await? else {
         return Ok(laravel::http::Response::new(Json(json!({ "error": "Connection not found" }))).with_status(404));
     };
@@ -572,7 +574,9 @@ pub async fn codex_reset_credits_get(Params(connection_id): Params<String>) -> l
 }
 
 /// `POST /api/usage/{connectionId}/codex-reset-credits` — redeem a Codex reset credit.
-pub async fn codex_reset_credits_post(Params(connection_id): Params<String>) -> laravel::Result<laravel::http::Response> {
+pub async fn codex_reset_credits_post(
+    Params(connection_id): Params<String>,
+) -> laravel::Result<laravel::http::Response> {
     let Some(conn) = crate::services::storage::providers::get(&connection_id).await? else {
         return Ok(laravel::http::Response::new(Json(json!({ "error": "Connection not found" }))).with_status(404));
     };

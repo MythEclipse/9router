@@ -41,7 +41,10 @@ pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16,
 
     let status = resp.status().as_u16();
     if status == 429 {
-        return Ok((200, json!({ "message": "Claude usage endpoint rate-limited (429). Try again shortly." })));
+        return Ok((
+            200,
+            json!({ "message": "Claude usage endpoint rate-limited (429). Try again shortly." }),
+        ));
     }
     if !resp.status().is_success() {
         return Ok((status, json!({ "error": format!("Claude API returned {status}") })));
@@ -64,10 +67,13 @@ pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16,
             }
         }
     }
-    Ok((200, json!({
-        "quotas": Value::Object(quotas),
-        "resetGrant": data.get("limit_reset_grant").cloned().unwrap_or(Value::Null),
-    })))
+    Ok((
+        200,
+        json!({
+            "quotas": Value::Object(quotas),
+            "resetGrant": data.get("limit_reset_grant").cloned().unwrap_or(Value::Null),
+        }),
+    ))
 }
 
 pub async fn consume_reset_grant(connection: &Value, grant_id: Option<&str>) -> (u16, Value) {

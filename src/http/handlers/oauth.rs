@@ -36,10 +36,7 @@ pub async fn xiaomi_login_start() -> Response {
         provider: "xiaomi-mimo".to_string(),
         state: state.clone(),
         code_verifier: None,
-        redirect_uri: proxy_res
-            .get("callbackUrl")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        redirect_uri: proxy_res.get("callbackUrl").and_then(Value::as_str).map(str::to_string),
         system_id: None,
         private_key_der: Some(priv_bytes),
         status: "pending".to_string(),
@@ -148,14 +145,7 @@ pub async fn post_action(
 
     let is_import = matches!(
         action.as_str(),
-        "import"
-            | "import-token"
-            | "import-cli-proxy"
-            | "api-key"
-            | "pat"
-            | "cookie"
-            | "auto-import"
-            | "bulk-import"
+        "import" | "import-token" | "import-cli-proxy" | "api-key" | "pat" | "cookie" | "auto-import" | "bulk-import"
     );
     if is_import {
         let auth_type = if body.get("apiKey").and_then(Value::as_str).is_some()
@@ -245,14 +235,18 @@ pub async fn post_action(
             if !state.is_empty() {
                 let _ = kv::delete("oauthStates", state).await;
             }
-            let redirect_uri = body
-                .get("redirectUri")
-                .and_then(Value::as_str)
-                .or_else(|| stored.as_ref().and_then(|s| s.get("redirectUri")).and_then(Value::as_str));
-            let code_verifier = body
-                .get("codeVerifier")
-                .and_then(Value::as_str)
-                .or_else(|| stored.as_ref().and_then(|s| s.get("codeVerifier")).and_then(Value::as_str));
+            let redirect_uri = body.get("redirectUri").and_then(Value::as_str).or_else(|| {
+                stored
+                    .as_ref()
+                    .and_then(|s| s.get("redirectUri"))
+                    .and_then(Value::as_str)
+            });
+            let code_verifier = body.get("codeVerifier").and_then(Value::as_str).or_else(|| {
+                stored
+                    .as_ref()
+                    .and_then(|s| s.get("codeVerifier"))
+                    .and_then(Value::as_str)
+            });
             let mut meta = body.get("meta").cloned().unwrap_or_else(|| json!({}));
             if let Some(s) = stored.as_ref()
                 && let Some(m) = meta.as_object_mut()
@@ -266,10 +260,8 @@ pub async fn post_action(
                 }
             }
             // If a custom tokenUrl was provided in `stored` (e.g. test mock), use direct token exchange.
-            let token_res = if let Some(custom_token_url) = meta
-                .get("tokenUrl")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
+            let token_res = if let Some(custom_token_url) =
+                meta.get("tokenUrl").and_then(Value::as_str).filter(|s| !s.is_empty())
             {
                 let cid = meta.get("clientId").and_then(Value::as_str).unwrap_or("");
                 let csec = meta.get("clientSecret").and_then(Value::as_str).unwrap_or("");
@@ -381,13 +373,18 @@ pub async fn post_action(
                 .and_then(Value::as_str)
                 .unwrap_or("");
             let Some(connection) = provider_store::get(connection_id).await? else {
-                return Ok(Response::new(Json(json!({ "ok": false, "error": "Connection not found" }))).with_status(404));
+                return Ok(
+                    Response::new(Json(json!({ "ok": false, "error": "Connection not found" }))).with_status(404),
+                );
             };
             // Custom tokenUrl override (used by tests)
             if let Some(custom_token_url) = body.get("tokenUrl").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 let refresh_token = connection.get("refreshToken").and_then(Value::as_str).unwrap_or("");
                 if refresh_token.is_empty() {
-                    return Ok(Response::new(Json(json!({ "ok": false, "error": "Connection has no refresh token" }))).with_status(400));
+                    return Ok(
+                        Response::new(Json(json!({ "ok": false, "error": "Connection has no refresh token" })))
+                            .with_status(400),
+                    );
                 }
                 let cid = body.get("clientId").and_then(Value::as_str).unwrap_or("");
                 let csec = body.get("clientSecret").and_then(Value::as_str).unwrap_or("");
@@ -406,7 +403,10 @@ pub async fn post_action(
                         let p: Value = r.json().await.unwrap_or_else(|_| json!({}));
                         let access = p.get("access_token").and_then(Value::as_str).unwrap_or("");
                         if access.is_empty() {
-                            return Ok(Response::new(Json(json!({ "ok": false, "error": "Provider rejected the refresh" }))).with_status(400));
+                            return Ok(Response::new(Json(
+                                json!({ "ok": false, "error": "Provider rejected the refresh" }),
+                            ))
+                            .with_status(400));
                         }
                         let mut patch = json!({ "accessToken": access });
                         if let Some(m) = patch.as_object_mut() {
@@ -414,22 +414,43 @@ pub async fn post_action(
                                 m.insert("refreshToken".into(), rt.clone());
                             }
                             if let Some(secs) = p.get("expires_in").and_then(Value::as_i64) {
-                                m.insert("expiresAt".into(), json!((chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()));
+                                m.insert(
+                                    "expiresAt".into(),
+                                    json!((chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()),
+                                );
                             }
                         }
-                        let updated = provider_store::update(connection_id, &patch).await?.unwrap_or_else(|| json!({}));
-                        return Ok(Response::new(Json(json!({ "ok": true, "connection": strip_connection_secrets(updated) }))));
+                        let updated = provider_store::update(connection_id, &patch)
+                            .await?
+                            .unwrap_or_else(|| json!({}));
+                        return Ok(Response::new(Json(
+                            json!({ "ok": true, "connection": strip_connection_secrets(updated) }),
+                        )));
                     }
-                    _ => return Ok(Response::new(Json(json!({ "ok": false, "error": "Provider rejected the refresh" }))).with_status(400)),
+                    _ => {
+                        return Ok(Response::new(Json(
+                            json!({ "ok": false, "error": "Provider rejected the refresh" }),
+                        ))
+                        .with_status(400));
+                    }
                 }
             }
             let entry = oauth::registry_entry(&provider);
-            match crate::services::gateway::oauth_refresh::refresh_if_needed(&provider, entry, &connection, true, None).await {
-                Some(updated) => Ok(Response::new(Json(json!({ "ok": true, "connection": strip_connection_secrets(updated) })))),
-                None => Ok(Response::new(Json(json!({ "ok": false, "error": "Token refresh failed" }))).with_status(400)),
+            match crate::services::gateway::oauth_refresh::refresh_if_needed(&provider, entry, &connection, true, None)
+                .await
+            {
+                Some(updated) => Ok(Response::new(Json(
+                    json!({ "ok": true, "connection": strip_connection_secrets(updated) }),
+                ))),
+                None => {
+                    Ok(Response::new(Json(json!({ "ok": false, "error": "Token refresh failed" }))).with_status(400))
+                }
             }
         }
-        "lease-connect" => Ok(Response::new(Json(json!({ "ok": false, "error": "Desktop lease not available on this host" }))).with_status(404)),
+        "lease-connect" => Ok(Response::new(Json(
+            json!({ "ok": false, "error": "Desktop lease not available on this host" }),
+        ))
+        .with_status(404)),
         _ => Ok(Response::new(Json(json!({
             "ok": false,
             "provider": provider,

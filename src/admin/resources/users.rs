@@ -1,6 +1,6 @@
+use halogen::Icon;
 use halogen::form::{Form, FormData, Operation, TextInput};
 use halogen::table::{Table, TextColumn};
-use halogen::Icon;
 use laravel::time::Timestamp;
 
 use crate::admin::Section;
@@ -41,9 +41,7 @@ impl halogen::ResourceHooks for UserResource {
         table.columns((
             TextColumn::new(User::name).searchable(),
             TextColumn::new(User::email).sortable().searchable(),
-            TextColumn::new(User::email_verified_at)
-                .label("Verified")
-                .date_time(),
+            TextColumn::new(User::email_verified_at).label("Verified").date_time(),
             TextColumn::new(User::created_at).date_time(),
         ))
     }

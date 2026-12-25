@@ -7819,8 +7819,13 @@
                 "isFree": true
             },
             {
+                "id": "flint-v1.1-free",
+                "name": "Flint 1.1 Free",
+                "isFree": true
+            },
+            {
                 "id": "hy4-flash-free",
-                "name": "Hy4 flash Free",
+                "name": "Hy4.1 flash Free",
                 "isFree": true
             },
             {
@@ -7831,6 +7836,11 @@
             {
                 "id": "mimo-v2.6-flash-free",
                 "name": "MiMo-V2.6-Flash Free",
+                "isFree": true
+            },
+            {
+                "id": "muse-ember-1.1-free",
+                "name": "Muse Ember 1.1 Free",
                 "isFree": true
             },
             {
@@ -7854,7 +7864,7 @@
             "baseUrl": "https://opencode.ai/inference/systemone/v1",
             "headers": {
                 "x-opencode-client": "cli",
-                "User-Agent": "opencode/latest/2.6.6/cli"
+                "User-Agent": "opencode/latest/2.6.7/cli"
             }
         },
         "modelsFetcher": {
@@ -8677,7 +8687,7 @@
             "baseUrl": "https://opencode.ai/zen/v1/systemone",
             "headers": {
                 "x-opencode-client": "cli",
-                "User-Agent": "opencode/latest/2.6.6/cli"
+                "User-Agent": "opencode/latest/2.6.7/cli"
             }
         },
         "modelsFetcher": {
