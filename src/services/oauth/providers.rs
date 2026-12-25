@@ -128,12 +128,15 @@ pub fn decrypt_xiaomi_callback(private_key_32: &[u8], encrypted_b64: &str) -> Re
 }
 
 fn oauth_str(provider: &str, key: &str) -> Option<String> {
-    registry_entry(provider)
+    let val = registry_entry(provider)
         .and_then(|e| e.get("oauth"))
         .and_then(|o| o.get(key))
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .filter(|s| !s.is_empty())?;
+    if (key.ends_with("Url") || key.ends_with("Endpoint")) && !val.starts_with("https://") {
+        return None;
+    }
+    Some(val.to_string())
 }
 
 fn oauth_scopes(provider: &str, fallback: &str) -> String {

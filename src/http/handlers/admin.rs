@@ -103,7 +103,9 @@ pub async fn auto_backup_test(request: Request) -> laravel::Result<Response> {
     if body.get("action").and_then(Value::as_str) != Some("test") {
         return Ok(Response::new(Json(json!({ "error": "Unsupported action" }))).with_status(400));
     }
-    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    let Some(password) = body.get("password").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return Ok(Response::new(Json(json!({ "error": "Invalid password" }))).with_status(401));
+    };
     if !crate::auth::password_matches(password).await {
         return Ok(Response::new(Json(json!({ "error": "Invalid password" }))).with_status(401));
     }
@@ -335,23 +337,26 @@ pub async fn oauth_action(
 /// `POST /api/settings/password` — change the dashboard password.
 pub async fn password_change(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let current = body
+    let Some(current) = body
         .get("currentPassword")
         .or_else(|| body.get("current"))
         .and_then(Value::as_str)
-        .unwrap_or("");
-    let new_password = body
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(Response::new(Json(json!({ "error": "Current password is incorrect" }))).with_status(400));
+    };
+    let Some(new_password) = body
         .get("newPassword")
         .or_else(|| body.get("password"))
         .and_then(Value::as_str)
-        .unwrap_or("");
-    if !crate::auth::password_matches(current).await {
-        return Ok(Response::new(Json(json!({ "error": "Current password is incorrect" }))).with_status(400));
-    }
-    if new_password.len() < 6 {
+        .filter(|s| s.len() >= 6)
+    else {
         return Ok(
             Response::new(Json(json!({ "error": "New password must be at least 6 characters" }))).with_status(422),
         );
+    };
+    if !crate::auth::password_matches(current).await {
+        return Ok(Response::new(Json(json!({ "error": "Current password is incorrect" }))).with_status(400));
     }
     let hash = match laravel::hash::make(new_password).await {
         Ok(hash) => hash.0,
@@ -580,6 +585,9 @@ async fn oauth_refresh(provider: &str, body: &Value) -> laravel::Result<Response
     let config = oauth_config(provider, body);
     if config.client_id.is_empty() {
         return Ok(Response::new(Json(json!({ "ok": false, "error": "Missing OAuth client id" }))).with_status(400));
+    }
+    if !config.token_url.starts_with("https://") {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": "OAuth token URL must use HTTPS" }))).with_status(400));
     }
     let response = match reqwest::Client::new()
         .post(&config.token_url)

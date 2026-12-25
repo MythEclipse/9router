@@ -132,6 +132,20 @@ export function GenericExampleCard({ providerId, kind }) {
 	const effectiveMaskImage = maskImage.trim() || imageEditDefaults.mask_image || ""
 	const refImagePreviewSrc = toImagePreviewSrc(effectiveRefImage)
 	const maskImagePreviewSrc = toImagePreviewSrc(effectiveMaskImage)
+	const safeRefImageSrc =
+		refImagePreviewSrc &&
+		(refImagePreviewSrc.startsWith("https://") ||
+			refImagePreviewSrc.startsWith("http://") ||
+			/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(refImagePreviewSrc))
+			? refImagePreviewSrc
+			: ""
+	const safeMaskImageSrc =
+		maskImagePreviewSrc &&
+		(maskImagePreviewSrc.startsWith("https://") ||
+			maskImagePreviewSrc.startsWith("http://") ||
+			/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(maskImagePreviewSrc))
+			? maskImagePreviewSrc
+			: ""
 
 	// Build request body with optional extra fields (only non-empty values)
 	const effectiveExtraValues =
@@ -465,9 +479,9 @@ export function GenericExampleCard({ providerId, kind }) {
 									</button>
 								)}
 							</div>
-							{refImagePreviewSrc && (
+							{safeRefImageSrc && (
 								<img
-									src={refImagePreviewSrc}
+									src={safeRefImageSrc}
 									alt="Reference"
 									width={320}
 									height={160}
@@ -506,9 +520,9 @@ export function GenericExampleCard({ providerId, kind }) {
 									</button>
 								)}
 							</div>
-							{maskImagePreviewSrc && (
+							{safeMaskImageSrc && (
 								<img
-									src={maskImagePreviewSrc}
+									src={safeMaskImageSrc}
 									alt="Mask"
 									width={320}
 									height={160}

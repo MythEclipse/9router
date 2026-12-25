@@ -59,11 +59,11 @@ async fn clear_login_failures(ip: &str) {
 
 pub async fn login(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    let password = body.get("password").and_then(Value::as_str).filter(|s| !s.is_empty());
     let api_key = body.get("apiKey").or_else(|| body.get("key")).and_then(Value::as_str);
     let ip = client_ip(&request);
 
-    if !password.is_empty() {
+    if let Some(password) = password {
         if login_blocked(&ip).await {
             return Ok(
                 Response::new(Json(json!({ "error": "Too many login attempts. Try again later." }))).with_status(429),

@@ -87,7 +87,7 @@ fn opencode_identity_session_lifecycle_and_headers() {
 
     let empty = DownstreamHeaders::default();
     let s1 = resolve_session_id("opencode", Some("conn-test-1"), &empty);
-    assert!(is_valid_session_id(&s1), "invalid session id: {s1}");
+    assert!(is_valid_session_id(&s1), "generated session id was invalid");
     let s2 = resolve_session_id("opencode", Some("conn-test-1"), &empty);
     assert_eq!(s1, s2, "session should be stable for same connection");
     assert!(forget_session(&s1));

@@ -232,7 +232,8 @@ fn zed_rsa_and_xiaomi_x25519_roundtrip() {
     let shared = eph_secret.diffie_hellman(&client_pub);
     let key = Sha256::digest(shared.as_bytes());
     let aes = Aes256Gcm::new_from_slice(&key).unwrap();
-    let nonce_bytes = [7u8; 12];
+    let mut nonce_bytes = [0u8; 12];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce_bytes);
     let payload_json = br#"{"uid":"u1","sk":"sk-test-123"}"#;
     let ct = aes
         .encrypt(Nonce::from_slice(&nonce_bytes), payload_json.as_ref())

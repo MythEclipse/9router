@@ -407,6 +407,9 @@ async fn refresh_generic(
         .and_then(Value::as_str)
         .map(str::to_string)
         .or_else(|| oauth_env(provider_id, "TOKEN_URL"))?;
+    if !token_url.starts_with("https://") {
+        return None;
+    }
     let client_id = oauth
         .and_then(|o| o.get("clientId"))
         .and_then(Value::as_str)

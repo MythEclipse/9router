@@ -19,7 +19,7 @@ fn free_port() -> u16 {
 
 fn openssl(args: &[&str]) {
     let status = std::process::Command::new("openssl").args(args).status().unwrap();
-    assert!(status.success(), "openssl failed: {args:?}");
+    assert!(status.success(), "openssl exited with {status}");
 }
 
 fn upstream_cert() -> (String, String) {
