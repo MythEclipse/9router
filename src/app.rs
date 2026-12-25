@@ -36,6 +36,26 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_middleware(|middleware, _| {
             middleware.replace(EncryptCookies::except(["auth_token"]));
+            if let Ok(raw) = std::env::var("TRUSTED_PROXIES")
+                && !raw.trim().is_empty()
+            {
+                let proxies: Vec<&str> = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .collect();
+                if !proxies.is_empty() {
+                    middleware.trust_proxies(proxies);
+                }
+            } else {
+                middleware.trust_proxies([
+                    "127.0.0.1/8",
+                    "::1/128",
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                ]);
+            }
             middleware.trust_hosts([
                 "9router.asepharyana.my.id",
                 "ai.asepharyana.my.id",
