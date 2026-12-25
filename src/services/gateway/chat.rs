@@ -1449,7 +1449,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             if !excluded_pool_ids.contains(pid) {
                                 excluded_pool_ids.push(pid.clone());
                             }
-                            super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
+                            super::proxy::mark_proxy_unhealthy(
+                                &upstream.provider_id,
+                                pid,
+                                std::time::Duration::from_secs(60),
+                            );
                         }
                     }
                 }
@@ -1951,6 +1955,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let cached_tokens = cached_tokens_from_openai(&openai_equivalent);
             let request_id = uuid::Uuid::new_v4().to_string();
             let latency_ms = started.elapsed().as_millis() as i64;
+            if let Some(ref pid) = proxy_pool_id {
+                super::proxy::record_proxy_latency(pid, latency_ms);
+                super::proxy::mark_proxy_healthy(&upstream.provider_id, pid);
+            }
             let proxy_suffix = proxy_label
                 .as_deref()
                 .map(|n| format!(" · proxy={n}"))

@@ -7,6 +7,7 @@ import Select from "./Select.tsx"
 const NONE_PROXY_POOL_VALUE = "__none__"
 const STRATEGIES = [
 	{ value: "none", label: "None (single pool)" },
+	{ value: "lowest-latency", label: "Lowest latency (nearest / fastest ping)" },
 	{ value: "smart", label: "Smart (switch only on limit/error)" },
 	{ value: "round-robin", label: "Round-robin" },
 	{ value: "random", label: "Random" },
@@ -144,11 +145,13 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 					{!canRotate
 						? `Need at least 2 active proxy pools for rotation.`
 						: isRotation
-							? rotateStrategy === "smart"
-								? `Sticks to one of the ${proxyPools.length} active pools and only switches when that pool returns a limit or error — a working proxy is never rotated away. State is in-memory (resets on restart).`
-								: rotateStrategy === "round-robin"
-									? `Rotating through all ${proxyPools.length} active pools in order. State is in-memory (resets on restart).`
-									: `Picking a random pool from ${proxyPools.length} active pools each request.`
+							? rotateStrategy === "lowest-latency"
+								? `Always picks the active pool with the lowest measured ping (falling back to the nearest region when unmeasured).`
+								: rotateStrategy === "smart"
+									? `Sticks to one of the ${proxyPools.length} active pools and only switches when that pool returns a limit/error — a working proxy is never rotated away. State is in-memory (resets on restart).`
+									: rotateStrategy === "round-robin"
+										? `Rotating through all ${proxyPools.length} active pools in order. State is in-memory (resets on restart).`
+										: `Picking a random pool from ${proxyPools.length} active pools each request.`
 							: `Uses the selected pool above. Set to Smart to switch only on limit/error, or Round-robin / Random to rotate on every request.`}
 				</p>
 			</div>

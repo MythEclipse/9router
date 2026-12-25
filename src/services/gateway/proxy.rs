@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -17,11 +16,75 @@ pub const EGRESS_PROBE_FALLBACK_URL: &str = "https://api.ipify.org?format=json";
 const DEFAULT_TEST_TIMEOUT_SECS: u64 = 8;
 const EGRESS_TIMEOUT_SECS: u64 = 6;
 
-static RR_COUNTER: AtomicUsize = AtomicUsize::new(0);
-
 fn smart_pool_map() -> &'static Mutex<HashMap<String, String>> {
     static MAP: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pool_latencies() -> &'static Mutex<HashMap<String, f64>> {
+    static MAP: OnceLock<Mutex<HashMap<String, f64>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn blocked_pools() -> &'static Mutex<HashMap<String, HashMap<String, Instant>>> {
+    static MAP: OnceLock<Mutex<HashMap<String, HashMap<String, Instant>>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn rr_cursors() -> &'static Mutex<HashMap<String, String>> {
+    static MAP: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Record a measured latency sample (ms) for a proxy pool using an EWMA.
+pub fn record_proxy_latency(pool_id: &str, latency_ms: i64) {
+    if pool_id.is_empty() || latency_ms <= 0 {
+        return;
+    }
+    let sample = latency_ms as f64;
+    let mut guard = pool_latencies().lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(pool_id.to_string())
+        .and_modify(|prev| *prev = 0.7 * *prev + 0.3 * sample)
+        .or_insert(sample);
+}
+
+/// Temporarily park a proxy pool for `provider_id` after a limit/error.
+pub fn mark_proxy_unhealthy(provider_id: &str, pool_id: &str, cooldown: Duration) {
+    if provider_id.is_empty() || pool_id.is_empty() {
+        return;
+    }
+    if cooldown.is_zero() {
+        mark_proxy_healthy(provider_id, pool_id);
+        return;
+    }
+    {
+        let mut guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .entry(provider_id.to_string())
+            .or_default()
+            .insert(pool_id.to_string(), Instant::now() + cooldown);
+    }
+    invalidate_smart_pool(provider_id, pool_id);
+}
+
+/// Clear any active cooldown for `pool_id` on `provider_id`.
+pub fn mark_proxy_healthy(provider_id: &str, pool_id: &str) {
+    if provider_id.is_empty() || pool_id.is_empty() {
+        return;
+    }
+    let mut guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = guard.get_mut(provider_id) {
+        m.remove(pool_id);
+    }
+}
+
+/// Test hook: clear in-memory latency, health, sticky, and round-robin proxy state.
+pub fn reset_proxy_routing_state() {
+    smart_pool_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    pool_latencies().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    blocked_pools().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    rr_cursors().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 pub fn invalidate_smart_pool(provider_id: &str, pool_id: &str) {
@@ -29,6 +92,105 @@ pub fn invalidate_smart_pool(provider_id: &str, pool_id: &str) {
     if guard.get(provider_id).map(String::as_str) == Some(pool_id) {
         guard.remove(provider_id);
     }
+}
+
+/// Return the effective measured latency (ms) for a pool: live EWMA first,
+/// falling back to persisted `lastLatencyMs` / `latencyMs`.
+pub fn effective_pool_latency_ms(pool: &Value) -> Option<f64> {
+    if let Some(id) = pool.get("id").and_then(Value::as_str)
+        && let Some(&ewma) = pool_latencies().lock().unwrap_or_else(|e| e.into_inner()).get(id)
+        && ewma.is_finite()
+        && ewma > 0.0
+    {
+        return Some(ewma);
+    }
+    pool.get("lastLatencyMs")
+        .or_else(|| pool.get("latencyMs"))
+        .and_then(|v| v.as_f64().or_else(|| v.as_i64().map(|n| n as f64)))
+        .filter(|v| v.is_finite() && *v > 0.0)
+}
+
+fn tokenize_region_words(text: &str) -> Vec<String> {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Geographic proximity tier relative to Indonesia / SEA (0 = nearest, 3 = far/unknown).
+pub fn region_proximity_rank(pool: &Value) -> u8 {
+    // Explicit region/location/country fields accept 2-letter codes safely.
+    for field in ["region", "location", "country"] {
+        if let Some(raw) = pool.get(field).and_then(Value::as_str) {
+            for tok in tokenize_region_words(raw) {
+                match tok.as_str() {
+                    "id" | "indonesia" | "jakarta" | "jkt" | "sg" | "sgp" | "singapore" | "my" | "malaysia"
+                    | "kuala" | "kul" => return 0,
+                    "th" | "thailand" | "bangkok" | "vn" | "vietnam" | "hanoi" | "hcm" | "ph" | "philippines"
+                    | "manila" | "hk" | "hongkong" | "hong" | "tw" | "taiwan" | "taipei" => return 1,
+                    "jp" | "japan" | "tokyo" | "osaka" | "kr" | "korea" | "seoul" | "in" | "india" | "mumbai"
+                    | "au" | "australia" | "sydney" | "perth" => return 2,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // For name/id/vpnProfile, check word tokens. Skip ambiguous bare `"id"` so `"pool-id-1"` is not Indonesia.
+    let mut best = 3u8;
+    for field in ["name", "id", "vpnProfile"] {
+        if let Some(raw) = pool.get(field).and_then(Value::as_str) {
+            let tokens = tokenize_region_words(raw);
+            let is_id_field = field == "id";
+            for tok in &tokens {
+                let tier = match tok.as_str() {
+                    "indonesia" | "jakarta" | "jkt" | "sg" | "sgp" | "singapore" | "my" | "malaysia" | "kuala"
+                    | "kul" => 0,
+                    "id" if !is_id_field => 0,
+                    "th" | "thailand" | "bangkok" | "vn" | "vietnam" | "hanoi" | "hcm" | "ph" | "philippines"
+                    | "manila" | "hk" | "hongkong" | "hong" | "tw" | "taiwan" | "taipei" => 1,
+                    "jp" | "japan" | "tokyo" | "osaka" | "kr" | "korea" | "seoul" | "in" | "india" | "mumbai"
+                    | "au" | "australia" | "sydney" | "perth" => 2,
+                    _ => 3,
+                };
+                best = best.min(tier);
+            }
+        }
+    }
+    best
+}
+
+/// Rank proxy pools by lowest measured latency first, then nearest region tier,
+/// then `createdAt` and `id` for deterministic tie-breaking.
+pub fn rank_pools_by_latency(pools: &mut [Value]) {
+    pools.sort_by(|a, b| {
+        let la = effective_pool_latency_ms(a);
+        let lb = effective_pool_latency_ms(b);
+        match (la, lb) {
+            (Some(x), Some(y)) => {
+                let ord = x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(_), None) => return std::cmp::Ordering::Less,
+            (None, Some(_)) => return std::cmp::Ordering::Greater,
+            (None, None) => {}
+        }
+        let ra = region_proximity_rank(a);
+        let rb = region_proximity_rank(b);
+        if ra != rb {
+            return ra.cmp(&rb);
+        }
+        let ca = a.get("createdAt").and_then(Value::as_str).unwrap_or("");
+        let cb = b.get("createdAt").and_then(Value::as_str).unwrap_or("");
+        ca.cmp(cb).then_with(|| {
+            let ia = a.get("id").and_then(Value::as_str).unwrap_or("");
+            let ib = b.get("id").and_then(Value::as_str).unwrap_or("");
+            ia.cmp(ib)
+        })
+    });
 }
 
 #[derive(Clone, Debug)]
@@ -225,25 +387,72 @@ pub async fn resolve_proxy_for_request(
             .and_then(Value::as_str)
             .unwrap_or("none");
 
-        if matches!(rotate, "smart" | "round-robin" | "random") {
-            let pools: Vec<Value> = proxy_pools::list()
+        if matches!(
+            rotate,
+            "lowest-latency" | "nearest" | "smart" | "round-robin" | "random"
+        ) {
+            let all_usable: Vec<Value> = proxy_pools::list()
                 .await
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|p| pool_is_usable(p, target_url, excluded_pool_ids))
                 .collect();
-            if !pools.is_empty() {
+
+            if !all_usable.is_empty() {
+                let now = Instant::now();
+                let mut pools: Vec<Value> = {
+                    let mut guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(map) = guard.get_mut(provider_id) {
+                        map.retain(|_, exp| *exp > now);
+                    }
+                    let blocked = guard.get(provider_id);
+                    all_usable
+                        .iter()
+                        .filter(|p| {
+                            let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+                            !blocked.is_some_and(|m| m.contains_key(id))
+                        })
+                        .cloned()
+                        .collect()
+                };
+
+                if pools.is_empty() {
+                    // Every usable pool is cooling down; pick the one whose cooldown ends soonest.
+                    let guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+                    let blocked = guard.get(provider_id);
+                    pools = all_usable;
+                    pools.sort_by_key(|p| {
+                        let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+                        blocked
+                            .and_then(|m| m.get(id).copied())
+                            .unwrap_or_else(|| now + Duration::from_secs(3600))
+                    });
+                } else {
+                    rank_pools_by_latency(&mut pools);
+                }
+
                 let picked = match rotate {
+                    "lowest-latency" | "nearest" => pools[0].clone(),
                     "smart" => {
                         let sticky_id = {
                             let guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
                             guard.get(provider_id).cloned()
                         };
+                        let best = &pools[0];
+                        let best_ms = effective_pool_latency_ms(best);
                         let chosen = sticky_id
                             .as_deref()
                             .and_then(|sid| pools.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(sid)))
+                            .filter(|sticky| {
+                                if let (Some(b), Some(s)) = (best_ms, effective_pool_latency_ms(sticky)) {
+                                    // Switch away from sticky pool if best is significantly faster.
+                                    b + 50.0 >= s * 0.75
+                                } else {
+                                    true
+                                }
+                            })
                             .cloned()
-                            .unwrap_or_else(|| pools[0].clone());
+                            .unwrap_or_else(|| best.clone());
                         if let Some(id) = chosen.get("id").and_then(Value::as_str) {
                             let mut guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
                             guard.insert(provider_id.to_string(), id.to_string());
@@ -251,8 +460,24 @@ pub async fn resolve_proxy_for_request(
                         chosen
                     }
                     "round-robin" => {
-                        let idx = RR_COUNTER.fetch_add(1, Ordering::Relaxed) % pools.len();
-                        pools[idx].clone()
+                        let last_id = rr_cursors()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(provider_id)
+                            .cloned();
+                        let idx = last_id
+                            .as_deref()
+                            .and_then(|lid| pools.iter().position(|p| p.get("id").and_then(Value::as_str) == Some(lid)))
+                            .map(|pos| (pos + 1) % pools.len())
+                            .unwrap_or(0);
+                        let chosen = pools[idx].clone();
+                        if let Some(id) = chosen.get("id").and_then(Value::as_str) {
+                            rr_cursors()
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(provider_id.to_string(), id.to_string());
+                        }
+                        chosen
                     }
                     _ => {
                         let idx = rand::random::<usize>() % pools.len();

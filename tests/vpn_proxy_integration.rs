@@ -239,3 +239,100 @@ async fn fastvpn_pool_binding_rotate_endpoint_and_logs(app: Application) {
         "expected VPN ROTATE console log, got: {logs:?}"
     );
 }
+
+#[test]
+fn region_proximity_and_latency_ranking_prefer_nearest_and_fastest() {
+    use app::services::gateway::proxy::{
+        rank_pools_by_latency, record_proxy_latency, region_proximity_rank, reset_proxy_routing_state,
+    };
+
+    reset_proxy_routing_state();
+
+    assert_eq!(region_proximity_rank(&json!({ "name": "SG-Singapore-01" })), 0);
+    assert_eq!(region_proximity_rank(&json!({ "name": "ID-Jakarta" })), 0);
+    assert_eq!(region_proximity_rank(&json!({ "name": "JP-Tokyo" })), 2);
+    assert_eq!(region_proximity_rank(&json!({ "name": "US-NewYork" })), 3);
+    // Generic "id" inside an id field must NOT be treated as Indonesia.
+    assert_eq!(region_proximity_rank(&json!({ "id": "pool-id-1", "name": "generic" })), 3);
+
+    // Unmeasured pools rank by nearest region first.
+    let mut unmeasured = vec![
+        json!({ "id": "us-1", "name": "US-NewYork" }),
+        json!({ "id": "jp-1", "name": "JP-Tokyo" }),
+        json!({ "id": "sg-1", "name": "SG-Singapore" }),
+    ];
+    rank_pools_by_latency(&mut unmeasured);
+    assert_eq!(unmeasured[0]["id"], json!("sg-1"));
+    assert_eq!(unmeasured[1]["id"], json!("jp-1"));
+    assert_eq!(unmeasured[2]["id"], json!("us-1"));
+
+    // Measured lowest ping wins over slower or unmeasured pools.
+    let mut measured = vec![
+        json!({ "id": "sg-slow", "name": "SG-Singapore", "lastLatencyMs": 220 }),
+        json!({ "id": "jp-fast", "name": "JP-Tokyo", "lastLatencyMs": 45 }),
+        json!({ "id": "my-none", "name": "MY-Kuala" }),
+    ];
+    rank_pools_by_latency(&mut measured);
+    assert_eq!(measured[0]["id"], json!("jp-fast"));
+    assert_eq!(measured[1]["id"], json!("sg-slow"));
+    assert_eq!(measured[2]["id"], json!("my-none"));
+
+    // Live EWMA overrides persisted latency.
+    record_proxy_latency("sg-slow", 20);
+    rank_pools_by_latency(&mut measured);
+    assert_eq!(measured[0]["id"], json!("sg-slow"));
+}
+
+#[laravel::test]
+async fn lowest_latency_strategy_selects_fastest_and_fails_over(_app: Application) {
+    use app::services::gateway::proxy::{
+        mark_proxy_unhealthy, reset_proxy_routing_state, resolve_proxy_for_request,
+    };
+    use app::services::storage::{proxy_pools, settings};
+    use std::time::Duration;
+
+    reset_proxy_routing_state();
+    settings::write(&json!({
+        "providerStrategies": {
+            "openai": { "rotateStrategy": "lowest-latency" }
+        }
+    }))
+    .await
+    .unwrap();
+
+    proxy_pools::create(&json!({
+        "id": "lat-us",
+        "name": "US-West",
+        "proxyUrl": "http://127.0.0.1:18881",
+        "lastLatencyMs": 250,
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    proxy_pools::create(&json!({
+        "id": "lat-sg",
+        "name": "SG-Singapore",
+        "proxyUrl": "http://127.0.0.1:18882",
+        "lastLatencyMs": 35,
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    proxy_pools::create(&json!({
+        "id": "lat-jp",
+        "name": "JP-Tokyo",
+        "proxyUrl": "http://127.0.0.1:18883",
+        "lastLatencyMs": 80,
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+
+    let first = resolve_proxy_for_request("openai", None, None, &[]).await.unwrap();
+    assert_eq!(first.pool_id.as_deref(), Some("lat-sg"));
+
+    // Mark fastest pool unhealthy -> falls back to next lowest latency (lat-jp).
+    mark_proxy_unhealthy("openai", "lat-sg", Duration::from_secs(60));
+    let second = resolve_proxy_for_request("openai", None, None, &[]).await.unwrap();
+    assert_eq!(second.pool_id.as_deref(), Some("lat-jp"));
+}

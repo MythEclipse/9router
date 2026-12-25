@@ -1242,6 +1242,7 @@ export default function ProxyPoolsPage() {
 										) : null}
 										<p className="text-[11px] text-text-muted mt-1">
 											Last tested: {formatDateTime(pool.lastTestedAt)}
+											{typeof pool.lastLatencyMs === "number" ? ` · ${pool.lastLatencyMs}ms` : ""}
 											{pool.egressIp
 												? ` · Egress: ${pool.egressIp}${pool.egressChanged === false ? " (unchanged)" : ""}`
 												: ""}

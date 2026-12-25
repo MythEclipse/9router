@@ -229,8 +229,13 @@ pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Resu
         "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
         "egressIp": outcome.egress_ip,
         "egressChanged": outcome.egress_changed,
+        "lastLatencyMs": outcome.elapsed_ms,
+        "latencyMs": outcome.elapsed_ms,
         "isActive": outcome.ok,
     });
+    if outcome.ok {
+        proxy::record_proxy_latency(&id, outcome.elapsed_ms);
+    }
     let _ = store::update(&id, &patch).await;
 
     let pool_name = pool.get("name").and_then(Value::as_str).unwrap_or(&id);
@@ -294,6 +299,23 @@ pub async fn rotate(Params(id): Params<String>, request: Request) -> laravel::Re
         result.new_ip.as_deref().unwrap_or("-"),
         result.profile.as_deref().unwrap_or("-"),
     ));
+    if result.ok {
+        let mut patch = serde_json::Map::new();
+        if let Some(ref ip) = result.new_ip {
+            patch.insert("egressIp".into(), json!(ip));
+        }
+        if let Some(ref prof) = result.profile {
+            patch.insert("vpnProfile".into(), json!(prof));
+        }
+        if let Some(ms) = result.latency_ms {
+            patch.insert("lastLatencyMs".into(), json!(ms));
+            patch.insert("latencyMs".into(), json!(ms));
+            proxy::record_proxy_latency(&id, ms);
+        }
+        if !patch.is_empty() {
+            let _ = store::update(&id, &Value::Object(patch)).await;
+        }
+    }
     let status = if result.ok { 200 } else { 502 };
     Ok(Response::new(Json(json!({
         "ok": result.ok,
@@ -301,6 +323,7 @@ pub async fn rotate(Params(id): Params<String>, request: Request) -> laravel::Re
         "oldIp": result.old_ip,
         "newIp": result.new_ip,
         "profile": result.profile,
+        "latencyMs": result.latency_ms,
         "error": result.error,
     })))
     .with_status(status))
