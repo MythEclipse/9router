@@ -523,27 +523,59 @@ pub async fn request_detail_show(Params(id): Params<String>) -> laravel::Result<
     }
 }
 
-/// `GET /api/usage/antigravity-tier` — stub tier metadata.
-pub async fn antigravity_tier() -> Json<Value> {
-    Json(json!({ "tier": "standard", "available": false }))
+/// `GET /api/usage/antigravity-tier` — tier metadata from stored Antigravity connections.
+pub async fn antigravity_tier() -> laravel::Result<Json<Value>> {
+    let conns = crate::services::storage::providers::list_by_provider("antigravity").await?;
+    let available = !conns.is_empty();
+    let tier = conns
+        .first()
+        .and_then(|c| c.get("providerSpecificData"))
+        .and_then(|d| d.get("tier"))
+        .and_then(Value::as_str)
+        .unwrap_or("standard");
+    Ok(Json(json!({ "tier": tier, "available": available })))
 }
 
-/// `GET /api/usage/{connectionId}` — recent usage summary for one provider connection.
-pub async fn connection_usage(Params(connection_id): Params<String>) -> laravel::Result<Json<Value>> {
-    let entries: Vec<Value> = usage::recent(1000)
-        .await?
-        .into_iter()
-        .filter(|entry| entry.get("connectionId").and_then(Value::as_str) == Some(connection_id.as_str()))
-        .collect();
-    let refs: Vec<&Value> = entries.iter().collect();
-    Ok(Json(json!({
-        "connectionId": connection_id,
-        "summary": summarize(&refs),
-        "recent": entries.into_iter().take(50).collect::<Vec<_>>(),
-    })))
+/// `GET /api/usage/{connectionId}` — real upstream quota summary for one provider connection.
+pub async fn connection_usage(
+    Params(connection_id): Params<String>,
+    request: laravel::http::Request,
+) -> laravel::Result<laravel::http::Response> {
+    let force = request
+        .uri()
+        .query()
+        .is_some_and(|q| q.split('&').any(|pair| pair == "force=1" || pair == "force=true"));
+    crate::services::quota::fetch_connection_quota(&connection_id, force).await
 }
 
-/// `POST /api/usage/{connectionId}/claude-reset` and `/codex-reset-credits` — ack quota reset.
-pub async fn reset_connection_quota(Params(connection_id): Params<String>) -> Json<Value> {
-    Json(json!({ "ok": true, "connectionId": connection_id }))
+/// `POST /api/usage/{connectionId}/claude-reset` — spend one Claude limit-reset grant.
+pub async fn claude_reset(
+    Params(connection_id): Params<String>,
+    request: laravel::http::Request,
+) -> laravel::Result<laravel::http::Response> {
+    let Some(conn) = crate::services::storage::providers::get(&connection_id).await? else {
+        return Ok(laravel::http::Response::new(Json(json!({ "error": "Connection not found" }))).with_status(404));
+    };
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let grant_id = body.get("grantId").and_then(Value::as_str);
+    let (status, payload) = crate::services::quota::claude::consume_reset_grant(&conn, grant_id).await;
+    Ok(laravel::http::Response::new(Json(payload)).with_status(status))
+}
+
+/// `GET /api/usage/{connectionId}/codex-reset-credits` — read available Codex reset credits.
+pub async fn codex_reset_credits_get(Params(connection_id): Params<String>) -> laravel::Result<laravel::http::Response> {
+    let Some(conn) = crate::services::storage::providers::get(&connection_id).await? else {
+        return Ok(laravel::http::Response::new(Json(json!({ "error": "Connection not found" }))).with_status(404));
+    };
+    let (status, payload) = crate::services::quota::codex::reset_credits(&conn, false).await;
+    Ok(laravel::http::Response::new(Json(payload)).with_status(status))
+}
+
+/// `POST /api/usage/{connectionId}/codex-reset-credits` — redeem a Codex reset credit.
+pub async fn codex_reset_credits_post(Params(connection_id): Params<String>) -> laravel::Result<laravel::http::Response> {
+    let Some(conn) = crate::services::storage::providers::get(&connection_id).await? else {
+        return Ok(laravel::http::Response::new(Json(json!({ "error": "Connection not found" }))).with_status(404));
+    };
+    let (status, payload) = crate::services::quota::codex::reset_credits(&conn, true).await;
+    Ok(laravel::http::Response::new(Json(payload)).with_status(status))
 }

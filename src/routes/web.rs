@@ -5,6 +5,7 @@ use crate::http::handlers::dashboard;
 pub fn routes(route: &mut Router) {
     route.redirect("/", "/dashboard");
     route.inertia("/login", "Login");
+    route.inertia("/callback", "Callback");
 
     route.get("/dashboard", dashboard::endpoint_page);
     route.get("/dashboard/endpoint", dashboard::endpoint_page);
@@ -23,9 +24,6 @@ pub fn routes(route: &mut Router) {
     route.get("/dashboard/cli-tools/{tool_id}", dashboard::cli_tool_detail_page);
 
     route.inertia("/dashboard/audit", "Dashboard/Audit");
-    route.inertia("/dashboard/arena", "Dashboard/Arena");
-    route.inertia("/dashboard/model-editor", "Dashboard/ModelEditor");
-    route.inertia("/dashboard/plugins", "Dashboard/Plugins");
     route.inertia("/dashboard/console-log", "Dashboard/ConsoleLog");
     route.inertia("/dashboard/error-log", "Dashboard/ErrorLog");
     route.inertia("/dashboard/logs", "Dashboard/Logs");
@@ -58,14 +56,12 @@ pub fn routes(route: &mut Router) {
     route.redirect("/cli-tools", "/dashboard/cli-tools");
     route.redirect("/translator", "/dashboard/translator");
     route.redirect("/media-providers", "/dashboard/media-providers/web");
-    route.redirect("/plugins", "/dashboard/plugins");
     route.get("/oauth", dashboard::oauth_page);
     route.get("/notifications", dashboard::notifications_page);
     route.get("/cloud", dashboard::cloud_page);
     route.get("/tunnel", dashboard::tunnel_page);
     route.get("/headroom", dashboard::headroom_page);
     route.redirect("/pxpipe", "/dashboard/pxpipe");
-    route.redirect("/models", "/dashboard/model-editor");
     route.get("/pricing", dashboard::pricing_page);
     route.redirect("/proxy-pools", "/dashboard/proxy-pools");
     route.get("/provider-nodes", dashboard::provider_nodes_page);

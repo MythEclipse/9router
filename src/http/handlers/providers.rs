@@ -54,22 +54,187 @@ pub async fn destroy(Params(id): Params<String>) -> laravel::Result<Response> {
 
 use crate::services::gateway::providers as registry;
 
-/// `GET /api/providers/client` — public provider registry metadata.
-pub async fn client() -> Json<Value> {
-    let items: Vec<Value> = registry::all()
-        .iter()
-        .map(|entry| {
-            json!({
-                "id": registry::id_of(entry),
-                "alias": registry::alias_of(entry),
-                "name": entry.get("name").and_then(Value::as_str).unwrap_or(registry::id_of(entry)),
-                "format": registry::format(entry),
-                "baseUrl": registry::base_url(entry),
-                "models": registry::models(entry).len(),
-            })
+/// `GET /api/providers/client` — usage-eligible connections with whitelist sanitization and paging.
+pub async fn client(request: Request) -> laravel::Result<Json<Value>> {
+    use crate::services::quota;
+    use crate::services::storage::provider_nodes;
+
+    let q: std::collections::HashMap<String, String> = request
+        .uri()
+        .query()
+        .map(|s| {
+            url::form_urlencoded::parse(s.as_bytes())
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let provider_filter = q.get("provider").map(String::as_str).unwrap_or("all");
+    let account_status = q.get("accountStatus").map(String::as_str).unwrap_or("all");
+    let sort = q.get("sort").map(String::as_str).unwrap_or("priority");
+    let page_size = q
+        .get("pageSize")
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(20)
+        .min(500);
+    let page_req = q
+        .get("page")
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(1);
+
+    let all_connections = providers::list().await?;
+    let all_nodes = provider_nodes::list().await?;
+    let node_by_id: std::collections::HashMap<String, Value> = all_nodes
+        .into_iter()
+        .filter_map(|n| {
+            let id = n.get("id").and_then(Value::as_str)?.to_string();
+            Some((id, n))
         })
         .collect();
-    Json(json!({ "providers": items }))
+
+    let safe_fields = [
+        "id",
+        "provider",
+        "authType",
+        "name",
+        "email",
+        "displayName",
+        "priority",
+        "globalPriority",
+        "isActive",
+        "defaultModel",
+        "testStatus",
+        "lastError",
+        "lastErrorAt",
+        "errorCode",
+        "expiresAt",
+        "lastUsedAt",
+        "consecutiveUseCount",
+        "createdAt",
+        "updatedAt",
+    ];
+    let safe_psd = [
+        "baseUrl",
+        "azureEndpoint",
+        "deployment",
+        "apiVersion",
+        "accountId",
+        "region",
+        "projectId",
+        "resourceUrl",
+        "proxyPoolId",
+        "connectionProxyEnabled",
+        "githubLogin",
+        "githubName",
+        "githubEmail",
+        "githubUserId",
+        "username",
+        "firstName",
+        "lastName",
+        "authMethod",
+        "authKind",
+        "profileArn",
+        "nodeName",
+        "quotaEnabled",
+        "quotaPath",
+    ];
+
+    let eligible: Vec<Value> = all_connections
+        .into_iter()
+        .filter(|c| {
+            let prov = c.get("provider").and_then(Value::as_str).unwrap_or("");
+            let auth = c.get("authType").and_then(Value::as_str).unwrap_or("oauth");
+            quota::is_usage_eligible(prov, auth, node_by_id.get(prov))
+        })
+        .collect();
+
+    let mut provider_options: Vec<String> = eligible
+        .iter()
+        .filter_map(|c| c.get("provider").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    provider_options.sort();
+    provider_options.dedup();
+
+    let provider_filtered: Vec<Value> = eligible
+        .iter()
+        .filter(|c| {
+            provider_filter == "all"
+                || c.get("provider").and_then(Value::as_str) == Some(provider_filter)
+        })
+        .cloned()
+        .collect();
+
+    let mut filtered: Vec<Value> = provider_filtered
+        .iter()
+        .filter(|c| {
+            let active = c.get("isActive").and_then(Value::as_bool).unwrap_or(true);
+            match account_status {
+                "active" => active,
+                "inactive" => !active,
+                _ => true,
+            }
+        })
+        .cloned()
+        .collect();
+
+    filtered.sort_by(|a, b| {
+        let pa = a.get("provider").and_then(Value::as_str).unwrap_or("");
+        let pb = b.get("provider").and_then(Value::as_str).unwrap_or("");
+        if sort == "provider" {
+            pa.cmp(pb)
+        } else {
+            let prio_a = a.get("priority").and_then(Value::as_i64).unwrap_or(i64::MAX);
+            let prio_b = b.get("priority").and_then(Value::as_i64).unwrap_or(i64::MAX);
+            prio_a.cmp(&prio_b).then_with(|| pa.cmp(pb))
+        }
+    });
+
+    let total = filtered.len();
+    let total_pages = (total.div_ceil(page_size)).max(1);
+    let page = page_req.clamp(1, total_pages);
+    let offset = (page - 1) * page_size;
+    let slice: Vec<Value> = filtered
+        .into_iter()
+        .skip(offset)
+        .take(page_size)
+        .map(|conn| {
+            let mut out = serde_json::Map::new();
+            for field in safe_fields {
+                if let Some(val) = conn.get(field) {
+                    out.insert(field.to_string(), val.clone());
+                }
+            }
+            if let Some(psd) = conn.get("providerSpecificData").and_then(Value::as_object) {
+                let mut clean_psd = serde_json::Map::new();
+                for field in safe_psd {
+                    if let Some(val) = psd.get(field) {
+                        clean_psd.insert(field.to_string(), val.clone());
+                    }
+                }
+                if !clean_psd.is_empty() {
+                    out.insert("providerSpecificData".into(), Value::Object(clean_psd));
+                }
+            }
+            Value::Object(out)
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "connections": slice,
+        "providerOptions": provider_options,
+        "pagination": {
+            "page": page,
+            "pageSize": page_size,
+            "total": total,
+            "totalPages": total_pages,
+        },
+        "totals": {
+            "eligibleConnections": eligible.len(),
+            "providerFilteredConnections": provider_filtered.len(),
+        },
+    })))
 }
 
 /// `GET /api/providers/suggested-models` — flat list of known model ids.

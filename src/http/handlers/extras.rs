@@ -255,7 +255,7 @@ pub async fn tunnel_stop() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "ok": true, "tunnel": state })))
 }
 
-/// Generic settings-backed config groups (headroom, pxpipe, plugins).
+/// Generic settings-backed config groups (headroom, pxpipe).
 pub async fn config_show_for(group: &str) -> laravel::Result<Json<Value>> {
     if group == "mitm" {
         let status = crate::services::mitm::status().await?;
@@ -296,23 +296,6 @@ pub async fn pxpipe_show() -> laravel::Result<Json<Value>> {
 }
 pub async fn pxpipe_update(request: Request) -> laravel::Result<Json<Value>> {
     config_update_for("pxpipe", request).await
-}
-pub async fn plugins_show() -> laravel::Result<Json<Value>> {
-    let settings = settings::read().await?;
-    Ok(Json(json!({
-        "customPlugins": settings
-            .get("plugins")
-            .and_then(|plugins| plugins.get("customPlugins"))
-            .cloned()
-            .unwrap_or_else(|| json!({}))
-    })))
-}
-pub async fn plugins_update(request: Request) -> laravel::Result<Json<Value>> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let value = merge_setting("plugins", body).await?;
-    Ok(Json(json!({
-        "customPlugins": value.get("customPlugins").cloned().unwrap_or_else(|| json!({}))
-    })))
 }
 
 /// `GET /api/translator/status` — supported client/upstream formats and registry stats.

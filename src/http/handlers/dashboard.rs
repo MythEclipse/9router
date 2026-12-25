@@ -76,7 +76,7 @@ pub async fn oauth_page() -> laravel::Result<Page> {
         .iter()
         .map(|entry| {
             let id = crate::services::gateway::providers::id_of(entry);
-            let mut status = crate::http::handlers::admin::oauth_status_for(id);
+            let mut status = crate::services::oauth::oauth_status_for(id);
             if let Some(map) = status.as_object_mut() {
                 map.insert(
                     "name".into(),

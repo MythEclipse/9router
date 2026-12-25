@@ -226,23 +226,6 @@ pub async fn pricing() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "pricing": models })))
 }
 
-/// `GET /api/model-editor` — stored model editor configuration.
-pub async fn editor_show() -> laravel::Result<Json<Value>> {
-    let settings = settings::read().await?;
-    Ok(Json(settings.get("modelEditor").cloned().unwrap_or_else(|| json!({}))))
-}
-
-/// `PUT /api/model-editor` — persist model editor configuration.
-pub async fn editor_update(request: Request) -> laravel::Result<Json<Value>> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let mut current = settings::read().await?;
-    if let Some(object) = current.as_object_mut() {
-        object.insert("modelEditor".into(), body.clone());
-    }
-    settings::write(&current).await?;
-    Ok(Json(body))
-}
-
 #[laravel::query]
 pub struct AliasDeleteQuery {
     alias: Option<String>,
@@ -331,16 +314,6 @@ pub async fn pricing_destroy() -> laravel::Result<Json<Value>> {
     let mut current = settings::read().await?;
     if let Some(object) = current.as_object_mut() {
         object.insert("customPricing".into(), json!({}));
-    }
-    settings::write(&current).await?;
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// `DELETE /api/model-editor` — reset model editor configuration.
-pub async fn editor_destroy() -> laravel::Result<Json<Value>> {
-    let mut current = settings::read().await?;
-    if let Some(object) = current.as_object_mut() {
-        object.insert("modelEditor".into(), json!({}));
     }
     settings::write(&current).await?;
     Ok(Json(json!({ "ok": true })))

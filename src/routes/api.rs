@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin, auth, changelog, cli_tools, combos, extras, health, keys, models, observability, provider_nodes, providers,
-    proxy_import_jobs, proxy_pools, settings, translator_dumps, usage, v1, v1_compat,
+    admin, auth, changelog, cli_tools, combos, extras, health, keys, models, oauth, observability, provider_nodes,
+    providers, proxy_import_jobs, proxy_pools, settings, translator_dumps, usage, v1, v1_compat,
 };
 use crate::http::middleware::dashboard_auth;
 
@@ -159,9 +159,9 @@ pub fn routes(route: &mut Router) {
             route.get("/usage/request-details/{id}", usage::request_detail_show);
             route.get("/usage/antigravity-tier", usage::antigravity_tier);
             route.get("/usage/{id}", usage::connection_usage);
-            route.post("/usage/{id}/claude-reset", usage::reset_connection_quota);
-            route.get("/usage/{id}/codex-reset-credits", usage::reset_connection_quota);
-            route.post("/usage/{id}/codex-reset-credits", usage::reset_connection_quota);
+            route.post("/usage/{id}/claude-reset", usage::claude_reset);
+            route.get("/usage/{id}/codex-reset-credits", usage::codex_reset_credits_get);
+            route.post("/usage/{id}/codex-reset-credits", usage::codex_reset_credits_post);
             route.get("/metrics", usage::metrics);
             route.get("/models", v1::catalog);
 
@@ -198,10 +198,6 @@ pub fn routes(route: &mut Router) {
             route.get("/pricing", models::pricing);
             route.patch("/pricing", models::pricing_update);
             route.delete("/pricing", models::pricing_destroy);
-            route.get("/model-editor", models::editor_show);
-            route.put("/model-editor", models::editor_update);
-            route.post("/model-editor", models::editor_update);
-            route.delete("/model-editor", models::editor_destroy);
 
             // Settings extras, theme, locale, notifications, shutdown.
             route.get("/settings/history", admin::settings_history);
@@ -229,9 +225,11 @@ pub fn routes(route: &mut Router) {
             route.get("/notifications/alerts", admin::notifications_alerts);
             route.get("/notifications/scan", admin::notifications_scan);
             route.post("/notifications/scan", admin::notifications_scan);
-            route.get("/oauth/{provider}", admin::oauth_status);
-            route.get("/oauth/{provider}/{action}", admin::oauth_action);
-            route.post("/oauth/{provider}/{action}", admin::oauth_action);
+            route.get("/oauth/{provider}", oauth::status);
+            route.get("/oauth/xiaomi-mimo/login/status", oauth::xiaomi_login_status);
+            route.post("/oauth/xiaomi-mimo/login/start", oauth::xiaomi_login_start);
+            route.get("/oauth/{provider}/{action}", oauth::get_action);
+            route.post("/oauth/{provider}/{action}", oauth::post_action);
 
             // CLI tools, cloud, tunnel, generic config groups, translator, media, jobs.
             route.get("/cli-tools", extras::cli_tools_index);
@@ -279,9 +277,6 @@ pub fn routes(route: &mut Router) {
             route.post("/headroom", extras::headroom_update);
             route.get("/pxpipe", extras::pxpipe_show);
             route.post("/pxpipe", extras::pxpipe_update);
-            route.get("/plugins", extras::plugins_show);
-            route.post("/plugins", extras::plugins_update);
-            route.put("/plugins", extras::plugins_update);
             route.get("/config/tray", crate::http::handlers::tray::show);
             route.post("/config/tray/install", crate::http::handlers::tray::install);
             route.post("/config/tray/uninstall", crate::http::handlers::tray::uninstall);

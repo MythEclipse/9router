@@ -9,6 +9,7 @@ pub mod health;
 pub mod keys;
 pub mod mitm;
 pub mod models;
+pub mod oauth;
 pub mod observability;
 pub mod provider_nodes;
 pub mod providers;

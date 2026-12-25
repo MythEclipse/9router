@@ -1,0 +1,242 @@
+//! Quota Tracker service: reads per-connection usage/quota from upstream
+//! provider APIs with TTL caching, proactive OAuth refresh, and 401 retry.
+
+pub mod claude;
+pub mod codex;
+pub mod github;
+pub mod google;
+pub mod kiro;
+pub mod providers_ext;
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+use crate::services::gateway::{oauth_refresh, providers as registry};
+use crate::services::storage::{provider_nodes, providers as provider_store};
+
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(60);
+const CLAUDE_CACHE_TTL: Duration = Duration::from_secs(300);
+
+struct CacheEntry {
+    payload: Value,
+    expires_at: Instant,
+}
+
+fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn get_cached(connection_id: &str) -> Option<Value> {
+    let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.get(connection_id)?;
+    if entry.expires_at > Instant::now() {
+        Some(entry.payload.clone())
+    } else {
+        None
+    }
+}
+
+fn set_cached(connection_id: &str, provider: &str, payload: &Value) {
+    if payload.get("quotas").is_none() {
+        return;
+    }
+    let ttl = if provider == "claude" {
+        CLAUDE_CACHE_TTL
+    } else {
+        DEFAULT_CACHE_TTL
+    };
+    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.insert(
+        connection_id.to_string(),
+        CacheEntry {
+            payload: payload.clone(),
+            expires_at: Instant::now() + ttl,
+        },
+    );
+}
+
+/// Normalize ISO strings, unix seconds, and unix milliseconds into RFC3339 strings.
+pub fn parse_reset_time(val: &Value) -> Option<String> {
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+            return Some(dt.with_timezone(&chrono::Utc).to_rfc3339());
+        }
+        if let Ok(num) = trimmed.parse::<i64>() {
+            let ms = if num > 100_000_000_000 { num } else { num * 1000 };
+            return chrono::DateTime::from_timestamp_millis(ms).map(|dt| dt.to_rfc3339());
+        }
+        return Some(trimmed.to_string());
+    }
+    if let Some(num) = val.as_i64() {
+        if num <= 0 {
+            return None;
+        }
+        let ms = if num > 100_000_000_000 { num } else { num * 1000 };
+        return chrono::DateTime::from_timestamp_millis(ms).map(|dt| dt.to_rfc3339());
+    }
+    None
+}
+
+pub fn is_compatible_provider(provider: &str) -> bool {
+    provider.starts_with("openai-compatible-") || provider.starts_with("anthropic-compatible-")
+}
+
+/// Eligibility check matching `domain/client-listing.ts::isUsageEligible`.
+pub fn is_usage_eligible(provider: &str, auth_type: &str, node: Option<&Value>) -> bool {
+    if is_compatible_provider(provider) {
+        return node
+            .and_then(|n| n.get("quotaEnabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    }
+    let Some(entry) = registry::find(provider) else {
+        return false;
+    };
+    let supports_usage = entry
+        .get("features")
+        .and_then(|f| f.get("usage"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let supports_apikey = entry
+        .get("features")
+        .and_then(|f| f.get("usageApikey"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    supports_usage && (auth_type == "oauth" || supports_apikey)
+}
+
+pub fn build_client(proxy: Option<&str>) -> reqwest::Client {
+    let builder = reqwest::Client::builder().timeout(Duration::from_secs(12));
+    match proxy.and_then(|url| reqwest::Proxy::all(url).ok()) {
+        Some(p) => builder.proxy(p).build().unwrap_or_default(),
+        None => builder.build().unwrap_or_default(),
+    }
+}
+
+async fn dispatch_fetch(
+    provider: &str,
+    connection: &Value,
+    node: Option<&Value>,
+    client: &reqwest::Client,
+) -> Result<(u16, Value), String> {
+    if is_compatible_provider(provider) {
+        return providers_ext::fetch_custom_credits(client, connection, node).await;
+    }
+    match provider {
+        "claude" => claude::fetch(client, connection).await,
+        "codex" => codex::fetch(client, connection).await,
+        "antigravity" => google::fetch_antigravity(client, connection).await,
+        "gemini" | "gemini-cli" => google::fetch_gemini(client, connection).await,
+        "github" => github::fetch(client, connection).await,
+        "kiro" => kiro::fetch(client, connection).await,
+        "deepseek" => providers_ext::fetch_deepseek(client, connection).await,
+        "codebuddy-cn" | "codebuddy-intl" => providers_ext::fetch_codebuddy(client, provider, connection).await,
+        "kimi" => providers_ext::fetch_kimi(client, connection).await,
+        "qoder" | "qoder-cn" => providers_ext::fetch_qoder(client, provider, connection).await,
+        "cursor" => providers_ext::fetch_cursor(client, connection).await,
+        "glm" | "glm-cn" => providers_ext::fetch_glm(client, provider, connection).await,
+        "minimax" | "minimax-cn" | "minimax-code" | "minimax-code-global" => {
+            providers_ext::fetch_minimax(client, provider, connection).await
+        }
+        "grok-cli" => providers_ext::fetch_grok_cli(client, connection).await,
+        "ollama" => providers_ext::fetch_ollama(client, connection).await,
+        "clinepass" => providers_ext::fetch_clinepass(client, connection).await,
+        "zed" => providers_ext::fetch_zed(client, connection).await,
+        "vercel-ai-gateway" => providers_ext::fetch_vercel(client, connection).await,
+        "groq" => providers_ext::fetch_groq(client, connection).await,
+        _ => Ok((
+            200,
+            json!({ "message": format!("Usage API not implemented for {provider}") }),
+        )),
+    }
+}
+
+/// Fetch live quota data for a stored provider connection.
+pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel::Result<Response> {
+    let Some(mut connection) = provider_store::get(connection_id).await? else {
+        return Ok(Response::new(Json(json!({ "error": "Connection not found" }))).with_status(404));
+    };
+
+    let provider = connection
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let auth_type = connection
+        .get("authType")
+        .and_then(Value::as_str)
+        .unwrap_or("oauth")
+        .to_string();
+
+    let node = if is_compatible_provider(&provider) {
+        provider_nodes::list()
+            .await?
+            .into_iter()
+            .find(|n| n.get("id").and_then(Value::as_str) == Some(provider.as_str()))
+    } else {
+        None
+    };
+
+    if !is_usage_eligible(&provider, &auth_type, node.as_ref()) {
+        return Ok(Response::new(Json(
+            json!({ "message": "Usage not available for this provider" }),
+        )));
+    }
+
+    if !force && let Some(cached) = get_cached(connection_id) {
+        return Ok(Response::new(Json(cached)));
+    }
+
+    let proxy: Option<String> = connection
+        .get("providerSpecificData")
+        .and_then(|d| d.get("connectionProxyUrl"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let entry = registry::find(&provider);
+    if auth_type == "oauth"
+        && let Some(refreshed) =
+            oauth_refresh::refresh_if_needed(&provider, entry, &connection, false, proxy.as_deref()).await
+    {
+        connection = refreshed;
+    }
+
+    let client = build_client(proxy.as_deref());
+    let (mut status, mut payload) = match dispatch_fetch(&provider, &connection, node.as_ref(), &client).await {
+        Ok(res) => res,
+        Err(err) => {
+            return Ok(Response::new(Json(json!({ "message": err }))).with_status(200));
+        }
+    };
+
+    // Retry once after force-refresh if upstream returned 401 for an OAuth connection with a refresh token.
+    if status == 401
+        && auth_type == "oauth"
+        && connection
+            .get("refreshToken")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+        && let Some(refreshed) =
+            oauth_refresh::refresh_if_needed(&provider, entry, &connection, true, proxy.as_deref()).await
+        && let Ok(retry_res) = dispatch_fetch(&provider, &refreshed, node.as_ref(), &client).await
+    {
+        status = retry_res.0;
+        payload = retry_res.1;
+    }
+
+    if status == 200 {
+        set_cached(connection_id, &provider, &payload);
+    }
+
+    Ok(Response::new(Json(payload)).with_status(status))
+}

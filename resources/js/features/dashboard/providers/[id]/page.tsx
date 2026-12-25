@@ -45,7 +45,6 @@ import {
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon"
 import { getCustomLogo } from "@/shared/utils/providerLogo"
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher"
-import { buildStudioTargetIndex } from "@/shared/utils/studioModelVisibility"
 import { useTaskStore } from "@/store/taskStore"
 import Icon from "@/shared/components/Icon"
 import AddApiKeyModal from "./AddApiKeyModal.tsx"
@@ -120,7 +119,6 @@ export default function ProviderDetailPage() {
 	const [selectedConnection, setSelectedConnection] = useState(null)
 	const [modelAliases, setModelAliases] = useState<Record<string, string>>({})
 	const [customModels, setCustomModels] = useState([])
-	const [studioModels, setStudioModels] = useState([])
 	const [headerImgError, setHeaderImgError] = useState(false)
 	const [modelTestResults, setModelTestResults] = useState({})
 	const [modelsTestError, setModelsTestError] = useState("")
@@ -268,8 +266,6 @@ export default function ProviderDetailPage() {
 			models.find((m) => m.id === modelId)?.thinking_levels,
 		)
 	const providerStorageAlias = isCompatible ? providerId : providerAlias
-	// Studio names replace the model they point at: those models leave the list below.
-	const studioTargetIndex = buildStudioTargetIndex(studioModels)
 	// Union of levels across this provider's reasoning models - drives the level picker options.
 	// Include custom models too (e.g. manually added gpt-5.6-sol → max).
 	const providerThinkingLevels = deriveThinkingLevels(
@@ -377,16 +373,6 @@ export default function ProviderDetailPage() {
 			}
 		} catch (error) {
 			console.log("Error fetching custom models:", error)
-		}
-	}, [])
-
-	const fetchStudioModels = useCallback(async () => {
-		try {
-			const res = await fetch("/api/model-editor", { cache: "no-store" })
-			const data = await res.json()
-			if (res.ok) setStudioModels(data.models || [])
-		} catch (error) {
-			console.log("Error fetching model studio models:", error)
 		}
 	}, [])
 
@@ -579,10 +565,9 @@ export default function ProviderDetailPage() {
 			fetchConnections()
 			fetchAliases()
 			fetchCustomModels()
-			fetchStudioModels()
 			fetchDisabledModels()
 		})
-	}, [fetchConnections, fetchAliases, fetchCustomModels, fetchDisabledModels, fetchStudioModels])
+	}, [fetchConnections, fetchAliases, fetchCustomModels, fetchDisabledModels])
 
 	// Live per-connection catalogs (cursor, zed): the static registry carries
 	// no usable list, so resolve from the active connection. Fires only when
@@ -1427,7 +1412,7 @@ export default function ProviderDetailPage() {
 			providerAlias: providerStorageAlias,
 			builtInModels: [],
 			type: "llm",
-		}).filter((row) => !studioTargetIndex.isStudioTarget(providerStorageAlias, row.id))
+		})
 		return (
 			<div className="flex flex-wrap gap-3">
 				{/* Custom models first */}

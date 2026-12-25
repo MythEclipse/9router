@@ -16,6 +16,12 @@ declare module '@/shared/components/ThemeProvider' {
     export function ThemeProvider(props: { children: ReactNode }): ReactNode;
 }
 
+declare module '@/shared/components/Icon' {
+    import type { ComponentType } from 'react';
+    const Icon: ComponentType<{ name: string; size?: number; className?: string }>;
+    export default Icon;
+}
+
 declare module '@/features/login/LoginView' {
     import type { ComponentType } from 'react';
     const LoginView: ComponentType;

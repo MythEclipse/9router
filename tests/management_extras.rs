@@ -59,13 +59,6 @@ async fn models_alias_custom_disabled_and_editor(app: Application) {
         .await
         .assert_ok()
         .assert_json_path("ok", json!(true));
-
-    app.put("/api/model-editor")
-        .with_cookies_from(&session)
-        .json(json!({ "providers": ["openai"] }))
-        .await
-        .assert_ok()
-        .assert_json_path("providers.0", json!("openai"));
 }
 
 #[laravel::test]
@@ -237,17 +230,6 @@ async fn auto_backup_test_requires_password_and_reports_missing_delivery_config(
 
     app.tick("auto-backup").await.unwrap();
 
-    app.put("/api/plugins")
-        .with_cookies_from(&session)
-        .json(json!({ "customPlugins": { "adaptiveThinking": { "enabled": true, "models": ["openai/gpt-4o"] } } }))
-        .await
-        .assert_ok();
-    app.get("/api/plugins")
-        .with_cookies_from(&session)
-        .await
-        .assert_ok()
-        .assert_json_path("customPlugins.adaptiveThinking.enabled", json!(true));
-
     app.get("/api/translator/load?file=../../Cargo.toml")
         .with_cookies_from(&session)
         .await
@@ -396,7 +378,7 @@ async fn provider_extras_and_proxy_bulk(app: Application) {
         .with_cookies_from(&session)
         .await
         .assert_ok()
-        .assert_json_path("providers.0.id", json!("agnes"));
+        .assert_json_path("pagination.page", json!(1));
     app.get("/api/providers/suggested-models")
         .with_cookies_from(&session)
         .await
@@ -506,7 +488,6 @@ async fn extras_cli_tools_tunnel_memory_translator_and_queue(app: Application) {
         .await
         .assert_ok()
         .assert_json_path("value.enabled", json!(true));
-    app.get("/api/plugins").with_cookies_from(&session).await.assert_ok();
 
     app.get("/api/translator/status")
         .with_cookies_from(&session)

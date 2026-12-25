@@ -9,7 +9,7 @@ void createInertiaApp({
         color: '#E56A4A',
     },
     layout: (name) => {
-        if (name === 'Login') return AuthShellLayout;
+        if (name === 'Login' || name === 'Callback') return AuthShellLayout;
         if (name.startsWith('Dashboard/')) return DashboardShellLayout;
         return undefined;
     },

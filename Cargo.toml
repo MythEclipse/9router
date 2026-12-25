@@ -39,6 +39,11 @@ axum = "0.8"
 tokio-rustls = "0.26"
 base64 = "0.22"
 http = "1"
+url = "2"
+rand = "0.8"
+aes-gcm = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rsa = { version = "0.9", features = ["sha2"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

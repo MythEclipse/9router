@@ -22,8 +22,6 @@ export default function ModelLeaderboardTab({ period }) {
 				hint="The leaderboard ranks models by request volume once your first request lands."
 				actionHref="/dashboard/endpoint"
 				actionLabel="Get an API key"
-				secondaryHref="/dashboard/arena"
-				secondaryLabel="Send a test request"
 			/>
 		)
 	}

@@ -1,7 +1,5 @@
 import { CapacityBadges, ModelTierBadge } from "@/shared/components"
-import PluginMark from "@/shared/components/PluginMark"
 import Icon from "@/shared/components/Icon"
-import { useModelPluginMarks } from "./useModelPluginMarks.tsx"
 
 interface ModelRowProps {
 	model: {
@@ -49,8 +47,6 @@ export default function ModelRow({
 				? "border-red-500/40"
 				: "border-border"
 
-	const pluginMarks = useModelPluginMarks(model.id)
-
 	const iconColor = testStatus === "ok" ? "#22c55e" : testStatus === "error" ? "#ef4444" : undefined
 
 	return (
@@ -75,15 +71,6 @@ export default function ModelRow({
 							</span>
 						)}
 						<ModelTierBadge model={model} providerId={fullModel?.split("/")?.[0] || ""} isFree={isFree} />
-						{pluginMarks?.map((key) => (
-							<PluginMark
-								key={key}
-								name={key}
-								size={12}
-								strokeWidth={2.4}
-								className="shrink-0 text-text-muted/70 align-middle"
-							/>
-						))}
 						<CapacityBadges caps={caps} colorOverride="text-text-muted/70" size={12} />
 					</span>
 				</div>

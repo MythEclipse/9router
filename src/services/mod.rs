@@ -5,5 +5,7 @@ pub mod gateway;
 pub mod mitm;
 pub mod mitm_proxy;
 pub mod netlify_relay;
+pub mod oauth;
+pub mod quota;
 pub mod storage;
 pub mod tray;

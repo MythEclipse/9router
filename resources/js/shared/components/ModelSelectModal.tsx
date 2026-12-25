@@ -25,7 +25,6 @@ import {
 	liveModelCaps,
 	NO_AUTH_PROVIDER_IDS,
 } from "@/shared/utils/selectableModels"
-import { buildStudioTargetIndex } from "@/shared/utils/studioModelVisibility"
 import CapacityBadges from "./CapacityBadges.tsx"
 import Modal, { type ModalSize } from "./Modal.tsx"
 import ModelTierBadge from "./ModelTierBadge.tsx"
@@ -432,15 +431,7 @@ export default function ModelSelectModal({
 	}, [isOpen])
 
 	const fetchStudioModels = async () => {
-		try {
-			const res = await fetch("/api/model-editor")
-			if (!res.ok) throw new Error(`Failed to fetch studio models: ${res.status}`)
-			const data = await res.json()
-			setStudioModels(data.models || [])
-		} catch (error) {
-			console.error("Error fetching model studio models:", error)
-			setStudioModels([])
-		}
+		setStudioModels([])
 	}
 
 	useEffect(() => {
@@ -908,44 +899,7 @@ export default function ModelSelectModal({
 			}
 		})
 
-		// Models a studio name stands in for stay out of the picker: the studio name
-		// is the one clients should use. The model editor opts out with showStudioTargets.
-		if (!showStudioTargets) {
-			const studioTargets = buildStudioTargetIndex(studioModels)
-			Object.entries(groups).forEach(([providerId, group]) => {
-				const isCustom =
-					isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId)
-				group.models = group.models.filter(
-					(m) => !studioTargets.isStudioTarget([providerId, group.alias], m.id),
-				)
-				if (group.models.length === 0) {
-					if (isCustom) {
-						// Keep custom provider visible by including its mapped studio models or a fallback entry
-						const relatedStudio = studioModels
-							.filter((sm) => sm.provider === providerId || sm.provider === group.alias)
-							.map((sm) => ({
-								id: sm.callName,
-								name: sm.displayName || sm.callName,
-								value: sm.callName,
-								isCustom: true,
-							}))
-						group.models =
-							relatedStudio.length > 0
-								? relatedStudio
-								: [
-										{
-											id: `__placeholder__${providerId}`,
-											name: `${group.alias || "node"}/model-id`,
-											value: `${group.alias || "node"}/model-id`,
-											isPlaceholder: true,
-										},
-									]
-					} else {
-						delete groups[providerId]
-					}
-				}
-			})
-		}
+		// Studio models removed with FEATURE+.
 		return groups
 	}, [
 		filteredActiveProviders,

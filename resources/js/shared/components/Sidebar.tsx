@@ -31,13 +31,6 @@ const navItems = [
 	{ href: "/dashboard/audit", label: "Audit Log", icon: "history" },
 ]
 
-// Custom features added by this fork - open-ended, new tools land here too.
-const workshopItems = [
-	{ href: "/dashboard/arena", label: "Compare Models", icon: "swords" },
-	{ href: "/dashboard/model-editor", label: "Custom Models", icon: "auto_awesome" },
-	{ href: "/dashboard/plugins", label: "Custom Plugins", icon: "widgets" },
-]
-
 // Security Log and Inbox Error live in the bell, not the menu - they are
 // conditions to review, not places you visit to work.
 const debugItems = [
@@ -161,16 +154,6 @@ export default function Sidebar({ onClose }: SidebarProps) {
 		return false
 	})
 
-	const filteredWorkshopItems = workshopItems.filter((item) => {
-		if (!sessionReady) return false
-		if (!isApiKeyUser) return true
-		if (item.href === "/dashboard/model-editor" || item.href === "/dashboard/arena") {
-			return permissions.manageModels
-		}
-		if (item.href === "/dashboard/plugins") return permissions.managePlugins
-		return false
-	})
-
 	const filteredDebugItems = debugItems.filter((_item) => {
 		if (!sessionReady) return false
 		if (!isApiKeyUser) return true
@@ -240,25 +223,6 @@ export default function Sidebar({ onClose }: SidebarProps) {
 						onClick={onClose}
 					/>
 				))}
-
-				{/* FEATURE+ section - custom tools added by this fork */}
-				{filteredWorkshopItems.length > 0 && (
-					<div className="pt-3 mt-2 space-y-0.5">
-						<p className="px-4 text-xs font-semibold text-text-muted/60 uppercase tracking-wider mb-2">
-							FEATURE+
-						</p>
-						{filteredWorkshopItems.map((item) => (
-							<NavLink
-								key={item.href}
-								href={item.href}
-								icon={item.icon}
-								label={item.label}
-								active={isActive(item.href)}
-								onClick={onClose}
-							/>
-						))}
-					</div>
-				)}
 
 				{/* System section - an API key session sees only the parts it may use */}
 				{(!isApiKeyUser ||
