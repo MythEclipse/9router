@@ -1,7 +1,73 @@
 use laravel::testing::prelude::*;
 
+async fn login(app: &Application) -> laravel::testing::TestResponse {
+    let response = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
+    response.assert_ok();
+    response
+}
+
+#[laravel::test]
+async fn unauthorized_dashboard_pages_redirect_to_login(app: Application) {
+    let protected_paths = [
+        "/dashboard",
+        "/dashboard/endpoint",
+        "/dashboard/providers",
+        "/dashboard/providers/openai",
+        "/dashboard/cli-tools/claude",
+        "/security",
+        "/access-events",
+        "/oauth",
+        "/tray",
+        "/backup",
+        "/notifications",
+        "/settings/history",
+    ];
+    for path in protected_paths {
+        app.get(path).await.assert_redirect_to("/login");
+    }
+
+    let login_res = app.get("/login").await;
+    login_res.assert_ok();
+    let login_html = login_res.text();
+    let version = login_html
+        .split(r#"type="application/json">"#)
+        .nth(1)
+        .and_then(|s| s.split("</script>").next())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|page| page.get("version").and_then(serde_json::Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+
+    app.get("/dashboard/usage")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", version)
+        .await
+        .assert_redirect_to("/login");
+
+    app.get("/callback").await.assert_ok();
+}
+
+#[laravel::test]
+async fn dashboard_pages_allow_access_when_require_login_disabled(app: Application) {
+    let session = login(&app).await;
+    app.post("/api/settings/require-login")
+        .with_cookies_from(&session)
+        .json(json!({ "requireLogin": false }))
+        .await
+        .assert_ok()
+        .assert_json_path("requireLogin", json!(false));
+
+    app.get("/dashboard").await.assert_ok();
+    app.get("/security").await.assert_ok();
+    app.get("/api/settings").await.assert_ok();
+    app.get("/api/auth/status")
+        .await
+        .assert_ok()
+        .assert_json_path("requireLogin", json!(false));
+}
+
 #[laravel::test]
 async fn dashboard_inertia_pages_render(app: Application) {
+    let session = login(&app).await;
     let static_pages = [
         ("/dashboard/endpoint", "Dashboard/Endpoint"),
         ("/dashboard/providers", "Dashboard/Providers"),
@@ -26,10 +92,16 @@ async fn dashboard_inertia_pages_render(app: Application) {
         ("/dashboard/basic-chat", "Dashboard/BasicChat"),
     ];
     for (path, component) in static_pages {
-        app.get(path).await.assert_ok().assert_inertia().component(component);
+        app.get(path)
+            .with_cookies_from(&session)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .component(component);
     }
 
     app.get("/dashboard/providers/openai")
+        .with_cookies_from(&session)
         .await
         .assert_ok()
         .assert_inertia()
@@ -38,6 +110,7 @@ async fn dashboard_inertia_pages_render(app: Application) {
         .has("params");
 
     app.get("/dashboard/cli-tools/claude")
+        .with_cookies_from(&session)
         .await
         .assert_ok()
         .assert_inertia()
@@ -47,6 +120,7 @@ async fn dashboard_inertia_pages_render(app: Application) {
         .has("params");
 
     app.get("/dashboard/media-providers/combo/demo")
+        .with_cookies_from(&session)
         .await
         .assert_ok()
         .assert_inertia()
@@ -55,6 +129,7 @@ async fn dashboard_inertia_pages_render(app: Application) {
         .has("params");
 
     app.get("/dashboard/media-providers/image")
+        .with_cookies_from(&session)
         .await
         .assert_ok()
         .assert_inertia()
@@ -63,6 +138,7 @@ async fn dashboard_inertia_pages_render(app: Application) {
         .has("params");
 
     app.get("/dashboard/media-providers/image/openai")
+        .with_cookies_from(&session)
         .await
         .assert_ok()
         .assert_inertia()
@@ -96,6 +172,7 @@ async fn dashboard_resource_pages_render(app: Application) {
         app.get(path).await.assert_redirect_to(destination);
     }
 
+    let session = login(&app).await;
     let paths = [
         "/notifications",
         "/cloud",
@@ -110,11 +187,27 @@ async fn dashboard_resource_pages_render(app: Application) {
         "/tags",
     ];
     for path in paths {
-        let response = app.get(path).await;
+        let response = app.get(path).with_cookies_from(&session).await;
         response.assert_ok().assert_see("Resource");
     }
-    app.get("/security").await.assert_ok().assert_see("Security");
-    app.get("/tray").await.assert_ok().assert_see("Tray");
-    app.get("/oauth").await.assert_ok().assert_see("OAuth");
-    app.get("/access-events").await.assert_ok().assert_see("AccessEvents");
+    app.get("/security")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_see("Security");
+    app.get("/tray")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_see("Tray");
+    app.get("/oauth")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_see("OAuth");
+    app.get("/access-events")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_see("AccessEvents");
 }

@@ -1,3 +1,4 @@
+use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
 use laravel::prelude::*;
 use laravel::{Application, inertia, model};
@@ -31,6 +32,7 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            middleware.replace(EncryptCookies::except(["auth_token"]));
             middleware.trust_hosts([
                 "9router.asepharyana.my.id",
                 "ai.asepharyana.my.id",

@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { RuntimeI18nProvider } from '@/i18n/RuntimeI18nProvider';
+import { verifySessionOrRedirect } from '@/lib/authRedirect';
 import { DashboardLayout } from '@/shared/components';
 import { ThemeProvider } from '@/shared/components/ThemeProvider';
 
@@ -8,16 +9,25 @@ export default function AppLayout({ title, children }: { title: string; children
     const [checked, setChecked] = useState(false);
 
     useEffect(() => {
-        fetch('/api/auth/status')
-            .then((response) => response.json())
-            .then((status) => {
-                if (!status.authenticated && status.requireLogin) {
-                    window.location.href = '/login';
-                    return;
-                }
+        let active = true;
+
+        void verifySessionOrRedirect().then((allowed) => {
+            if (active && allowed) {
                 setChecked(true);
-            })
-            .catch(() => setChecked(true));
+            }
+        });
+
+        const handlePageShow = (event: PageTransitionEvent) => {
+            if (event.persisted) {
+                void verifySessionOrRedirect();
+            }
+        };
+
+        window.addEventListener('pageshow', handlePageShow);
+        return () => {
+            active = false;
+            window.removeEventListener('pageshow', handlePageShow);
+        };
     }, []);
 
     if (!checked) {

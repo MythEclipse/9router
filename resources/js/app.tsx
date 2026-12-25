@@ -3,6 +3,10 @@ import { createInertiaApp, router } from '@inertiajs/react';
 import AuthShellLayout from './layouts/AuthShellLayout';
 import DashboardShellLayout from './layouts/DashboardShellLayout';
 
+import { installFetchAuthInterceptor } from './lib/authRedirect';
+
+installFetchAuthInterceptor();
+
 void createInertiaApp({
     serverHead: true,
     progress: {

@@ -113,6 +113,7 @@ pub async fn status(request: Request) -> Json<Value> {
         "manageMediaProviders": true,
         "viewUsage": true,
     });
+    let require_login = auth::login_required().await;
     match auth::session_from_cookie_header(request.header("cookie")) {
         Some(claims) => Json(json!({
             "authenticated": true,
@@ -121,7 +122,7 @@ pub async fn status(request: Request) -> Json<Value> {
             "keyId": claims.get("keyId"),
             "userId": claims.get("userId").and_then(Value::as_str).unwrap_or("dashboard"),
             "permissions": full_permissions,
-            "requireLogin": auth::dashboard_enabled(),
+            "requireLogin": require_login,
         })),
         None => Json(json!({
             "authenticated": false,
@@ -129,7 +130,7 @@ pub async fn status(request: Request) -> Json<Value> {
             "role": null,
             "keyId": null,
             "permissions": full_permissions,
-            "requireLogin": auth::dashboard_enabled(),
+            "requireLogin": require_login,
         })),
     }
 }

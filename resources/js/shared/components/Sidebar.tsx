@@ -1,4 +1,5 @@
 import { Link } from "@inertiajs/react"
+import { redirectToLogin } from "@/lib/authRedirect"
 import { usePathname } from "@/lib/navigation"
 import { useEffect, useState } from "react"
 import { APP_CONFIG } from "@/shared/constants/config"
@@ -118,10 +119,15 @@ export default function Sidebar({ onClose }: SidebarProps) {
 
 	useEffect(() => {
 		let cancelled = false
-		fetch("/api/auth/status")
+		fetch("/api/auth/status", { cache: "no-store" })
 			.then((res) => (res.ok ? res.json() : null))
 			.then((data) => {
-				if (!cancelled && data) setSession(data)
+				if (cancelled || !data) return
+				if (data.authenticated === false && data.requireLogin !== false) {
+					redirectToLogin("/login")
+					return
+				}
+				setSession(data)
 			})
 			.catch(() => {})
 		return () => {

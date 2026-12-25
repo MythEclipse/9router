@@ -21,12 +21,19 @@ async fn health_and_version_are_public(app: Application) {
 
 #[laravel::test]
 async fn dashboard_routes_require_a_session(app: Application) {
-    app.get("/api/settings").await.assert_unauthorized();
-    app.get("/api/keys").await.assert_unauthorized();
+    app.get("/api/settings")
+        .await
+        .assert_unauthorized()
+        .assert_header("x-auth-redirect", "/login");
+    app.get("/api/keys")
+        .await
+        .assert_unauthorized()
+        .assert_header("x-auth-redirect", "/login");
     app.post("/api/auth/login")
         .json(json!({ "password": "wrong-password" }))
         .await
-        .assert_unauthorized();
+        .assert_unauthorized()
+        .assert_header_missing("x-auth-redirect");
 }
 
 #[laravel::test]

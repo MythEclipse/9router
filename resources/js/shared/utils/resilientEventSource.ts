@@ -1,3 +1,5 @@
+import { verifySessionOrRedirect } from "@/lib/authRedirect"
+
 export interface EventSourceLike {
 	onopen: ((ev?: unknown) => void) | null
 	onmessage: ((ev: { data: string }) => void) | null
@@ -72,6 +74,7 @@ export function createResilientEventSource(
 
 	let disposed = false
 	let connected = false
+	let authCheckInFlight = false
 	let currentRetryMs = initialRetryMs
 	let lastActivityAt = Date.now()
 	let es: EventSourceLike | null = null
@@ -155,6 +158,20 @@ export function createResilientEventSource(
 			setConnected(false)
 			closeCurrentEs()
 			handlers.onError?.(err)
+			if (!options.EventSourceCtor && typeof window !== "undefined" && !authCheckInFlight) {
+				authCheckInFlight = true
+				void verifySessionOrRedirect()
+					.then((allowed) => {
+						if (!allowed) {
+							disposed = true
+							clearReconnectTimer()
+							closeCurrentEs()
+						}
+					})
+					.finally(() => {
+						authCheckInFlight = false
+					})
+			}
 			scheduleReconnect(false)
 		}
 	}

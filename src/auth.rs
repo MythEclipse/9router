@@ -154,3 +154,12 @@ pub async fn password_matches(password: &str) -> bool {
 pub fn dashboard_enabled() -> bool {
     !matches!(std::env::var("REQUIRE_LOGIN").as_deref(), Ok("false") | Ok("0"))
 }
+
+pub async fn login_required() -> bool {
+    if let Ok(stored) = settings::read().await
+        && let Some(require_login) = stored.get("requireLogin").and_then(serde_json::Value::as_bool)
+    {
+        return require_login;
+    }
+    dashboard_enabled()
+}
