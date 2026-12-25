@@ -35,6 +35,18 @@ fn validate_redirect_uri(uri: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn default_callback_url() -> String {
+    let base = std::env::var("APP_URL")
+        .ok()
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let port = std::env::var("PORT").unwrap_or_else(|_| "20128".to_string());
+            format!("http://127.0.0.1:{port}")
+        });
+    format!("{base}/callback")
+}
+
 fn query_map(request: &Request) -> std::collections::HashMap<String, String> {
     request
         .uri()
@@ -97,7 +109,7 @@ pub async fn get_action(
             let redirect_uri = q
                 .get("redirect_uri")
                 .cloned()
-                .unwrap_or_else(|| "http://localhost:20128/callback".to_string());
+                .unwrap_or_else(default_callback_url);
             let meta = Value::Object(q.into_iter().map(|(k, v)| (k, Value::String(v))).collect());
             match providers::generate_auth_data(&provider, &redirect_uri, &meta).await {
                 Ok(data) => Ok(Response::new(Json(data))),
@@ -130,7 +142,7 @@ pub async fn get_action(
             let redirect_uri = q
                 .get("redirect_uri")
                 .cloned()
-                .unwrap_or_else(|| "http://localhost:20128/callback".to_string());
+                .unwrap_or_else(default_callback_url);
             let pkce = oauth::generate_pkce(32);
             let auth_url = format!(
                 "https://prod.us-east-1.auth.desktop.kiro.dev/login?idp={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}",
@@ -194,11 +206,12 @@ pub async fn post_action(
 
     match action.as_str() {
         "authorize" | "start" | "login" => {
+            let default_cb = default_callback_url();
             let redirect_uri = body
                 .get("redirectUri")
                 .or_else(|| body.get("redirect_uri"))
                 .and_then(Value::as_str)
-                .unwrap_or("http://127.0.0.1:20128/callback");
+                .unwrap_or(&default_cb);
             if let Err(err) = validate_redirect_uri(redirect_uri) {
                 return Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400));
             }

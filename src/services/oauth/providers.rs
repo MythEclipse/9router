@@ -1147,7 +1147,15 @@ pub async fn exchange_tokens(
 ) -> Result<Value, String> {
     let canon = canonical_oauth_id(provider);
     let client = reqwest::Client::new();
-    let redirect = redirect_uri.unwrap_or("http://localhost:20128/callback");
+    let default_cb = std::env::var("APP_URL")
+        .ok()
+        .map(|s| format!("{}/callback", s.trim_end_matches('/')))
+        .filter(|s| s != "/callback")
+        .unwrap_or_else(|| {
+            let port = std::env::var("PORT").unwrap_or_else(|_| "20128".to_string());
+            format!("http://127.0.0.1:{port}/callback")
+        });
+    let redirect = redirect_uri.unwrap_or(&default_cb);
 
     if canon == "zed" {
         let parsed_url = url::Url::parse(code).map_err(|e| format!("Invalid Zed callback URL: {e}"))?;

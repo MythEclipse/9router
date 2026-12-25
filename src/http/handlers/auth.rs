@@ -9,6 +9,22 @@ use crate::models::User;
 const MAX_LOGIN_FAILURES: i64 = 10;
 const LOGIN_WINDOW_SECS: i64 = 900;
 
+fn max_login_failures() -> i64 {
+    std::env::var("LOGIN_MAX_FAILURES")
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(MAX_LOGIN_FAILURES)
+}
+
+fn login_window_secs() -> i64 {
+    std::env::var("LOGIN_WINDOW_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(LOGIN_WINDOW_SECS)
+}
+
 fn client_ip(request: &Request) -> String {
     request
         .header("x-real-ip")
@@ -32,7 +48,7 @@ async fn login_blocked(ip: &str) -> bool {
     let count = record.get("count").and_then(Value::as_i64).unwrap_or(0);
     let first = record.get("firstAt").and_then(Value::as_i64).unwrap_or(0);
     let now = chrono::Utc::now().timestamp();
-    now - first < LOGIN_WINDOW_SECS && count >= MAX_LOGIN_FAILURES
+    now - first < login_window_secs() && count >= max_login_failures()
 }
 
 async fn record_login_failure(ip: &str) {
@@ -45,7 +61,7 @@ async fn record_login_failure(ip: &str) {
         Some(record) => {
             let count = record.get("count").and_then(Value::as_i64).unwrap_or(0);
             let first = record.get("firstAt").and_then(Value::as_i64).unwrap_or(now);
-            if now - first >= LOGIN_WINDOW_SECS {
+            if now - first >= login_window_secs() {
                 (1, now)
             } else {
                 (count + 1, first)

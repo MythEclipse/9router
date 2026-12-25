@@ -68,6 +68,18 @@ pub async fn cli_tools_index() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "tools": tools })))
 }
 
+fn default_api_base_url() -> String {
+    let base = std::env::var("APP_URL")
+        .ok()
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let port = std::env::var("PORT").unwrap_or_else(|_| "20128".to_string());
+            format!("http://127.0.0.1:{port}")
+        });
+    format!("{base}/v1")
+}
+
 /// `POST /api/cli-tools/{tool}/configure` — store a tool's gateway endpoint.
 pub async fn cli_tool_configure(Params(tool): Params<String>, request: Request) -> laravel::Result<Response> {
     if !CLI_TOOLS.iter().any(|(id, _)| *id == tool) {
@@ -86,7 +98,7 @@ pub async fn cli_tool_configure(Params(tool): Params<String>, request: Request) 
     }
     entry
         .entry("baseUrl")
-        .or_insert_with(|| json!("http://127.0.0.1:20128/v1"));
+        .or_insert_with(|| json!(default_api_base_url()));
     entry.entry("updatedAt").or_insert_with(|| json!(now_iso()));
     let value = Value::Object(entry);
     tools.insert(tool.clone(), value.clone());
@@ -108,10 +120,11 @@ pub async fn cli_tool_config(Params(tool): Params<String>) -> laravel::Result<Re
         .and_then(|tools| tools.get(&tool))
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let default_base = default_api_base_url();
     let base_url = config
         .get("baseUrl")
         .and_then(Value::as_str)
-        .unwrap_or("http://127.0.0.1:20128/v1");
+        .unwrap_or(&default_base);
     let env_var = match *id {
         "claude" => "ANTHROPIC_BASE_URL",
         "gemini" => "GEMINI_API_BASE",

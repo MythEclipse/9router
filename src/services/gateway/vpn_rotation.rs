@@ -112,7 +112,11 @@ fn preferred_regions(pool: &Value) -> Vec<String> {
 }
 
 pub async fn rotate_vpn_exit(pool: &Value, reason: &str) -> VpnRotateResult {
-    rotate_vpn_exit_with_cooldown(pool, reason, Duration::from_millis(VPN_ROTATE_COOLDOWN_MS)).await
+    let cooldown_ms = std::env::var("VPN_ROTATE_COOLDOWN_MS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(VPN_ROTATE_COOLDOWN_MS);
+    rotate_vpn_exit_with_cooldown(pool, reason, Duration::from_millis(cooldown_ms)).await
 }
 
 fn validate_rotate_url(raw: &str) -> Result<(), String> {

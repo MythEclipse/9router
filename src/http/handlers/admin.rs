@@ -194,13 +194,17 @@ pub async fn proxy_test(request: Request) -> laravel::Result<Json<Value>> {
     else {
         return Ok(Json(json!({ "ok": false, "error": "Missing proxyUrl" })));
     };
+    let default_target = std::env::var("PROXY_TEST_URL")
+        .ok()
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .unwrap_or_else(|| "https://google.com/".to_string());
     let target = body
         .get("testUrl")
         .or_else(|| body.get("targetUrl"))
         .or_else(|| body.get("target"))
         .and_then(Value::as_str)
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-        .unwrap_or("https://google.com/");
+        .unwrap_or(&default_target);
     if let Err(error) = crate::services::gateway::proxy::validate_public_url(target).await {
         return Ok(Json(json!({ "ok": false, "error": error })));
     }
@@ -477,11 +481,19 @@ async fn oauth_start(provider: &str, body: &Value) -> laravel::Result<Response> 
         .with_status(400));
     }
     let state = uuid::Uuid::new_v4().simple().to_string();
+    let base_url = std::env::var("APP_URL")
+        .ok()
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let port = std::env::var("PORT").unwrap_or_else(|_| "20128".to_string());
+            format!("http://127.0.0.1:{port}")
+        });
     let redirect_uri = body
         .get("redirectUri")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .unwrap_or_else(|| format!("http://127.0.0.1:20128/api/oauth/{provider}/callback"));
+        .unwrap_or_else(|| format!("{base_url}/api/oauth/{provider}/callback"));
     let record = json!({
         "provider": provider,
         "redirectUri": redirect_uri,

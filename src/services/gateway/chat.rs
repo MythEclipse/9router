@@ -1215,6 +1215,22 @@ async fn api_key_required() -> bool {
 const AUTH_FAIL_WINDOW_SECS: u64 = 60;
 const AUTH_FAIL_MAX: u32 = 30;
 
+fn auth_fail_window_secs() -> u64 {
+    std::env::var("AUTH_FAIL_WINDOW_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(AUTH_FAIL_WINDOW_SECS)
+}
+
+fn auth_fail_max() -> u32 {
+    std::env::var("AUTH_FAIL_MAX")
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(AUTH_FAIL_MAX)
+}
+
 fn auth_fail_tracker() -> &'static std::sync::Mutex<HashMap<String, (u32, std::time::Instant)>> {
     static TRACKER: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (u32, std::time::Instant)>>> =
         std::sync::OnceLock::new();
@@ -1224,14 +1240,14 @@ fn auth_fail_tracker() -> &'static std::sync::Mutex<HashMap<String, (u32, std::t
 fn is_auth_rate_limited(ip: &str) -> bool {
     let mut guard = auth_fail_tracker().lock().unwrap_or_else(|e| e.into_inner());
     let now = std::time::Instant::now();
-    let window = std::time::Duration::from_secs(AUTH_FAIL_WINDOW_SECS);
+    let window = std::time::Duration::from_secs(auth_fail_window_secs());
     if let Some((count, since)) = guard.get_mut(ip) {
         if now.duration_since(*since) > window {
             *count = 0;
             *since = now;
             return false;
         }
-        return *count >= AUTH_FAIL_MAX;
+        return *count >= auth_fail_max();
     }
     false
 }
@@ -1239,7 +1255,7 @@ fn is_auth_rate_limited(ip: &str) -> bool {
 fn record_auth_failure(ip: &str) {
     let mut guard = auth_fail_tracker().lock().unwrap_or_else(|e| e.into_inner());
     let now = std::time::Instant::now();
-    let window = std::time::Duration::from_secs(AUTH_FAIL_WINDOW_SECS);
+    let window = std::time::Duration::from_secs(auth_fail_window_secs());
     if guard.len() > 4096 {
         guard.retain(|_, (_, since)| now.duration_since(*since) <= window);
     }

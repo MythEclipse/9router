@@ -16,6 +16,26 @@ pub const EGRESS_PROBE_FALLBACK_URL: &str = "https://api.ipify.org?format=json";
 const DEFAULT_TEST_TIMEOUT_SECS: u64 = 8;
 const EGRESS_TIMEOUT_SECS: u64 = 6;
 
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(default)
+}
+
+fn default_egress_urls() -> [String; 2] {
+    let primary = std::env::var("EGRESS_PROBE_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| EGRESS_PROBE_URL.to_string());
+    let fallback = std::env::var("EGRESS_PROBE_FALLBACK_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| EGRESS_PROBE_FALLBACK_URL.to_string());
+    [primary, fallback]
+}
+
 fn smart_pool_map() -> &'static Mutex<HashMap<String, String>> {
     static MAP: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
@@ -694,7 +714,8 @@ pub async fn probe_proxy(
     host_ip_hint: Option<&str>,
     egress_urls: Option<&[String]>,
 ) -> ProxyProbeOutcome {
-    let client = match build_http_client(Some(proxy_url), Some(Duration::from_secs(DEFAULT_TEST_TIMEOUT_SECS))) {
+    let test_timeout = env_u64("PROXY_TEST_TIMEOUT_SECS", DEFAULT_TEST_TIMEOUT_SECS);
+    let client = match build_http_client(Some(proxy_url), Some(Duration::from_secs(test_timeout))) {
         Ok(c) => c,
         Err(error) => {
             return ProxyProbeOutcome {
@@ -741,16 +762,17 @@ pub async fn probe_proxy(
     let ok = status.is_success() || status.is_client_error();
 
     let (egress_ip, egress_ip_error, host_ip, egress_changed) = if ok {
-        let default_urls = [EGRESS_PROBE_URL.to_string(), EGRESS_PROBE_FALLBACK_URL.to_string()];
+        let default_urls = default_egress_urls();
         let urls = egress_urls.unwrap_or(&default_urls);
+        let egress_timeout = env_u64("EGRESS_TIMEOUT_SECS", EGRESS_TIMEOUT_SECS);
 
         let egress_client =
-            build_http_client(Some(proxy_url), Some(Duration::from_secs(EGRESS_TIMEOUT_SECS))).unwrap_or(client);
+            build_http_client(Some(proxy_url), Some(Duration::from_secs(egress_timeout))).unwrap_or(client);
         let (eip, eerr) = lookup_egress_ip(&egress_client, urls).await;
 
         let hip = if let Some(hint) = host_ip_hint.map(str::trim).filter(|s| !s.is_empty()) {
             Some(hint.to_string())
-        } else if let Ok(direct_client) = build_http_client(None, Some(Duration::from_secs(EGRESS_TIMEOUT_SECS))) {
+        } else if let Ok(direct_client) = build_http_client(None, Some(Duration::from_secs(egress_timeout))) {
             lookup_egress_ip(&direct_client, urls).await.0
         } else {
             None

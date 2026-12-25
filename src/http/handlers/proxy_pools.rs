@@ -232,7 +232,12 @@ pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Resu
                 .and_then(crate::services::gateway::providers::base_url)
                 .map(str::to_string)
         })
-        .unwrap_or_else(|| "https://google.com/".to_string());
+        .unwrap_or_else(|| {
+            std::env::var("PROXY_TEST_URL")
+                .ok()
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                .unwrap_or_else(|| "https://google.com/".to_string())
+        });
     let host_ip_hint = body.get("hostIp").and_then(Value::as_str);
     if let Err(error) = proxy::validate_public_url(&target).await {
         return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400));

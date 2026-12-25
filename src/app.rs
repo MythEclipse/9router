@@ -56,34 +56,30 @@ pub fn configure() -> ApplicationBuilder {
                     "192.168.0.0/16",
                 ]);
             }
-            const DEFAULT_TRUSTED_HOSTS: [&str; 5] = [
-                "9router.asepharyana.my.id",
-                "ai.asepharyana.my.id",
-                "omniroute.imrnes.team",
-                "127.0.0.1",
-                "localhost",
-            ];
-            if let Ok(raw) = std::env::var("TRUSTED_HOSTS")
-                && !raw.trim().is_empty()
-            {
-                let mut hosts: Vec<&str> = raw
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|entry| !entry.is_empty())
-                    .collect();
-                if !hosts.is_empty() {
-                    for loopback in ["127.0.0.1", "localhost"] {
-                        if !hosts.contains(&loopback) {
-                            hosts.push(loopback);
-                        }
+            let mut hosts: Vec<String> = Vec::new();
+            if let Ok(raw) = std::env::var("TRUSTED_HOSTS") {
+                for entry in raw.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+                    let entry = entry.to_string();
+                    if !hosts.contains(&entry) {
+                        hosts.push(entry);
                     }
-                    middleware.trust_hosts(hosts);
-                } else {
-                    middleware.trust_hosts(DEFAULT_TRUSTED_HOSTS);
                 }
-            } else {
-                middleware.trust_hosts(DEFAULT_TRUSTED_HOSTS);
             }
+            if let Ok(app_url) = std::env::var("APP_URL")
+                && let Ok(parsed) = url::Url::parse(app_url.trim())
+                && let Some(host) = parsed.host_str().filter(|h| !h.is_empty())
+            {
+                let host = host.to_string();
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+            for loopback in ["127.0.0.1", "localhost"] {
+                if !hosts.iter().any(|h| h == loopback) {
+                    hosts.push(loopback.to_string());
+                }
+            }
+            middleware.trust_hosts(hosts);
         })
 }
 

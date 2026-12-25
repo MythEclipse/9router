@@ -10,7 +10,15 @@ fn base_dir() -> PathBuf {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("storage/app/mitm"))
+        .unwrap_or_else(|| super::storage::data_dir().join("mitm"))
+}
+
+fn default_mitm_port() -> u64 {
+    std::env::var("MITM_PORT")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0 && v <= 65535)
+        .unwrap_or(20129)
 }
 
 pub fn ca_cert_path() -> PathBuf {
@@ -203,25 +211,28 @@ pub fn ensure_host_cert(host: &str) -> Result<Value, String> {
 
 /// MITM configuration and certificate status.
 pub async fn status() -> laravel::Result<Value> {
+    let default_port = default_mitm_port();
     let state = kv::get("mitmState", "state")
         .await?
-        .unwrap_or_else(|| json!({ "enabled": false, "port": 20129, "updatedAt": Value::Null }));
+        .unwrap_or_else(|| json!({ "enabled": false, "port": default_port, "updatedAt": Value::Null }));
     let ca = ca_info().unwrap_or_else(|error| json!({ "exists": false, "error": error }));
+    let port = state.get("port").and_then(Value::as_u64).unwrap_or(default_port);
     Ok(json!({
         "enabled": state.get("enabled").and_then(Value::as_bool).unwrap_or(false),
-        "port": state.get("port").and_then(Value::as_u64).unwrap_or(20129),
+        "port": port,
         "updatedAt": state.get("updatedAt").cloned().unwrap_or(Value::Null),
         "ca": ca,
-        "proxyUrl": format!("http://127.0.0.1:{}", state.get("port").and_then(Value::as_u64).unwrap_or(20129)),
+        "proxyUrl": format!("http://127.0.0.1:{port}"),
         "running": super::mitm_proxy::is_running(),
     }))
 }
 
 /// Persist MITM settings (enabled flag and listening port).
 pub async fn update(input: &Value) -> laravel::Result<Value> {
+    let default_port = default_mitm_port();
     let mut state = kv::get("mitmState", "state")
         .await?
-        .unwrap_or_else(|| json!({ "enabled": false, "port": 20129 }));
+        .unwrap_or_else(|| json!({ "enabled": false, "port": default_port }));
     if let Some(map) = state.as_object_mut() {
         if let Some(enabled) = input.get("enabled").and_then(Value::as_bool) {
             map.insert("enabled".into(), json!(enabled));
@@ -239,7 +250,7 @@ pub async fn update(input: &Value) -> laravel::Result<Value> {
     }
     kv::put("mitmState", "state", &state).await?;
     let enabled = state.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-    let port = state.get("port").and_then(Value::as_u64).unwrap_or(20129) as u16;
+    let port = state.get("port").and_then(Value::as_u64).unwrap_or(default_port) as u16;
     if enabled {
         super::mitm_proxy::start(port);
     } else {

@@ -12,7 +12,7 @@ Group=9router
 # here: DATA_DIR in .env points at /var/lib/9router, which a deploy never touches.
 WorkingDirectory=/opt/9router/current
 EnvironmentFile=-/opt/9router/.env
-ExecStart=/opt/9router/current/9router --host 127.0.0.1 --port 2028
+ExecStart=/bin/sh -c 'exec /opt/9router/current/9router --host "${SERVER_HOST:-127.0.0.1}" --port "${PORT:-2028}"'
 Restart=always
 RestartSec=5
 NoNewPrivileges=true

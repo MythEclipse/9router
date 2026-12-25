@@ -54,6 +54,14 @@ fn sign(data: &[u8]) -> String {
     b64(&mac.finalize().into_bytes())
 }
 
+fn session_max_age_sec() -> i64 {
+    std::env::var("SESSION_MAX_AGE_SEC")
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(SESSION_MAX_AGE_SEC)
+}
+
 fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -66,7 +74,7 @@ pub fn create_token(claims: &serde_json::Value) -> String {
     payload.insert("authenticated".into(), serde_json::Value::Bool(true));
     payload.insert("userId".into(), serde_json::Value::String("dashboard".into()));
     payload.insert("iat".into(), serde_json::Value::from(now_secs()));
-    payload.insert("exp".into(), serde_json::Value::from(now_secs() + SESSION_MAX_AGE_SEC));
+    payload.insert("exp".into(), serde_json::Value::from(now_secs() + session_max_age_sec()));
     if let Some(object) = claims.as_object() {
         for (key, value) in object {
             payload.insert(key.clone(), value.clone());
@@ -149,7 +157,8 @@ fn cookie_secure_flag() -> &'static str {
 
 pub fn cookie_header(token: &str) -> String {
     let secure = cookie_secure_flag();
-    format!("auth_token={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={SESSION_MAX_AGE_SEC}{secure}")
+    let max_age = session_max_age_sec();
+    format!("auth_token={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={max_age}{secure}")
 }
 
 pub fn clear_cookie_header() -> String {
