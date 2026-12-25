@@ -56,13 +56,34 @@ pub fn configure() -> ApplicationBuilder {
                     "192.168.0.0/16",
                 ]);
             }
-            middleware.trust_hosts([
+            const DEFAULT_TRUSTED_HOSTS: [&str; 5] = [
                 "9router.asepharyana.my.id",
                 "ai.asepharyana.my.id",
                 "omniroute.imrnes.team",
                 "127.0.0.1",
                 "localhost",
-            ]);
+            ];
+            if let Ok(raw) = std::env::var("TRUSTED_HOSTS")
+                && !raw.trim().is_empty()
+            {
+                let mut hosts: Vec<&str> = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .collect();
+                if !hosts.is_empty() {
+                    for loopback in ["127.0.0.1", "localhost"] {
+                        if !hosts.contains(&loopback) {
+                            hosts.push(loopback);
+                        }
+                    }
+                    middleware.trust_hosts(hosts);
+                } else {
+                    middleware.trust_hosts(DEFAULT_TRUSTED_HOSTS);
+                }
+            } else {
+                middleware.trust_hosts(DEFAULT_TRUSTED_HOSTS);
+            }
         })
 }
 
