@@ -177,7 +177,7 @@ async fn openai_chat_passthrough_and_usage(app: Application) {
     assert_eq!(usage["requests"], json!(1));
     assert_eq!(usage["promptTokens"], json!(2));
     assert_eq!(usage["completionTokens"], json!(3));
-    let stats = app::http::handlers::usage::stats_payload().await.unwrap();
+    let stats = app::http::handlers::usage::stats_payload(None).await.unwrap();
     assert_eq!(stats["totalCompletionTokens"], usage["completionTokens"]);
     let recent = app::services::storage::usage::recent(1).await.unwrap();
     assert_eq!(recent[0]["cachedTokens"], json!(2));
@@ -280,7 +280,7 @@ async fn combo_usage_identifies_requested_combo_and_resolved_provider(app: Appli
         .await
         .assert_ok();
 
-    let stats = app::http::handlers::usage::stats_payload().await.unwrap();
+    let stats = app::http::handlers::usage::stats_payload(None).await.unwrap();
     let request = &stats["recentRequests"][0];
     assert_eq!(request["requestedModel"], json!("preferred-chat"));
     assert_eq!(request["isCombo"], json!(true));

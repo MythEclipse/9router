@@ -77,9 +77,23 @@ fn summarize(entries: &[&Value]) -> Value {
     })
 }
 
+fn query_period(request: &laravel::http::Request) -> Option<String> {
+    request.uri().query().and_then(|q| {
+        q.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == "period").then(|| v.to_string())
+        })
+    })
+}
+
+fn period_since(period: Option<&str>) -> Option<String> {
+    period.and_then(usage::period_cutoff)
+}
+
 /// Aggregated usage payload shared by the API and the Analytics dashboard page.
-pub async fn stats_payload() -> laravel::Result<Value> {
-    let entries = usage::recent(2000).await?;
+pub async fn stats_payload(period: Option<&str>) -> laravel::Result<Value> {
+    let since = period_since(period);
+    let entries = usage::recent_since(2000, since.as_deref()).await?;
     let by_provider: serde_json::Map<String, Value> = group_by(&entries, "provider")
         .into_iter()
         .map(|(key, list)| (key, summarize(&list)))
@@ -88,7 +102,7 @@ pub async fn stats_payload() -> laravel::Result<Value> {
         .into_iter()
         .map(|(key, list)| (key, summarize(&list)))
         .collect();
-    let totals = usage::totals().await?;
+    let totals = usage::totals_since(since.as_deref()).await?;
     let total_prompt = totals.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
     let total_completion = totals.get("completionTokens").and_then(Value::as_i64).unwrap_or(0);
     let total_cached: i64 = entries
@@ -97,6 +111,7 @@ pub async fn stats_payload() -> laravel::Result<Value> {
         .sum();
     let recent_requests: Vec<Value> = entries.iter().take(50).cloned().collect();
     Ok(json!({
+        "period": period.unwrap_or("all"),
         "totals": totals,
         "totalRequests": totals.get("requests").and_then(Value::as_i64).unwrap_or(0),
         "totalPromptTokens": total_prompt,
@@ -116,18 +131,20 @@ pub async fn stats_payload() -> laravel::Result<Value> {
 }
 
 /// `GET /api/usage/stats` — totals plus per-provider and per-model breakdowns.
-pub async fn stats() -> laravel::Result<Json<Value>> {
-    Ok(Json(stats_payload().await?))
+pub async fn stats(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    Ok(Json(stats_payload(period.as_deref()).await?))
 }
 
 /// `GET /api/usage/stream` — SSE stream of live usage stats.
-pub async fn stream() -> laravel::http::Response {
+pub async fn stream(request: laravel::http::Request) -> laravel::http::Response {
+    let period = query_period(&request);
     let streamed = laravel::http::Streamed::channel(move |sender| async move {
         let mut rx = crate::services::console_log::subscribe_usage();
         let mut send_stats = true;
         loop {
             if send_stats {
-                if let Ok(mut payload) = stats_payload().await {
+                if let Ok(mut payload) = stats_payload(period.as_deref()).await {
                     if let Some(obj) = payload.as_object_mut() {
                         obj.insert("_type".into(), json!("full"));
                     }
@@ -165,23 +182,35 @@ pub async fn stream() -> laravel::http::Response {
     )
 }
 
-/// `GET /api/usage/chart` — daily buckets as a JSON array for Recharts.
-pub async fn chart() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
-    let mut days: std::collections::BTreeMap<String, (i64, i64, i64, f64)> = Default::default();
+/// `GET /api/usage/chart` — hourly (today/24h) or daily buckets as a JSON array for Recharts.
+pub async fn chart(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let hourly = matches!(
+        period.as_deref().map(str::to_ascii_lowercase).as_deref(),
+        Some("today") | Some("24h")
+    );
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
+    let mut buckets: std::collections::BTreeMap<String, (i64, i64, i64, f64)> = Default::default();
     for entry in &entries {
-        let day = entry
+        let key = entry
             .get("timestamp")
             .and_then(Value::as_str)
-            .map(|s| s.chars().take(10).collect::<String>())
+            .map(|s| {
+                if hourly && s.len() >= 13 {
+                    format!("{}:00", &s[..13])
+                } else {
+                    s.chars().take(10).collect::<String>()
+                }
+            })
             .unwrap_or_else(|| "unknown".into());
-        let slot = days.entry(day).or_default();
+        let slot = buckets.entry(key).or_default();
         slot.0 += 1;
         slot.1 += entry.get("promptTokens").and_then(Value::as_i64).unwrap_or(0);
         slot.2 += entry.get("completionTokens").and_then(Value::as_i64).unwrap_or(0);
         slot.3 += entry.get("cost").and_then(Value::as_f64).unwrap_or(0.0);
     }
-    let data: Vec<Value> = days
+    let data: Vec<Value> = buckets
         .into_iter()
         .map(|(date, (requests, prompt_tokens, completion_tokens, cost))| {
             json!({
@@ -225,8 +254,10 @@ pub async fn forecast() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/usage/leaderboard` — top models by tokens.
-pub async fn leaderboard() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
+pub async fn leaderboard(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let mut rows: Vec<Value> = group_by(&entries, "model")
         .into_iter()
         .map(|(model, list)| {
@@ -246,8 +277,10 @@ pub async fn logs() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/usage/errors` — error classification summary + recent error rows.
-pub async fn errors() -> laravel::Result<Json<Value>> {
-    let all = usage::recent(1000).await?;
+pub async fn errors(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let all = usage::recent_since(1000, since.as_deref()).await?;
     let total = all.len() as i64;
     let error_entries: Vec<Value> = all
         .into_iter()
@@ -300,8 +333,9 @@ pub async fn errors() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/usage/latency` — latency distribution summary.
-pub async fn latency_payload() -> laravel::Result<Value> {
-    let mut values: Vec<i64> = usage::recent(2000)
+pub async fn latency_payload(period: Option<&str>) -> laravel::Result<Value> {
+    let since = period_since(period);
+    let mut values: Vec<i64> = usage::recent_since(2000, since.as_deref())
         .await?
         .iter()
         .filter_map(|entry| entry.get("latencyMs").and_then(Value::as_i64))
@@ -327,13 +361,15 @@ pub async fn latency_payload() -> laravel::Result<Value> {
 }
 
 /// `GET /api/usage/latency` — latency percentiles across recent requests.
-pub async fn latency() -> laravel::Result<Json<Value>> {
-    Ok(Json(latency_payload().await?))
+pub async fn latency(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    Ok(Json(latency_payload(period.as_deref()).await?))
 }
 
 /// `GET /api/usage/model-comparison` — per-model performance comparison.
-pub async fn model_comparison_payload() -> laravel::Result<Value> {
-    let entries = usage::recent(5000).await?;
+pub async fn model_comparison_payload(period: Option<&str>) -> laravel::Result<Value> {
+    let since = period_since(period);
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let rows: Vec<Value> = group_by(&entries, "model")
         .into_iter()
         .map(|(model, list)| {
@@ -345,13 +381,16 @@ pub async fn model_comparison_payload() -> laravel::Result<Value> {
     Ok(json!({ "models": rows }))
 }
 
-pub async fn model_comparison() -> laravel::Result<Json<Value>> {
-    Ok(Json(model_comparison_payload().await?))
+pub async fn model_comparison(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    Ok(Json(model_comparison_payload(period.as_deref()).await?))
 }
 
 /// `GET /api/usage/pools` and `/providers` — grouped usage.
-pub async fn pools() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
+pub async fn pools(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let rows: Vec<Value> = group_by(&entries, "connectionId")
         .into_iter()
         .map(|(pool, list)| {
@@ -363,8 +402,10 @@ pub async fn pools() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "pools": rows })))
 }
 
-pub async fn providers_usage() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
+pub async fn providers_usage(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let rows: Vec<Value> = group_by(&entries, "provider")
         .into_iter()
         .map(|(provider, list)| {
@@ -376,9 +417,11 @@ pub async fn providers_usage() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "providers": rows })))
 }
 
-/// `GET /api/usage/sparks` — hourly buckets for the last 24h.
-pub async fn sparks() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
+/// `GET /api/usage/sparks` — hourly buckets for the selected period.
+pub async fn sparks(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let mut buckets: std::collections::BTreeMap<String, (i64, i64)> = Default::default();
     for entry in &entries {
         if let Some(ts) = entry.get("timestamp").and_then(Value::as_str)
@@ -398,8 +441,10 @@ pub async fn sparks() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/usage/token-savings` — estimated savings from cached prompts.
-pub async fn token_savings() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
+pub async fn token_savings(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let mut cached_requests = 0i64;
     let mut cached_tokens = 0i64;
     for entry in &entries {
@@ -424,8 +469,10 @@ pub async fn token_savings() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/usage/api-keys` — per-key usage.
-pub async fn by_api_key() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
+pub async fn by_api_key(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let rows: Vec<Value> = group_by(&entries, "apiKey")
         .into_iter()
         .map(|(api_key, list)| {
@@ -475,8 +522,10 @@ pub async fn ceiling() -> laravel::Result<Json<Value>> {
 }
 
 /// `GET /api/usage/anomalies` — daily cost outliers versus the mean.
-pub async fn anomalies() -> laravel::Result<Json<Value>> {
-    let entries = usage::recent(5000).await?;
+pub async fn anomalies(request: laravel::http::Request) -> laravel::Result<Json<Value>> {
+    let period = query_period(&request);
+    let since = period_since(period.as_deref());
+    let entries = usage::recent_since(5000, since.as_deref()).await?;
     let mut days: std::collections::BTreeMap<String, f64> = Default::default();
     for entry in &entries {
         let day = entry

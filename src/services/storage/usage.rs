@@ -61,14 +61,24 @@ pub async fn record(entry: &UsageEntry<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn recent(limit: i64) -> laravel::Result<Vec<serde_json::Value>> {
-    let rows = db::query!(
-        "SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, latencyMs, ttftMs, cached FROM usageHistory ORDER BY id DESC LIMIT {limit}"
-    )
-    .select()
-    .await?;
+/// Compute the UTC RFC3339 millisecond lower-bound timestamp for a usage period filter.
+/// Returns `None` for `"all"`, empty strings, or unrecognized values (no lower bound).
+pub fn period_cutoff(period: &str) -> Option<String> {
+    let now = chrono::Utc::now();
+    let cutoff = match period.trim().to_ascii_lowercase().as_str() {
+        "today" => now.date_naive().and_hms_opt(0, 0, 0)?.and_utc(),
+        "24h" => now - chrono::Duration::hours(24),
+        "7d" => now - chrono::Duration::days(7),
+        "30d" => now - chrono::Duration::days(30),
+        "60d" => now - chrono::Duration::days(60),
+        _ => return None,
+    };
+    Some(cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+}
+
+fn map_usage_rows(rows: &[laravel::db::Row]) -> laravel::Result<Vec<serde_json::Value>> {
     let mut out = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for row in rows {
         let id: i64 = row.try_get("id")?;
         let timestamp: String = row.try_get("timestamp")?;
         let provider: Option<String> = row.try_get::<Option<String>>("provider")?;
@@ -138,12 +148,45 @@ pub async fn recent(limit: i64) -> laravel::Result<Vec<serde_json::Value>> {
     Ok(out)
 }
 
+pub async fn recent(limit: i64) -> laravel::Result<Vec<serde_json::Value>> {
+    recent_since(limit, None).await
+}
+
+pub async fn recent_since(limit: i64, since: Option<&str>) -> laravel::Result<Vec<serde_json::Value>> {
+    let rows = if let Some(cutoff) = since {
+        db::query!(
+            "SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, latencyMs, ttftMs, cached FROM usageHistory WHERE timestamp >= {cutoff} ORDER BY id DESC LIMIT {limit}"
+        )
+        .select()
+        .await?
+    } else {
+        db::query!(
+            "SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, latencyMs, ttftMs, cached FROM usageHistory ORDER BY id DESC LIMIT {limit}"
+        )
+        .select()
+        .await?
+    };
+    map_usage_rows(&rows)
+}
+
 pub async fn totals() -> laravel::Result<serde_json::Value> {
-    let row = db::query!(
-        "SELECT COUNT(*) AS requests, COALESCE(SUM(promptTokens), 0) AS prompt_tokens, COALESCE(SUM(completionTokens), 0) AS completion_tokens, COALESCE(SUM(cost), 0.0) AS cost FROM usageHistory"
-    )
-    .select_one()
-    .await?;
+    totals_since(None).await
+}
+
+pub async fn totals_since(since: Option<&str>) -> laravel::Result<serde_json::Value> {
+    let row = if let Some(cutoff) = since {
+        db::query!(
+            "SELECT COUNT(*) AS requests, COALESCE(SUM(promptTokens), 0) AS prompt_tokens, COALESCE(SUM(completionTokens), 0) AS completion_tokens, COALESCE(SUM(cost), 0.0) AS cost FROM usageHistory WHERE timestamp >= {cutoff}"
+        )
+        .select_one()
+        .await?
+    } else {
+        db::query!(
+            "SELECT COUNT(*) AS requests, COALESCE(SUM(promptTokens), 0) AS prompt_tokens, COALESCE(SUM(completionTokens), 0) AS completion_tokens, COALESCE(SUM(cost), 0.0) AS cost FROM usageHistory"
+        )
+        .select_one()
+        .await?
+    };
     match row {
         Some(row) => {
             let requests: i64 = row.try_get::<Option<i64>>("requests")?.unwrap_or(0);

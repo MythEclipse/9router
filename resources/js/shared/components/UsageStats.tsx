@@ -642,6 +642,7 @@ export default function UsageStats({
 
 	// Fetch filtered stats via REST when period changes
 	useEffect(() => {
+		let cancelled = false
 		// First load: show full spinner; subsequent: show subtle fetching indicator
 		if (isInitialLoad.current) {
 			isInitialLoad.current = false
@@ -653,6 +654,7 @@ export default function UsageStats({
 		fetch(`/api/usage/stats?period=${period}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.then((data) => {
+				if (cancelled) return
 				if (data) {
 					hasLoadedStats.current = true
 					setStats((prev) => ({ ...prev, ...data }))
@@ -660,20 +662,28 @@ export default function UsageStats({
 			})
 			.catch(() => {})
 			.finally(() => {
+				if (cancelled) return
 				setLoading(false)
 				setFetching(false)
 			})
+		return () => {
+			cancelled = true
+		}
 	}, [period])
 
 	// Sparkline series + heatmap source. Separate fetch on purpose: when it
 	// fails the overview still renders, just without the trend lines.
 	useEffect(() => {
+		let cancelled = false
 		fetch(`/api/usage/sparks?period=${period}`)
 			.then((r) => (r.ok ? r.json() : null))
 			.then((data) => {
-				if (data) setSparks(data)
+				if (!cancelled && data) setSparks(data)
 			})
 			.catch(() => {})
+		return () => {
+			cancelled = true
+		}
 	}, [period])
 
 	const heat = useMemo(
