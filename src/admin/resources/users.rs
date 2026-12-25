@@ -15,7 +15,7 @@ use crate::policies::UserPolicy;
     navigation_label = "Users",
     navigation_group = Section::System,
     navigation_icon = Icon::Users,
-    navigation_sort = 4,
+    navigation_sort = 7,
     record_title_attribute = User::name
 )]
 impl halogen::ResourceHooks for UserResource {

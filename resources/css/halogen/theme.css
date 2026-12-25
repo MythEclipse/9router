@@ -168,3 +168,65 @@
     background: rgba(229, 106, 74, 0.55);
     border-radius: 3px;
 }
+
+/* ============================================================
+   9Router Sidebar parity inside Halogen 0.6
+   ============================================================ */
+:root {
+    --sidebar: #f4f1ec;
+    --sidebar-border: #e5e7eb;
+    --sidebar-accent: #eae5de;
+}
+.dark {
+    --sidebar: #1c1c1b;
+    --sidebar-border: #2a2a2a;
+    --sidebar-accent: #2a2a29;
+}
+
+[data-halogen-sidebar] [data-halogen-navigation-item] > .current-item {
+    position: relative;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--color-text-muted);
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+[data-halogen-sidebar] [data-halogen-navigation-item] > .current-item:hover {
+    background-color: var(--color-surface-2);
+    color: var(--color-text-main);
+}
+
+[data-halogen-sidebar] [data-halogen-navigation-item] > .current-item:hover svg {
+    color: #e56a4a;
+}
+
+[data-halogen-sidebar] [data-halogen-navigation-item][data-halogen-state="active"] > .current-item {
+    background-color: color-mix(in srgb, #e56a4a 12%, transparent) !important;
+    color: #e56a4a !important;
+    font-weight: 600;
+}
+
+[data-halogen-sidebar] [data-halogen-navigation-item][data-halogen-state="active"] > .current-item svg {
+    color: #e56a4a !important;
+}
+
+[data-halogen-sidebar][data-halogen-state="expanded"] [data-halogen-navigation-item][data-halogen-state="active"] > .current-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 20px;
+    border-radius: 0 9999px 9999px 0;
+    background-color: #e56a4a;
+}
+
+[data-halogen-sidebar] [data-halogen-navigation-group] [data-slot="sidebar-group-label"] {
+    text-transform: uppercase;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--color-text-muted);
+}

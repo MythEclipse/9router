@@ -163,7 +163,7 @@ router_custom_page!(
     title = "Audit Log",
     slug = "audit",
     label = "Audit Log",
-    icon = Icon::Shield,
+    icon = Icon::Clock,
     sort = 8
 );
 
@@ -191,12 +191,12 @@ router_custom_page!(
 router_custom_page!(
     ExperimentsPage,
     component = "ExperimentsPage",
-    title = "Experiments",
+    title = "Experiment Features",
     slug = "experiments",
-    label = "Experiments",
+    label = "Experiment Features",
     icon = Icon::Sparkles,
-    sort = 92,
-    hidden = true
+    sort = 6,
+    group = Section::System
 );
 router_custom_page!(
     BasicChatPage,
@@ -209,49 +209,7 @@ router_custom_page!(
     hidden = true
 );
 
-// Debug group
-router_custom_page!(
-    ConsoleLogPage,
-    component = "ConsoleLogPage",
-    title = "Console Log",
-    slug = "console-log",
-    label = "Console Log",
-    icon = Icon::Terminal,
-    sort = 1,
-    group = Section::Debug
-);
-router_custom_page!(
-    ErrorLogPage,
-    component = "ErrorLogPage",
-    title = "Error Log",
-    slug = "error-log",
-    label = "Error Log",
-    icon = Icon::Triangle,
-    sort = 2,
-    group = Section::Debug
-);
-router_custom_page!(
-    LogsPage,
-    component = "LogsPage",
-    title = "Logs",
-    slug = "logs",
-    label = "Logs",
-    icon = Icon::FileText,
-    sort = 3,
-    group = Section::Debug
-);
-router_custom_page!(
-    TranslatorPage,
-    component = "TranslatorPage",
-    title = "Translator",
-    slug = "translator",
-    label = "Translator",
-    icon = Icon::ArrowLeftRight,
-    sort = 4,
-    group = Section::Debug
-);
-
-// System group
+// System group (exact original 9Router sidebar order)
 router_custom_page!(
     ProxyPoolsPage,
     component = "ProxyPoolsPage",
@@ -263,24 +221,64 @@ router_custom_page!(
     group = Section::System
 );
 router_custom_page!(
+    ConsoleLogPage,
+    component = "ConsoleLogPage",
+    title = "Console Log",
+    slug = "console-log",
+    label = "Console Log",
+    icon = Icon::Terminal,
+    sort = 2,
+    group = Section::System
+);
+router_custom_page!(
+    ErrorLogPage,
+    component = "ErrorLogPage",
+    title = "Error Log",
+    slug = "error-log",
+    label = "Error Log",
+    icon = Icon::Triangle,
+    sort = 3,
+    group = Section::System
+);
+router_custom_page!(
+    TranslatorPage,
+    component = "TranslatorPage",
+    title = "Translator",
+    slug = "translator",
+    label = "Translator",
+    icon = Icon::ArrowLeftRight,
+    sort = 4,
+    group = Section::System
+);
+router_custom_page!(
+    SettingsPage,
+    component = "SettingsPage",
+    title = "9Router Settings",
+    slug = "settings",
+    label = "9Router Settings",
+    icon = Icon::Settings,
+    sort = 5,
+    group = Section::System
+);
+router_custom_page!(
+    LogsPage,
+    component = "LogsPage",
+    title = "Logs",
+    slug = "logs",
+    label = "Logs",
+    icon = Icon::FileText,
+    sort = 94,
+    hidden = true
+);
+router_custom_page!(
     MitmPage,
     component = "MitmPage",
     title = "MITM Proxy",
     slug = "mitm",
     label = "MITM Proxy",
     icon = Icon::ShieldCheck,
-    sort = 2,
-    group = Section::System
-);
-router_custom_page!(
-    SettingsPage,
-    component = "SettingsPage",
-    title = "Settings",
-    slug = "settings",
-    label = "Settings",
-    icon = Icon::Settings,
-    sort = 3,
-    group = Section::System
+    sort = 95,
+    hidden = true
 );
 
 pub const ALL_ASSET_PAGES: &[&str] = &[

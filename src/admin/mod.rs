@@ -2,7 +2,7 @@ pub mod custom_pages;
 pub mod pages;
 pub mod resources;
 
-use halogen::{AssetModule, Colors, Icon, NavigationGroup, NavigationItem, Panel, ThemeMode};
+use halogen::{AssetModule, Colors, Icon, NavigationGroup, NavigationItem, Panel, Sidebar, ThemeMode};
 use halogen_react::React;
 
 use crate::models::User;
@@ -12,7 +12,6 @@ use crate::policies::AdminPolicy;
 pub enum Section {
     #[label("Media Providers")]
     MediaProviders,
-    Debug,
     System,
 }
 
@@ -21,9 +20,14 @@ pub fn panel() -> Panel<User> {
         .renderer::<React>()
         .path("/dashboard")
         .brand_name("9Router")
+        .brand_logo("/images/brand-logo-light.svg")
+        .dark_mode_brand_logo("/images/brand-logo-dark.svg")
+        .brand_logo_collapsed("/images/brand-icon.svg")
+        .brand_logo_height("2.25rem")
         .favicon("/favicon.svg")
         .colors(Colors::new().primary("#E56A4A"))
         .default_theme_mode(ThemeMode::Dark)
+        .sidebar(Sidebar::new().width("17.5rem"))
         .theme("/build/halogen/theme.css")
         .stylesheet("/build/halogen-extensions/extensions.css")
         .asset_module(
@@ -32,8 +36,9 @@ pub fn panel() -> Panel<User> {
         )
         .home_url("/dashboard/endpoint")
         .navigation_groups([
-            NavigationGroup::new(Section::MediaProviders).icon(Icon::Sparkles),
-            NavigationGroup::new(Section::Debug).icon(Icon::Terminal),
+            NavigationGroup::new(Section::MediaProviders)
+                .icon(Icon::Image)
+                .collapsed(),
             NavigationGroup::new(Section::System).icon(Icon::Settings),
         ])
         .profile::<pages::ProfilePage>()
@@ -49,67 +54,66 @@ pub fn panel() -> Panel<User> {
         // Hidden secondary pages
         .custom_page::<custom_pages::ApiKeyUsagePage>()
         .custom_page::<custom_pages::PxpipePage>()
-        .custom_page::<custom_pages::ExperimentsPage>()
         .custom_page::<custom_pages::BasicChatPage>()
-        // Media Providers navigation items
-        .navigation_item(
-            NavigationItem::new("Web Fetch & Search")
-                .url("/dashboard/media-providers/web")
-                .group(Section::MediaProviders)
-                .icon(Icon::Globe)
-                .sort(1),
-        )
+        .custom_page::<custom_pages::LogsPage>()
+        .custom_page::<custom_pages::MitmPage>()
+        // Media Providers navigation items (collapsed accordion, exact original order)
         .navigation_item(
             NavigationItem::new("Embedding")
                 .url("/dashboard/media-providers/embedding")
                 .group(Section::MediaProviders)
                 .icon(Icon::Layers)
-                .sort(2),
+                .sort(1),
         )
         .navigation_item(
             NavigationItem::new("Image")
                 .url("/dashboard/media-providers/image")
                 .group(Section::MediaProviders)
                 .icon(Icon::Image)
-                .sort(3),
+                .sort(2),
         )
         .navigation_item(
             NavigationItem::new("Video")
                 .url("/dashboard/media-providers/video")
                 .group(Section::MediaProviders)
                 .icon(Icon::Video)
-                .sort(4),
+                .sort(3),
         )
         .navigation_item(
             NavigationItem::new("TTS")
                 .url("/dashboard/media-providers/tts")
                 .group(Section::MediaProviders)
                 .icon(Icon::Volume2)
-                .sort(5),
+                .sort(4),
         )
         .navigation_item(
             NavigationItem::new("STT")
                 .url("/dashboard/media-providers/stt")
                 .group(Section::MediaProviders)
                 .icon(Icon::Mic)
-                .sort(6),
+                .sort(5),
         )
         .navigation_item(
             NavigationItem::new("SystemOne")
                 .url("/dashboard/media-providers/systemone")
                 .group(Section::MediaProviders)
                 .icon(Icon::Cpu)
+                .sort(6),
+        )
+        .navigation_item(
+            NavigationItem::new("Web Fetch & Search")
+                .url("/dashboard/media-providers/web")
+                .group(Section::MediaProviders)
+                .icon(Icon::Globe)
                 .sort(7),
         )
-        // Debug group
+        // System group (exact original order + Users)
+        .custom_page::<custom_pages::ProxyPoolsPage>()
         .custom_page::<custom_pages::ConsoleLogPage>()
         .custom_page::<custom_pages::ErrorLogPage>()
-        .custom_page::<custom_pages::LogsPage>()
         .custom_page::<custom_pages::TranslatorPage>()
-        // System group
-        .custom_page::<custom_pages::ProxyPoolsPage>()
-        .custom_page::<custom_pages::MitmPage>()
         .custom_page::<custom_pages::SettingsPage>()
+        .custom_page::<custom_pages::ExperimentsPage>()
         .resource::<resources::UserResource>()
         // Parameterized & Media sub-routes inside Halogen's authenticated shell
         .authenticated_routes(|route| {
