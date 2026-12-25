@@ -97,10 +97,48 @@ pub async fn export_backup_value() -> laravel::Result<Value> {
     }))
 }
 
+const MAX_IMPORT_ITEMS: usize = 1_000;
+const PROTECTED_SETTINGS: &[&str] = &["password", "jwtSecret", "requireLogin"];
+
 pub async fn import_backup(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     if let Some(settings_value) = body.get("settings") {
-        settings::write(settings_value).await?;
+        let Some(incoming) = settings_value.as_object() else {
+            return Ok(Response::new(Json(json!({ "error": "settings must be a JSON object" }))).with_status(400));
+        };
+        let mut current = settings::read().await?;
+        let mut next = incoming.clone();
+        for key in PROTECTED_SETTINGS {
+            next.remove(*key);
+            if let Some(existing) = current.get(*key).cloned() {
+                next.insert((*key).to_string(), existing);
+            }
+        }
+        if let Some(map) = current.as_object_mut() {
+            map.clear();
+            for (k, v) in next {
+                map.insert(k, v);
+            }
+        } else {
+            current = Value::Object(next);
+        }
+        settings::write(&current).await?;
+    }
+    for field in [
+        "apiKeys",
+        "providerConnections",
+        "combos",
+        "providerNodes",
+        "proxyPools",
+    ] {
+        if let Some(list) = body.get(field).and_then(Value::as_array)
+            && list.len() > MAX_IMPORT_ITEMS
+        {
+            return Ok(Response::new(Json(json!({
+                "error": format!("{field} exceeds max import size ({MAX_IMPORT_ITEMS})")
+            })))
+            .with_status(400));
+        }
     }
     let mut imported =
         json!({ "apiKeys": 0, "providerConnections": 0, "combos": 0, "providerNodes": 0, "proxyPools": 0 });

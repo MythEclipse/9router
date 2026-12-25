@@ -163,6 +163,9 @@ fn file_meta(record: &Value) -> Value {
 
 /// `POST /api/v1/files` — store an uploaded file (JSON payload or raw text body).
 pub async fn store_file(request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let filename = body
         .get("filename")
@@ -194,14 +197,20 @@ pub async fn store_file(request: Request) -> laravel::Result<Response> {
 }
 
 /// `GET /api/v1/files` — list uploaded files.
-pub async fn list_files() -> laravel::Result<Json<Value>> {
+pub async fn list_files(request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     let records = kv::list("files").await?;
     let data: Vec<Value> = records.iter().map(file_meta).collect();
-    Ok(Json(json!({ "object": "list", "data": data })))
+    Ok(Response::new(Json(json!({ "object": "list", "data": data }))))
 }
 
 /// `GET /api/v1/files/{id}` — retrieve file metadata (or content when `?content=1`).
-pub async fn show_file(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn show_file(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     match kv::get("files", &id).await? {
         Some(record) => Ok(Response::new(Json(file_meta(&record)))),
         None => Ok(Response::new(Json(json!({
@@ -212,7 +221,10 @@ pub async fn show_file(Params(id): Params<String>) -> laravel::Result<Response> 
 }
 
 /// `DELETE /api/v1/files/{id}` — remove a file.
-pub async fn destroy_file(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn destroy_file(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     if kv::get("files", &id).await?.is_none() {
         return Ok(Response::new(Json(json!({
             "error": { "message": "File not found", "type": "invalid_request_error" }
@@ -245,6 +257,9 @@ fn batch_meta(record: &Value) -> Value {
 
 /// `POST /api/v1/batches` — create a batch from an uploaded input file.
 pub async fn store_batch(request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let Some(input_file_id) = body.get("input_file_id").and_then(Value::as_str) else {
         return Ok(Response::new(Json(json!({
@@ -281,14 +296,20 @@ pub async fn store_batch(request: Request) -> laravel::Result<Response> {
 }
 
 /// `GET /api/v1/batches` — list batches.
-pub async fn list_batches() -> laravel::Result<Json<Value>> {
+pub async fn list_batches(request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     let records = kv::list("batches").await?;
     let data: Vec<Value> = records.iter().map(batch_meta).collect();
-    Ok(Json(json!({ "object": "list", "data": data })))
+    Ok(Response::new(Json(json!({ "object": "list", "data": data }))))
 }
 
 /// `GET /api/v1/batches/{id}` — retrieve a batch.
-pub async fn show_batch(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn show_batch(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     match kv::get("batches", &id).await? {
         Some(record) => Ok(Response::new(Json(batch_meta(&record)))),
         None => Ok(Response::new(Json(json!({
@@ -299,7 +320,10 @@ pub async fn show_batch(Params(id): Params<String>) -> laravel::Result<Response>
 }
 
 /// `POST /api/v1/batches/{id}/cancel` — cancel a batch.
-pub async fn cancel_batch(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn cancel_batch(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     let Some(mut record) = kv::get("batches", &id).await? else {
         return Ok(Response::new(Json(json!({
             "error": { "message": "Batch not found", "type": "invalid_request_error" }
@@ -315,7 +339,10 @@ pub async fn cancel_batch(Params(id): Params<String>) -> laravel::Result<Respons
 }
 
 /// `DELETE /api/v1/batches/{id}` — delete a batch.
-pub async fn destroy_batch(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn destroy_batch(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     if kv::get("batches", &id).await?.is_none() {
         return Ok(Response::new(Json(json!({
             "error": { "message": "Batch not found", "type": "invalid_request_error" }
@@ -366,20 +393,58 @@ pub async fn search(request: Request) -> laravel::Result<Response> {
     chat::handle_value(request, ClientFormat::OpenAi, forward).await
 }
 
-/// `POST /api/v1/web/fetch` — fetch a URL and return text content.
+/// `POST /api/v1/web/fetch` — fetch a public URL and return bounded text content.
 pub async fn web_fetch(request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let Some(url) = body.get("url").and_then(Value::as_str) else {
+    let Some(raw_url) = body.get("url").and_then(Value::as_str) else {
         return Ok(Response::new(Json(json!({
             "error": { "message": "Missing url", "type": "invalid_request_error" }
         })))
         .with_status(400));
     };
-    match reqwest::get(url).await {
+    let (parsed_url, addrs) = match crate::services::gateway::proxy::resolve_and_validate_public_url(raw_url).await {
+        Ok(result) => result,
+        Err(message) => {
+            return Ok(Response::new(Json(json!({
+                "error": { "message": message, "type": "invalid_request_error" }
+            })))
+            .with_status(400));
+        }
+    };
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(host) = parsed_url.host_str()
+        && !addrs.is_empty()
+    {
+        let bare = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
+        builder = builder.resolve_to_addrs(bare, &addrs);
+    }
+    let client = match builder.build() {
+        Ok(client) => client,
+        Err(error) => {
+            return Ok(Response::new(Json(json!({
+                "error": { "message": format!("HTTP client error: {error}"), "type": "server_error" }
+            })))
+            .with_status(500));
+        }
+    };
+    const MAX_FETCH_BYTES: usize = 2 * 1024 * 1024;
+    match client.get(parsed_url.clone()).send().await {
         Ok(response) if response.status().is_success() => {
-            let text = response.text().await.unwrap_or_default();
+            let bytes = response.bytes().await.unwrap_or_default();
+            if bytes.len() > MAX_FETCH_BYTES {
+                return Ok(Response::new(Json(json!({
+                    "error": { "message": "Response exceeds 2 MB limit", "type": "invalid_request_error" }
+                })))
+                .with_status(413));
+            }
+            let text = String::from_utf8_lossy(&bytes).into_owned();
             Ok(Response::new(Json(json!({
-                "url": url,
+                "url": parsed_url.as_str(),
                 "content": text,
                 "fetchedAt": now_iso(),
             }))))
@@ -411,7 +476,10 @@ pub async fn video_extensions(request: Request) -> laravel::Result<Response> {
 }
 
 /// `GET /v1/videos/{id}` — fetch a previously recorded video job.
-pub async fn video_show(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn video_show(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     match kv::get("videoJobs", &id).await? {
         Some(job) => Ok(Response::new(Json(job))),
         None => Ok(Response::new(Json(
@@ -422,7 +490,10 @@ pub async fn video_show(Params(id): Params<String>) -> laravel::Result<Response>
 }
 
 /// `GET /v1/streams/{id}` — fetch a recorded stream descriptor.
-pub async fn stream_show(Params(id): Params<String>) -> laravel::Result<Response> {
+pub async fn stream_show(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     match kv::get("streams", &id).await? {
         Some(stream) => Ok(Response::new(Json(stream))),
         None => Ok(Response::new(Json(
@@ -437,6 +508,9 @@ pub async fn code_session_worker(
     Params((id, worker)): Params<(String, String)>,
     request: Request,
 ) -> laravel::Result<Response> {
+    if let Err(resp) = chat::authorize_request(&request).await {
+        return Ok(resp);
+    }
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let record = json!({
         "id": id,

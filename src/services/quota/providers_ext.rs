@@ -564,13 +564,24 @@ pub async fn fetch_custom_credits(
     } else {
         format!("/{quota_path}")
     };
+    if path.starts_with("//") {
+        return Ok((400, json!({ "error": "Invalid quotaPath" })));
+    }
+    let full_url = format!("{base_url}{path}");
+    let allow_test_loopback = std::env::var("APP_ENV").as_deref() == Ok("testing")
+        && (full_url.starts_with("http://127.0.0.1:") || full_url.starts_with("http://localhost:"));
+    if !allow_test_loopback
+        && let Err(err) = crate::services::gateway::proxy::validate_public_url(&full_url).await
+    {
+        return Ok((400, json!({ "error": err })));
+    }
     let key = connection
         .get("apiKey")
         .or_else(|| connection.get("accessToken"))
         .and_then(Value::as_str)
         .unwrap_or("");
     let resp = client
-        .get(format!("{base_url}{path}"))
+        .get(&full_url)
         .bearer_auth(key)
         .header(ACCEPT, "application/json")
         .send()

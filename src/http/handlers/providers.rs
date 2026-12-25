@@ -39,8 +39,32 @@ fn mirror_proxy_pool_id(body: &mut Value, existing: Option<&Value>) {
     map.insert("providerSpecificData".into(), Value::Object(psd));
 }
 
+async fn validate_provider_base_urls(body: &Value) -> Result<(), String> {
+    for candidate in [
+        body.get("baseUrl").and_then(Value::as_str),
+        body.get("providerSpecificData")
+            .and_then(|d| d.get("baseUrl"))
+            .and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.trim().is_empty())
+    {
+        if std::env::var("APP_ENV").as_deref() == Ok("testing")
+            && (candidate.starts_with("http://127.0.0.1:") || candidate.starts_with("http://localhost:"))
+        {
+            continue;
+        }
+        crate::services::gateway::proxy::validate_public_url(candidate).await?;
+    }
+    Ok(())
+}
+
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Err(error) = validate_provider_base_urls(&body).await {
+        return Ok(Response::new(Json(json!({ "error": error }))).with_status(400));
+    }
     if let Some(id) = body.get("id").and_then(Value::as_str).map(str::to_string)
         && let Some(existing) = providers::get(&id).await?
     {
@@ -63,6 +87,9 @@ pub async fn show(Params(id): Params<String>) -> laravel::Result<Response> {
 
 pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Err(error) = validate_provider_base_urls(&body).await {
+        return Ok(Response::new(Json(json!({ "error": error }))).with_status(400));
+    }
     let existing = providers::get(&id).await?;
     if let Some(ref ex) = existing {
         mirror_proxy_pool_id(&mut body, Some(ex));

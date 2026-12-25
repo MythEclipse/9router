@@ -730,7 +730,13 @@ async fn build_upstream_for_connection(
     let secret = connection
         .as_ref()
         .and_then(connection_secret)
-        .or_else(|| env_api_key(&provider_id))
+        .or_else(|| {
+            if target.node_provider_id.is_none() {
+                env_api_key(&provider_id)
+            } else {
+                None
+            }
+        })
         .or_else(|| if no_auth { Some(String::new()) } else { None })?;
 
     let base_override = target.node_base_url.clone().or_else(|| {
@@ -830,6 +836,18 @@ async fn build_upstream_for_connection(
         }
         if let Some(Value::Object(custom)) = &target.node_headers {
             for (k, v) in custom {
+                let lower = k.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "host"
+                        | "content-length"
+                        | "transfer-encoding"
+                        | "connection"
+                        | "keep-alive"
+                        | "proxy-authorization"
+                ) {
+                    continue;
+                }
                 if let (Some(vs), Ok(hn), Ok(hv)) = (
                     v.as_str(),
                     HeaderName::from_bytes(k.as_bytes()),
@@ -1129,8 +1147,15 @@ fn endpoint_allowed(record: &Value, path: &str) -> bool {
         return true;
     }
     let path_lower = path.to_ascii_lowercase();
-    list.iter()
-        .any(|item| path_lower.ends_with(item) || path_lower.contains(item.as_str()))
+    list.iter().any(|item| {
+        let normalized = item.trim_end_matches('/');
+        if normalized.is_empty() {
+            return false;
+        }
+        path_lower == normalized
+            || path_lower.ends_with(normalized)
+            || path_lower.ends_with(&format!("{normalized}/"))
+    })
 }
 
 fn expiry_passed(record: &Value) -> bool {
@@ -1158,19 +1183,94 @@ fn expiry_passed(record: &Value) -> bool {
 
 fn client_ip(request: &Request) -> String {
     request
-        .header("x-forwarded-for")
-        .and_then(|value| value.split(',').next())
+        .header("x-real-ip")
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .or_else(|| request.header("x-real-ip").map(str::trim))
+        .or_else(|| {
+            request
+                .header("x-forwarded-for")
+                .and_then(|value| value.rsplit(',').next())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
         .unwrap_or("127.0.0.1")
         .to_string()
 }
 
+/// Public gateway authentication gate used by `/v1/*` and `/api/v1/*` handlers.
+/// Fails closed unless `settings.requireApiKey` is explicitly set to `false`.
+pub async fn authorize_request(request: &Request) -> Result<Option<Value>, Response> {
+    authorize(request).await
+}
+
+async fn api_key_required() -> bool {
+    if let Ok(stored) = settings::read().await
+        && let Some(required) = stored.get("requireApiKey").and_then(Value::as_bool)
+    {
+        return required;
+    }
+    true
+}
+
+const AUTH_FAIL_WINDOW_SECS: u64 = 60;
+const AUTH_FAIL_MAX: u32 = 30;
+
+fn auth_fail_tracker() -> &'static std::sync::Mutex<HashMap<String, (u32, std::time::Instant)>> {
+    static TRACKER: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (u32, std::time::Instant)>>> =
+        std::sync::OnceLock::new();
+    TRACKER.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn is_auth_rate_limited(ip: &str) -> bool {
+    let mut guard = auth_fail_tracker().lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    let window = std::time::Duration::from_secs(AUTH_FAIL_WINDOW_SECS);
+    if let Some((count, since)) = guard.get_mut(ip) {
+        if now.duration_since(*since) > window {
+            *count = 0;
+            *since = now;
+            return false;
+        }
+        return *count >= AUTH_FAIL_MAX;
+    }
+    false
+}
+
+fn record_auth_failure(ip: &str) {
+    let mut guard = auth_fail_tracker().lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    let window = std::time::Duration::from_secs(AUTH_FAIL_WINDOW_SECS);
+    if guard.len() > 4096 {
+        guard.retain(|_, (_, since)| now.duration_since(*since) <= window);
+    }
+    guard
+        .entry(ip.to_string())
+        .and_modify(|(count, since)| {
+            if now.duration_since(*since) > window {
+                *count = 1;
+                *since = now;
+            } else {
+                *count = count.saturating_add(1);
+            }
+        })
+        .or_insert((1, now));
+}
+
 async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
+    let ip = client_ip(request);
     let Some(key) = extract_api_key(request) else {
+        if api_key_required().await {
+            if is_auth_rate_limited(&ip) {
+                return Err(deny(429, "Too many failed authentication attempts.", "rate_limit_exceeded"));
+            }
+            record_auth_failure(&ip);
+            return Err(deny(401, "Missing API key.", "invalid_api_key"));
+        }
         return Ok(None);
     };
+    if is_auth_rate_limited(&ip) {
+        return Err(deny(429, "Too many failed authentication attempts.", "rate_limit_exceeded"));
+    }
     match api_keys::find_by_key(&key).await {
         Ok(Some(record)) => {
             let active = record.get("isActive").and_then(Value::as_bool).unwrap_or(true);
@@ -1241,8 +1341,11 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
             }
             Ok(Some(record))
         }
-        Ok(None) => Err(deny(401, "Invalid or expired API key.", "invalid_api_key")),
-        Err(_) => Ok(None),
+        Ok(None) => {
+            record_auth_failure(&ip);
+            Err(deny(401, "Invalid or expired API key.", "invalid_api_key"))
+        }
+        Err(_) => Err(deny(503, "Authentication service temporarily unavailable.", "auth_unavailable")),
     }
 }
 
@@ -3020,13 +3123,27 @@ pub async fn passthrough_tracked(request: Request, suffix: &str) -> laravel::Res
 
 async fn passthrough_inner(request: Request, suffix: &str, track_video: bool) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let _key_record = match authorize(&request).await {
+    let key_record = match authorize(&request).await {
         Ok(record) => record,
         Err(response) => return Ok(response),
     };
     let Some(model_str) = body.get("model").and_then(Value::as_str).map(str::to_string) else {
         return Ok(error_response(ClientFormat::OpenAi, 400, "Missing model"));
     };
+    if let Some(record) = &key_record
+        && !model_allowed(record, &model_str)
+    {
+        return Ok(error_response(
+            ClientFormat::OpenAi,
+            403,
+            "Model is not allowed for this API key.",
+        ));
+    }
+    if let Some(record) = &key_record
+        && let Some(key_id) = record.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())
+    {
+        let _ = api_keys::add_usage(key_id, 0, 1).await;
+    }
     let targets = resolve_candidates(&model_str).await;
     if targets.is_empty() {
         return Ok(error_response(

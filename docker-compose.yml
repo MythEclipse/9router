@@ -4,11 +4,13 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "20128:20128"
+      - "127.0.0.1:20128:20128"
     environment:
-      - INITIAL_PASSWORD=${INITIAL_PASSWORD:-change-me}
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - INITIAL_PASSWORD=${INITIAL_PASSWORD:?INITIAL_PASSWORD must be set}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set}
       # - APP_KEY=
-      # - JWT_SECRET=
     volumes:
       - 9router-data:/var/lib/9router
 

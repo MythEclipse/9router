@@ -10,7 +10,9 @@ async fn is_authorized(auth_guard: &Auth<User>, request: &Request) -> bool {
     if !auth::login_required().await {
         return true;
     }
-    if auth::session_from_cookie_header(request.header("cookie")).is_some() {
+    if let Some(claims) = auth::session_from_cookie_header(request.header("cookie"))
+        && claims.get("role").and_then(serde_json::Value::as_str) == Some("admin")
+    {
         return true;
     }
     auth_guard
@@ -30,11 +32,16 @@ pub async fn require_dashboard_auth(auth_guard: Auth<User>, request: Request, ne
     let method = request.method().to_string();
     let path = request.path().to_string();
     let ip = request
-        .header("x-forwarded-for")
-        .and_then(|value| value.split(',').next())
+        .header("x-real-ip")
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .or_else(|| request.header("x-real-ip").map(str::trim))
+        .or_else(|| {
+            request
+                .header("x-forwarded-for")
+                .and_then(|value| value.rsplit(',').next())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
         .unwrap_or("127.0.0.1")
         .to_string();
     let authorized = is_authorized(&auth_guard, &request).await;

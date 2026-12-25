@@ -7,6 +7,7 @@ use crate::services::storage::{kv, now_iso, proxy_pools};
 
 const POLL_MS: u64 = 1_000;
 const RECENT_JOBS: usize = 10;
+const MAX_IMPORT_ENTRIES: usize = 500;
 
 #[laravel::query]
 pub struct ImportJobQuery {
@@ -20,6 +21,12 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     };
     if entries.is_empty() {
         return Ok(Response::new(Json(json!({ "error": "Nothing to import" }))).with_status(400));
+    }
+    if entries.len() > MAX_IMPORT_ENTRIES {
+        return Ok(Response::new(Json(json!({
+            "error": format!("Too many entries (max {MAX_IMPORT_ENTRIES})")
+        })))
+        .with_status(400));
     }
 
     let mut validated = Vec::with_capacity(entries.len());

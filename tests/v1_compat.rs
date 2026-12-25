@@ -125,8 +125,11 @@ async fn count_tokens_estimates_input(app: Application) {
 
 #[laravel::test]
 async fn files_and_batches_lifecycle(app: Application) {
+    let key = seed_key().await;
+    let auth = format!("Bearer {key}");
     let file = app
         .post("/api/v1/files")
+        .header("authorization", &auth)
         .json(json!({
             "filename": "batch.jsonl",
             "purpose": "batch",
@@ -139,17 +142,20 @@ async fn files_and_batches_lifecycle(app: Application) {
     let file_id = file.json()["id"].as_str().unwrap().to_string();
 
     app.get("/api/v1/files")
+        .header("authorization", &auth)
         .await
         .assert_ok()
         .assert_json_path("data.0.id", json!(file_id));
 
     app.get(format!("/api/v1/files/{file_id}"))
+        .header("authorization", &auth)
         .await
         .assert_ok()
         .assert_json_path("id", json!(file_id));
 
     let batch = app
         .post("/api/v1/batches")
+        .header("authorization", &auth)
         .json(json!({ "input_file_id": file_id, "endpoint": "/v1/chat/completions" }))
         .await;
     batch
@@ -160,16 +166,19 @@ async fn files_and_batches_lifecycle(app: Application) {
     let batch_id = batch.json()["id"].as_str().unwrap().to_string();
 
     app.post(format!("/api/v1/batches/{batch_id}/cancel"))
+        .header("authorization", &auth)
         .await
         .assert_ok()
         .assert_json_path("status", json!("cancelled"));
 
     app.delete(format!("/api/v1/batches/{batch_id}"))
+        .header("authorization", &auth)
         .await
         .assert_ok()
         .assert_json_path("deleted", json!(true));
 
     app.delete(format!("/api/v1/files/{file_id}"))
+        .header("authorization", &auth)
         .await
         .assert_ok()
         .assert_json_path("deleted", json!(true));
@@ -199,7 +208,24 @@ async fn responses_compact_and_models_info(app: Application) {
 
 #[laravel::test]
 async fn web_fetch_validates_url(app: Application) {
-    app.post("/api/v1/web/fetch").json(json!({})).await.assert_status(400);
+    let key = seed_key().await;
+    let auth = format!("Bearer {key}");
+    app.post("/api/v1/web/fetch").json(json!({})).await.assert_status(401);
+    app.post("/api/v1/web/fetch")
+        .header("authorization", &auth)
+        .json(json!({}))
+        .await
+        .assert_status(400);
+    app.post("/api/v1/web/fetch")
+        .header("authorization", &auth)
+        .json(json!({ "url": "http://127.0.0.1:20128/api/health" }))
+        .await
+        .assert_status(400);
+    app.post("/api/v1/web/fetch")
+        .header("authorization", &auth)
+        .json(json!({ "url": "http://169.254.169.254/latest/meta-data/" }))
+        .await
+        .assert_status(400);
 }
 
 #[laravel::test]
@@ -216,11 +242,21 @@ async fn video_stream_code_session_and_api_chat_endpoints(app: Application) {
         .json(json!({ "model": "openai/gpt-4o-mini", "prompt": "a cat" }))
         .await
         .assert_ok();
-    app.get("/api/v1/videos/chatcmpl-mock").await.assert_ok();
-    app.get("/api/v1/videos/missing").await.assert_status(404);
-    app.get("/api/v1/streams/missing").await.assert_status(404);
+    app.get("/api/v1/videos/chatcmpl-mock")
+        .header("authorization", &auth)
+        .await
+        .assert_ok();
+    app.get("/api/v1/videos/missing")
+        .header("authorization", &auth)
+        .await
+        .assert_status(404);
+    app.get("/api/v1/streams/missing")
+        .header("authorization", &auth)
+        .await
+        .assert_status(404);
 
     app.post("/api/v1/code/sessions/s1/worker/w1")
+        .header("authorization", &auth)
         .json(json!({ "task": "build" }))
         .await
         .assert_status(202)

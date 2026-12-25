@@ -7,42 +7,56 @@ use crate::services::storage::proxy_pools;
 
 const API: &str = "https://api.netlify.com/api/v1";
 const FUNCTION_NAME: &str = "relay";
-const RELAY_CODE: &str = r##"exports.handler = async (event) => {
-  const headers = {};
-  for (const [key, value] of Object.entries(event.headers || {})) headers[key.toLowerCase()] = value;
+fn relay_code(secret: &str) -> String {
+    format!(
+        r##"const crypto = require("crypto");
+const RELAY_SECRET = {secret_json};
+exports.handler = async (event) => {{
+  const headers = {{}};
+  for (const [key, value] of Object.entries(event.headers || {{}})) headers[key.toLowerCase()] = value;
+  const provided = String(headers["x-relay-secret"] || "");
+  const a = Buffer.from(provided);
+  const b = Buffer.from(RELAY_SECRET);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {{
+    return {{ statusCode: 401, headers: {{ "content-type": "application/json" }}, body: JSON.stringify({{ error: "Unauthorized relay request" }}) }};
+  }}
   const target = headers["x-relay-target"];
   const relayPath = headers["x-relay-path"] || "/";
-  if (!target) return { statusCode: 400, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: "Missing x-relay-target header" }) };
+  if (!target) return {{ statusCode: 400, headers: {{ "content-type": "application/json" }}, body: JSON.stringify({{ error: "Missing x-relay-target header" }}) }};
+  if (!/^https?:\/\//i.test(target)) return {{ statusCode: 400, headers: {{ "content-type": "application/json" }}, body: JSON.stringify({{ error: "Invalid target scheme" }}) }};
   const targetUrl = target.replace(/\/$/, "") + relayPath;
-  const forwardHeaders = { ...event.headers };
-  for (const key of Object.keys(forwardHeaders)) {
+  const forwardHeaders = {{ ...event.headers }};
+  for (const key of Object.keys(forwardHeaders)) {{
     const lower = key.toLowerCase();
-    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "host") delete forwardHeaders[key];
-  }
-  try {
-    const upstream = await fetch(targetUrl, {
+    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "x-relay-secret" || lower === "host") delete forwardHeaders[key];
+  }}
+  try {{
+    const upstream = await fetch(targetUrl, {{
       method: event.httpMethod,
       headers: forwardHeaders,
       body: event.httpMethod !== "GET" && event.httpMethod !== "HEAD" && event.body
         ? event.isBase64Encoded ? Buffer.from(event.body, "base64") : event.body
         : undefined,
-    });
-    const responseHeaders = {};
-    upstream.headers.forEach((value, key) => { responseHeaders[key] = value; });
+    }});
+    const responseHeaders = {{}};
+    upstream.headers.forEach((value, key) => {{ responseHeaders[key] = value; }});
     const contentType = upstream.headers.get("content-type") || "";
     const isText = /^(text\/|[^;]*json|[^;]*event-stream|[^;]*javascript|[^;]*xml|[^;]*urlencoded)/i.test(contentType);
     const rawBody = Buffer.from(await upstream.arrayBuffer());
-    return {
+    return {{
       statusCode: upstream.status,
       headers: responseHeaders,
       body: isText ? rawBody.toString("utf8") : rawBody.toString("base64"),
       isBase64Encoded: !isText,
-    };
-  } catch (error) {
-    return { statusCode: 502, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: error.message || "Relay fetch failed" }) };
-  }
-};
-"##;
+    }};
+  }} catch (error) {{
+    return {{ statusCode: 502, headers: {{ "content-type": "application/json" }}, body: JSON.stringify({{ error: error.message || "Relay fetch failed" }}) }};
+  }}
+}};
+"##,
+        secret_json = serde_json::to_string(secret).unwrap_or_else(|_| "\"\"".to_string())
+    )
+}
 
 #[derive(Debug)]
 pub struct DeployError {
@@ -97,7 +111,8 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
         .filter(|url| !url.is_empty())
         .ok_or_else(|| failure(502, "Netlify created a site without returning its URL"))?;
 
-    let zip = relay_zip();
+    let relay_secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let zip = relay_zip(&relay_secret);
     let hash = hex::encode(Sha256::digest(&zip));
     let deploy_response = headers(client.post(format!("{API}/sites/{site_id}/deploys")))
         .json(&json!({ "functions": { FUNCTION_NAME: hash } }))
@@ -167,6 +182,7 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
     let proxy_pool = proxy_pools::create(&json!({
         "name": name,
         "proxyUrl": deploy_url,
+        "relaySecret": relay_secret,
         "type": "netlify",
         "noProxy": "",
         "isActive": true,
@@ -177,9 +193,10 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
     Ok(DeployResult { proxy_pool, deploy_url })
 }
 
-fn relay_zip() -> Vec<u8> {
+fn relay_zip(secret: &str) -> Vec<u8> {
     let name = b"relay.js";
-    let content = RELAY_CODE.as_bytes();
+    let script = relay_code(secret);
+    let content = script.as_bytes();
     let checksum = crc32(content);
     let mut local = Vec::new();
     push_u32(&mut local, 0x0403_4b50);

@@ -16,6 +16,10 @@ ExecStart=/opt/9router/current/9router --host 127.0.0.1 --port 2028
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/9router
 MemoryMax=2G
 TasksMax=256
 

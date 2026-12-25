@@ -4,9 +4,33 @@ use serde_json::{Value, json};
 
 use crate::services::storage::{api_keys, kv, now_iso, providers as provider_store, settings};
 
-/// `GET /api/settings/history` — settings change history.
+fn redact_settings_snapshot(mut snapshot: Value) -> Value {
+    if let Some(map) = snapshot.as_object_mut() {
+        map.remove("password");
+        map.remove("jwtSecret");
+        if let Some(auto_backup) = map.get_mut("autoBackup").and_then(Value::as_object_mut) {
+            auto_backup.remove("tgBotToken");
+            auto_backup.remove("ghToken");
+        }
+    }
+    snapshot
+}
+
+/// `GET /api/settings/history` — settings change history (secrets redacted).
 pub async fn settings_history() -> laravel::Result<Json<Value>> {
-    Ok(Json(json!({ "history": settings::history().await? })))
+    let history: Vec<Value> = settings::history()
+        .await?
+        .into_iter()
+        .map(|mut entry| {
+            if let Some(map) = entry.as_object_mut()
+                && let Some(snapshot) = map.remove("settings")
+            {
+                map.insert("settings".into(), redact_settings_snapshot(snapshot));
+            }
+            entry
+        })
+        .collect();
+    Ok(Json(json!({ "history": history })))
 }
 
 /// `POST /api/settings/rollback` — restore a settings snapshot by history id.
@@ -126,19 +150,35 @@ pub async fn require_login_show() -> laravel::Result<Json<Value>> {
 }
 
 /// `POST /api/settings/require-login` — set the dashboard login requirement.
-pub async fn require_login_update(request: Request) -> laravel::Result<Json<Value>> {
+pub async fn require_login_update(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let enabled = body
         .get("requireLogin")
         .or_else(|| body.get("enabled"))
         .and_then(Value::as_bool)
         .unwrap_or(true);
+    if !enabled {
+        let Some(password) = body
+            .get("currentPassword")
+            .or_else(|| body.get("password"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(Response::new(Json(json!({
+                "error": "Current password is required to disable dashboard login"
+            })))
+            .with_status(401));
+        };
+        if !crate::auth::password_matches(password).await {
+            return Ok(Response::new(Json(json!({ "error": "Invalid password" }))).with_status(401));
+        }
+    }
     let mut current = settings::read().await?;
     if let Some(object) = current.as_object_mut() {
         object.insert("requireLogin".into(), json!(enabled));
     }
     settings::write(&current).await?;
-    Ok(Json(json!({ "requireLogin": enabled })))
+    Ok(Response::new(Json(json!({ "requireLogin": enabled }))))
 }
 
 /// `POST /api/settings/proxy-test` — test a proxy URL and verify its egress IP.
@@ -161,6 +201,9 @@ pub async fn proxy_test(request: Request) -> laravel::Result<Json<Value>> {
         .and_then(Value::as_str)
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .unwrap_or("https://google.com/");
+    if let Err(error) = crate::services::gateway::proxy::validate_public_url(target).await {
+        return Ok(Json(json!({ "ok": false, "error": error })));
+    }
     let host_ip_hint = body.get("hostIp").and_then(Value::as_str);
 
     let outcome = crate::services::gateway::proxy::probe_proxy(url, target, host_ip_hint, None).await;
@@ -477,6 +520,20 @@ fn urlencode(value: &str) -> String {
         .collect()
 }
 
+async fn validate_oauth_token_url(token_url: &str) -> Result<(), String> {
+    if !token_url.starts_with("https://") {
+        if std::env::var("APP_ENV").as_deref() == Ok("testing")
+            && (token_url.starts_with("http://127.0.0.1:") || token_url.starts_with("http://localhost:"))
+        {
+            return Ok(());
+        }
+        return Err("OAuth token URL must use HTTPS".to_string());
+    }
+    crate::services::gateway::proxy::validate_public_url(token_url)
+        .await
+        .map(|_| ())
+}
+
 async fn oauth_callback(provider: &str, body: &Value) -> laravel::Result<Response> {
     let code = body.get("code").and_then(Value::as_str).unwrap_or("");
     let state = body.get("state").and_then(Value::as_str).unwrap_or("");
@@ -497,6 +554,9 @@ async fn oauth_callback(provider: &str, body: &Value) -> laravel::Result<Respons
         let _ = kv::delete("oauthStates", state).await;
     }
     let token_url = stored.get("tokenUrl").and_then(Value::as_str).unwrap_or("");
+    if let Err(error) = validate_oauth_token_url(token_url).await {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400));
+    }
     let redirect_uri = stored.get("redirectUri").and_then(Value::as_str).unwrap_or("");
     let client_id = stored.get("clientId").and_then(Value::as_str).unwrap_or("");
     let client_secret = stored.get("clientSecret").and_then(Value::as_str).unwrap_or("");
@@ -586,8 +646,8 @@ async fn oauth_refresh(provider: &str, body: &Value) -> laravel::Result<Response
     if config.client_id.is_empty() {
         return Ok(Response::new(Json(json!({ "ok": false, "error": "Missing OAuth client id" }))).with_status(400));
     }
-    if !config.token_url.starts_with("https://") {
-        return Ok(Response::new(Json(json!({ "ok": false, "error": "OAuth token URL must use HTTPS" }))).with_status(400));
+    if let Err(error) = validate_oauth_token_url(&config.token_url).await {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400));
     }
     let response = match reqwest::Client::new()
         .post(&config.token_url)

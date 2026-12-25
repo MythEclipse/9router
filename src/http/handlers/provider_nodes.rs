@@ -8,8 +8,25 @@ pub async fn index() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "nodes": store::list().await? })))
 }
 
+async fn validate_node_base_url(body: &Value) -> Result<(), String> {
+    let Some(base_url) = body.get("baseUrl").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    if std::env::var("APP_ENV").as_deref() == Ok("testing")
+        && (base_url.starts_with("http://127.0.0.1:") || base_url.starts_with("http://localhost:"))
+    {
+        return Ok(());
+    }
+    crate::services::gateway::proxy::validate_public_url(base_url)
+        .await
+        .map(|_| ())
+}
+
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Err(error) = validate_node_base_url(&body).await {
+        return Ok(Response::new(Json(json!({ "error": error }))).with_status(400));
+    }
     if let Some(id) = body.get("id").and_then(Value::as_str)
         && let Some(updated) = store::update(id, &body).await?
     {
@@ -28,6 +45,9 @@ pub async fn show(Params(id): Params<String>) -> laravel::Result<Response> {
 
 pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Err(error) = validate_node_base_url(&body).await {
+        return Ok(Response::new(Json(json!({ "error": error }))).with_status(400));
+    }
     match store::update(&id, &body).await? {
         Some(node) => Ok(Response::new(Json(node))),
         None => Ok(Response::new(Json(json!({ "error": "Provider node not found" }))).with_status(404)),
@@ -36,6 +56,9 @@ pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Re
 
 pub async fn update_from_body(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Err(error) = validate_node_base_url(&body).await {
+        return Ok(Response::new(Json(json!({ "error": error }))).with_status(400));
+    }
     let Some(id) = body.get("id").and_then(Value::as_str) else {
         return Ok(Response::new(Json(json!({ "error": "Provider node id is required" }))).with_status(400));
     };
@@ -59,13 +82,15 @@ pub async fn validate(request: Request) -> laravel::Result<Json<Value>> {
     let base_url = body.get("baseUrl").and_then(Value::as_str).unwrap_or("");
     let mut errors = Vec::new();
     if base_url.is_empty() {
-        errors.push("Missing baseUrl");
+        errors.push("Missing baseUrl".to_string());
     } else if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-        errors.push("baseUrl must start with http:// or https://");
+        errors.push("baseUrl must start with http:// or https://".to_string());
+    } else if let Err(message) = crate::services::gateway::proxy::validate_public_url(base_url).await {
+        errors.push(message);
     }
     let name = body.get("name").and_then(Value::as_str).unwrap_or("");
     if name.is_empty() {
-        errors.push("Missing name");
+        errors.push("Missing name".to_string());
     }
     Ok(Json(json!({ "ok": errors.is_empty(), "errors": errors })))
 }

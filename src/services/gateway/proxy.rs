@@ -539,6 +539,90 @@ pub fn build_http_client(proxy: Option<&str>, timeout: Option<Duration>) -> Resu
     builder.build().map_err(|e| format!("Proxy client error: {e}"))
 }
 
+/// Return `true` only if `ip` is a globally routable public address.
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                // Carrier-grade NAT (100.64.0.0/10)
+                || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
+                // Benchmarking (198.18.0.0/15)
+                || (octets[0] == 198 && (octets[1] & 0xfe) == 18))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local (fc00::/7)
+                || (seg0 & 0xfe00) == 0xfc00
+                // Link-local (fe80::/10)
+                || (seg0 & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Validate that `raw` is an `http`/`https` URL and return the parsed URL alongside
+/// its validated public socket addresses so callers can pin DNS against rebinding.
+pub async fn resolve_and_validate_public_url(raw: &str) -> Result<(url::Url, Vec<std::net::SocketAddr>), String> {
+    let parsed = url::Url::parse(raw.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Only http:// and https:// URLs are allowed".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| "URL must include a valid host".to_string())?;
+    let host_unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&host);
+    if host_unbracketed == "localhost"
+        || host_unbracketed.ends_with(".localhost")
+        || host_unbracketed.ends_with(".local")
+        || host_unbracketed == "metadata.google.internal"
+    {
+        return Err("Requests to local or internal hosts are blocked".to_string());
+    }
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    if let Ok(ip) = IpAddr::from_str(host_unbracketed) {
+        if !is_public_ip(ip) {
+            return Err("Requests to private, loopback, or reserved IP addresses are blocked".to_string());
+        }
+        return Ok((parsed, vec![std::net::SocketAddr::new(ip, port)]));
+    }
+    let addrs = tokio::net::lookup_host((host_unbracketed, port))
+        .await
+        .map_err(|e| format!("Failed to resolve host: {e}"))?;
+    let mut validated = Vec::new();
+    for addr in addrs {
+        if !is_public_ip(addr.ip()) {
+            return Err("URL resolves to a private, loopback, or reserved IP address".to_string());
+        }
+        validated.push(addr);
+    }
+    if validated.is_empty() {
+        return Err("Host did not resolve to any IP address".to_string());
+    }
+    Ok((parsed, validated))
+}
+
+/// Validate that `raw` is an `http`/`https` URL resolving strictly to public IP addresses.
+pub async fn validate_public_url(raw: &str) -> Result<url::Url, String> {
+    resolve_and_validate_public_url(raw).await.map(|(url, _)| url)
+}
+
 /// Validate an IPv4 or IPv6 literal (with optional surrounding `[...]`).
 pub fn is_ip_address(value: &str) -> bool {
     let trimmed = value.trim();

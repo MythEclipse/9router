@@ -75,7 +75,14 @@ pub async fn send_now() -> Result<Value, String> {
 
     let now = now_iso();
     let result = async {
-        let payload = export_backup_value().await.map_err(|error| error.to_string())?;
+        let mut payload = export_backup_value().await.map_err(|error| error.to_string())?;
+        if let Some(settings_obj) = payload.get_mut("settings").and_then(Value::as_object_mut) {
+            settings_obj.remove("jwtSecret");
+            if let Some(ab) = settings_obj.get_mut("autoBackup").and_then(Value::as_object_mut) {
+                ab.remove("tgBotToken");
+                ab.remove("ghToken");
+            }
+        }
         let mut bytes = serde_json::to_vec_pretty(&payload).map_err(|error| error.to_string())?;
         let size_bytes = bytes.len();
         if bytes.len() > MAX_BACKUP_BYTES {

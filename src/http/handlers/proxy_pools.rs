@@ -5,6 +5,19 @@ use serde_json::{Value, json};
 use crate::services::gateway::{proxy, vpn_rotation};
 use crate::services::storage::{now_iso, providers as provider_store, proxy_pools as store};
 
+fn redact_pool(mut pool: Value) -> Value {
+    if let Some(map) = pool.as_object_mut() {
+        map.remove("relaySecret");
+        for field in ["proxyUrl", "url", "proxy"] {
+            if let Some(raw) = map.get(field).and_then(Value::as_str).map(str::to_string) {
+                let redacted = proxy::redact_proxy_url(&raw);
+                map.insert(field.to_string(), json!(redacted));
+            }
+        }
+    }
+    pool
+}
+
 fn count_bound_connections(connections: &[Value], pool_id: &str) -> usize {
     connections
         .iter()
@@ -48,6 +61,7 @@ pub async fn index(request: Request) -> laravel::Result<Json<Value>> {
             }
             p
         })
+        .map(redact_pool)
         .collect();
     let _ = &mut pools;
     Ok(Json(json!({ "proxyPools": pools })))
@@ -58,15 +72,15 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     if let Some(id) = body.get("id").and_then(Value::as_str)
         && let Some(updated) = store::update(id, &body).await?
     {
-        return Ok(Response::new(Json(json!({ "proxyPool": updated }))));
+        return Ok(Response::new(Json(json!({ "proxyPool": redact_pool(updated) }))));
     }
     let created = store::create(&body).await?;
-    Ok(Response::new(Json(json!({ "proxyPool": created }))).with_status(201))
+    Ok(Response::new(Json(json!({ "proxyPool": redact_pool(created) }))).with_status(201))
 }
 
 pub async fn show(Params(id): Params<String>) -> laravel::Result<Response> {
     match store::get(&id).await? {
-        Some(pool) => Ok(Response::new(Json(pool))),
+        Some(pool) => Ok(Response::new(Json(redact_pool(pool)))),
         None => Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404)),
     }
 }
@@ -74,7 +88,7 @@ pub async fn show(Params(id): Params<String>) -> laravel::Result<Response> {
 pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     match store::update(&id, &body).await? {
-        Some(pool) => Ok(Response::new(Json(pool))),
+        Some(pool) => Ok(Response::new(Json(redact_pool(pool)))),
         None => Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404)),
     }
 }
@@ -220,6 +234,9 @@ pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Resu
         })
         .unwrap_or_else(|| "https://google.com/".to_string());
     let host_ip_hint = body.get("hostIp").and_then(Value::as_str);
+    if let Err(error) = proxy::validate_public_url(&target).await {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400));
+    }
 
     let outcome = proxy::probe_proxy(&url, &target, host_ip_hint, None).await;
     let tested_at = now_iso();

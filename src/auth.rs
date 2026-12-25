@@ -31,6 +31,11 @@ fn secret() -> &'static [u8] {
         let generated = uuid::Uuid::new_v4().simple().to_string() + &uuid::Uuid::new_v4().simple().to_string();
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(&file, &generated);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+        }
         generated.into_bytes()
     })
 }
@@ -128,16 +133,32 @@ pub fn session_from_cookie_header(cookie: Option<&str>) -> Option<serde_json::Va
     verify_token(&token)
 }
 
+fn cookie_secure_flag() -> &'static str {
+    if matches!(std::env::var("COOKIE_SECURE").as_deref(), Ok("true") | Ok("1")) {
+        return "; Secure";
+    }
+    if matches!(std::env::var("COOKIE_SECURE").as_deref(), Ok("false") | Ok("0")) {
+        return "";
+    }
+    let is_prod = std::env::var("APP_ENV").as_deref() == Ok("production");
+    let is_https = std::env::var("APP_URL")
+        .map(|u| u.trim().to_ascii_lowercase().starts_with("https://"))
+        .unwrap_or(false);
+    if is_prod || is_https { "; Secure" } else { "" }
+}
+
 pub fn cookie_header(token: &str) -> String {
-    format!("auth_token={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={SESSION_MAX_AGE_SEC}")
+    let secure = cookie_secure_flag();
+    format!("auth_token={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={SESSION_MAX_AGE_SEC}{secure}")
 }
 
 pub fn clear_cookie_header() -> String {
-    "auth_token=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0".to_string()
+    let secure = cookie_secure_flag();
+    format!("auth_token=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0{secure}")
 }
 
 /// Verify the dashboard password against the stored bcrypt hash, falling back to
-/// `INITIAL_PASSWORD` (then the fork default) when no password has been set.
+/// `INITIAL_PASSWORD` (then the fork default outside production) when no password has been set.
 pub async fn password_matches(password: &str) -> bool {
     if password.is_empty() {
         return false;
@@ -147,8 +168,19 @@ pub async fn password_matches(password: &str) -> bool {
     {
         return laravel::hash::check(password, &hash).await;
     }
-    let initial = std::env::var("INITIAL_PASSWORD").unwrap_or_else(|_| DEFAULT_PASSWORD.to_string());
-    password == initial
+    let configured = std::env::var("INITIAL_PASSWORD")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let initial = match configured {
+        Some(value) => value,
+        None if std::env::var("APP_ENV").as_deref() == Ok("production") => {
+            tracing::error!("Refusing default dashboard password in production; set INITIAL_PASSWORD or a stored hash");
+            return false;
+        }
+        None => DEFAULT_PASSWORD.to_string(),
+    };
+    constant_time_eq(password.as_bytes(), initial.as_bytes())
 }
 
 pub fn dashboard_enabled() -> bool {

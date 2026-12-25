@@ -13,6 +13,28 @@ pub async fn status(Params(provider): Params<String>) -> laravel::Result<Json<Va
     Ok(Json(oauth_status_for(&provider)))
 }
 
+async fn validate_oauth_token_url(token_url: &str) -> Result<(), String> {
+    if !token_url.starts_with("https://") {
+        if std::env::var("APP_ENV").as_deref() == Ok("testing")
+            && (token_url.starts_with("http://127.0.0.1:") || token_url.starts_with("http://localhost:"))
+        {
+            return Ok(());
+        }
+        return Err("OAuth token URL must use HTTPS".to_string());
+    }
+    crate::services::gateway::proxy::validate_public_url(token_url)
+        .await
+        .map(|_| ())
+}
+
+fn validate_redirect_uri(uri: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(uri.trim()).map_err(|_| "Invalid redirectUri".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("redirectUri must use http:// or https://".to_string());
+    }
+    Ok(())
+}
+
 fn query_map(request: &Request) -> std::collections::HashMap<String, String> {
     request
         .uri()
@@ -177,6 +199,14 @@ pub async fn post_action(
                 .or_else(|| body.get("redirect_uri"))
                 .and_then(Value::as_str)
                 .unwrap_or("http://127.0.0.1:20128/callback");
+            if let Err(err) = validate_redirect_uri(redirect_uri) {
+                return Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400));
+            }
+            if let Some(tok_url) = body.get("tokenUrl").and_then(Value::as_str).filter(|s| !s.is_empty())
+                && let Err(err) = validate_oauth_token_url(tok_url).await
+            {
+                return Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400));
+            }
             match providers::generate_auth_data(&provider, redirect_uri, &body).await {
                 Ok(data) => {
                     let state = data.get("state").and_then(Value::as_str).unwrap_or("").to_string();
@@ -226,7 +256,7 @@ pub async fn post_action(
             } else {
                 kv::get("oauthStates", state).await?
             };
-            if action == "callback" && stored.is_none() {
+            if stored.is_none() {
                 return Ok(
                     Response::new(Json(json!({ "ok": false, "error": "Unknown or expired OAuth state" })))
                         .with_status(400),
@@ -263,6 +293,9 @@ pub async fn post_action(
             let token_res = if let Some(custom_token_url) =
                 meta.get("tokenUrl").and_then(Value::as_str).filter(|s| !s.is_empty())
             {
+                if let Err(err) = validate_oauth_token_url(custom_token_url).await {
+                    return Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400));
+                }
                 let cid = meta.get("clientId").and_then(Value::as_str).unwrap_or("");
                 let csec = meta.get("clientSecret").and_then(Value::as_str).unwrap_or("");
                 let resp = reqwest::Client::new()
@@ -377,8 +410,11 @@ pub async fn post_action(
                     Response::new(Json(json!({ "ok": false, "error": "Connection not found" }))).with_status(404),
                 );
             };
-            // Custom tokenUrl override (used by tests)
+            // Custom tokenUrl override (validated for HTTPS + public IP outside testing).
             if let Some(custom_token_url) = body.get("tokenUrl").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                if let Err(err) = validate_oauth_token_url(custom_token_url).await {
+                    return Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400));
+                }
                 let refresh_token = connection.get("refreshToken").and_then(Value::as_str).unwrap_or("");
                 if refresh_token.is_empty() {
                     return Ok(
@@ -495,11 +531,8 @@ pub async fn callback_page() -> laravel::view::Html {
     errorDescription: params.get('error_description'),
     fullUrl: window.location.href
   };
-  var origins = [window.location.origin, 'http://localhost:1455'];
   if (window.opener) {
-    origins.forEach(function (origin) {
-      try { window.opener.postMessage({ type: 'oauth_callback', data: data }, origin); } catch (_) {}
-    });
+    try { window.opener.postMessage({ type: 'oauth_callback', data: data }, window.location.origin); } catch (_) {}
   }
   try {
     var ch = new BroadcastChannel('oauth_callback');

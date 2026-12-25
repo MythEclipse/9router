@@ -89,10 +89,39 @@ struct RunningProxy {
     shutdown: Option<oneshot::Sender<()>>,
 }
 
+const SESSION_TTL_SECS: u64 = 600;
+const MAX_PENDING_SESSIONS: usize = 128;
+
 #[derive(Default)]
 struct ProxyState {
     proxies: HashMap<String, RunningProxy>,
     sessions: HashMap<String, ProxySession>,
+    session_times: HashMap<String, std::time::Instant>,
+}
+
+fn evict_expired(guard: &mut ProxyState) {
+    let now = std::time::Instant::now();
+    let ttl = std::time::Duration::from_secs(SESSION_TTL_SECS);
+    let expired: Vec<String> = guard
+        .session_times
+        .iter()
+        .filter(|(_, ts)| now.duration_since(**ts) > ttl)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for key in expired {
+        guard.session_times.remove(&key);
+        guard.sessions.remove(&key);
+    }
+    if guard.sessions.len() >= MAX_PENDING_SESSIONS
+        && let Some(oldest_key) = guard
+            .session_times
+            .iter()
+            .min_by_key(|(_, ts)| **ts)
+            .map(|(k, _)| k.clone())
+    {
+        guard.session_times.remove(&oldest_key);
+        guard.sessions.remove(&oldest_key);
+    }
 }
 
 fn state() -> &'static Mutex<ProxyState> {
@@ -114,16 +143,20 @@ fn fixed_port_and_path(provider: &str) -> (u16, &'static str) {
 
 pub fn register_session(session: ProxySession) {
     let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
+    evict_expired(&mut guard);
+    guard.session_times.insert(session.state.clone(), std::time::Instant::now());
     guard.sessions.insert(session.state.clone(), session);
 }
 
 pub fn get_session(state_id: &str) -> Option<ProxySession> {
-    let guard = state().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
+    evict_expired(&mut guard);
     guard.sessions.get(state_id).cloned()
 }
 
 pub fn clear_session(state_id: &str) {
     let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
+    guard.session_times.remove(state_id);
     guard.sessions.remove(state_id);
 }
 
@@ -289,16 +322,24 @@ fn update_session(state_id: &str, status: &str, error: Option<String>, result: O
 }
 
 async fn handle_callback(provider: &str, state_id: &str, code: &str, params: &HashMap<String, String>) {
-    // For zed/xiaomi-mimo, fall back to the most recent pending session for that provider if state is absent.
     let session = if !state_id.is_empty() {
         get_session(state_id)
-    } else {
-        let guard = state().lock().unwrap_or_else(|e| e.into_inner());
-        guard
+    } else if matches!(provider, "zed" | "xiaomi-mimo") {
+        let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
+        evict_expired(&mut guard);
+        let pending: Vec<ProxySession> = guard
             .sessions
             .values()
-            .find(|s| s.provider == provider && s.status == "pending")
+            .filter(|s| s.provider == provider && s.status == "pending")
             .cloned()
+            .collect();
+        if pending.len() == 1 {
+            pending.into_iter().next()
+        } else {
+            None
+        }
+    } else {
+        None
     };
 
     let Some(session) = session else {

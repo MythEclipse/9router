@@ -115,6 +115,31 @@ pub async fn rotate_vpn_exit(pool: &Value, reason: &str) -> VpnRotateResult {
     rotate_vpn_exit_with_cooldown(pool, reason, Duration::from_millis(VPN_ROTATE_COOLDOWN_MS)).await
 }
 
+fn validate_rotate_url(raw: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(raw.trim()).map_err(|_| "Invalid vpnRotateUrl".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("vpnRotateUrl must use http:// or https://".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| "vpnRotateUrl must include a valid host".to_string())?;
+    if host == "metadata.google.internal" || host.starts_with("169.254.") || host.starts_with("[fe80:") {
+        return Err("vpnRotateUrl cannot target link-local or metadata hosts".to_string());
+    }
+    let allowed_env = std::env::var("VPN_ROTATE_ALLOWED_HOSTS").unwrap_or_else(|_| "127.0.0.1,localhost".to_string());
+    let allowed = allowed_env
+        .split(',')
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| entry == host);
+    if !allowed {
+        return Err("vpnRotateUrl host is not in VPN_ROTATE_ALLOWED_HOSTS".to_string());
+    }
+    Ok(())
+}
+
 pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown: Duration) -> VpnRotateResult {
     let Some(rotate_url) = pool
         .get("vpnRotateUrl")
@@ -125,6 +150,9 @@ pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown:
     else {
         return VpnRotateResult::failed("Missing vpnRotateUrl");
     };
+    if let Err(err) = validate_rotate_url(&rotate_url) {
+        return VpnRotateResult::failed(err);
+    }
 
     let key = pool
         .get("id")

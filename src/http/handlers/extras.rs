@@ -255,7 +255,9 @@ pub async fn tunnel_stop() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "ok": true, "tunnel": state })))
 }
 
-/// Generic settings-backed config groups (headroom, pxpipe).
+const ALLOWED_CONFIG_GROUPS: &[&str] = &["headroom", "pxpipe", "mitm"];
+
+/// Generic settings-backed config groups (allowlisted: headroom, pxpipe, mitm).
 pub async fn config_show_for(group: &str) -> laravel::Result<Json<Value>> {
     if group == "mitm" {
         let status = crate::services::mitm::status().await?;
@@ -277,12 +279,18 @@ async fn config_update_for(group: &str, request: Request) -> laravel::Result<Jso
     Ok(Json(json!({ "group": group, "value": value })))
 }
 
-pub async fn config_show(Params(group): Params<String>) -> laravel::Result<Json<Value>> {
-    config_show_for(&group).await
+pub async fn config_show(Params(group): Params<String>) -> laravel::Result<Response> {
+    if !ALLOWED_CONFIG_GROUPS.contains(&group.as_str()) {
+        return Ok(Response::new(Json(json!({ "error": "Unknown config group" }))).with_status(404));
+    }
+    Ok(Response::new(config_show_for(&group).await?))
 }
 
-pub async fn config_update(Params(group): Params<String>, request: Request) -> laravel::Result<Json<Value>> {
-    config_update_for(&group, request).await
+pub async fn config_update(Params(group): Params<String>, request: Request) -> laravel::Result<Response> {
+    if !ALLOWED_CONFIG_GROUPS.contains(&group.as_str()) {
+        return Ok(Response::new(Json(json!({ "error": "Unknown config group" }))).with_status(404));
+    }
+    Ok(Response::new(config_update_for(&group, request).await?))
 }
 
 pub async fn headroom_show() -> laravel::Result<Json<Value>> {
@@ -525,7 +533,10 @@ pub async fn cli_tools_all_statuses() -> laravel::Result<Json<Value>> {
         .cloned()
         .unwrap_or_default();
     let mut map: Map<String, Value> = Map::new();
-    for (id, val) in stored {
+    for (id, mut val) in stored {
+        if let Some(map) = val.as_object_mut() {
+            map.remove("apiKey");
+        }
         let configured = val
             .get("baseUrl")
             .and_then(Value::as_str)

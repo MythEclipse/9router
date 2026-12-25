@@ -169,21 +169,23 @@ fn split_host_port(value: &str, default_port: u16) -> (String, u16) {
 }
 
 async fn read_full_request<R: AsyncReadExt + Unpin>(stream: &mut R, head: &[u8]) -> std::io::Result<Vec<u8>> {
+    const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
     let head_text = String::from_utf8_lossy(head);
     let content_length = head_text
         .lines()
         .find_map(|line| {
             let (name, value) = line.split_once(':')?;
             if name.eq_ignore_ascii_case("content-length") {
-                value.trim().parse::<usize>().ok()
+                value.trim().parse::<u64>().ok()
             } else {
                 None
             }
         })
-        .unwrap_or(0);
-    let mut body = vec![0u8; content_length.min(32 * 1024 * 1024)];
+        .unwrap_or(0)
+        .min(MAX_BODY_BYTES);
+    let mut body = Vec::new();
     if content_length > 0 {
-        stream.read_exact(&mut body).await?;
+        stream.take(content_length).read_to_end(&mut body).await?;
     }
     let mut request = head.to_vec();
     request.extend_from_slice(&body);
@@ -208,6 +210,20 @@ async fn forward(scheme: &str, host: &str, port: u16, request: &[u8]) -> Vec<u8>
         format!("{host}:{port}")
     };
     let url = format!("{scheme}://{authority}{path}");
+    let allow_test_loopback =
+        std::env::var("APP_ENV").as_deref() == Ok("testing") && matches!(host, "127.0.0.1" | "localhost");
+    if !allow_test_loopback
+        && let Err(reason) = crate::services::gateway::proxy::validate_public_url(&url).await
+    {
+        let body = format!("{{\"error\":{{\"message\":\"Blocked target: {reason}\"}}}}");
+        let mut result = format!(
+            "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        result.extend_from_slice(body.as_bytes());
+        return result;
+    }
     let accept_invalid = crate::services::storage::kv::get("mitmState", "state")
         .await
         .ok()
@@ -256,7 +272,9 @@ async fn forward(scheme: &str, host: &str, port: u16, request: &[u8]) -> Vec<u8>
                     continue;
                 }
                 if let Ok(value) = value.to_str() {
-                    output.push_str(&format!("{}: {}\r\n", name.as_str(), value));
+                    let safe_name = name.as_str().replace(['\r', '\n'], "");
+                    let safe_val = value.replace(['\r', '\n'], "");
+                    output.push_str(&format!("{safe_name}: {safe_val}\r\n"));
                 }
             }
             output.push_str(&format!("content-length: {}\r\nconnection: close\r\n\r\n", bytes.len()));

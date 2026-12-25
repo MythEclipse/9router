@@ -109,7 +109,12 @@ async fn refresh_kiro(client: &reqwest::Client, connection: &Value, refresh_toke
     let region = psd
         .and_then(|d| d.get("region"))
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
         .unwrap_or("us-east-1");
 
     let response = if let (Some(cid), Some(csec)) = (client_id, client_secret) {
