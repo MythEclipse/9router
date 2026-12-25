@@ -1,0 +1,170 @@
+@import '@halogenhq/react/app.css';
+
+@source '../../js';
+
+@import '../chrome.css';
+
+:root {
+    --color-brand-50: #fdf1ed;
+    --color-brand-100: #fadccf;
+    --color-brand-200: #f4b59c;
+    --color-brand-300: #ee8d6a;
+    --color-brand-400: #ea7855;
+    --color-brand-500: #e56a4a;
+    --color-brand-600: #cc5236;
+    --color-brand-700: #a64027;
+    --color-brand-800: #7a2f1d;
+    --color-brand-900: #4d1e12;
+
+    --color-primary: var(--color-brand-500);
+    --color-primary-hover: var(--color-brand-600);
+
+    --color-bg: #fdfaf6;
+    --color-bg-alt: #f7f3ee;
+    --color-surface: #ffffff;
+    --color-surface-2: #f4f4f5;
+    --color-surface-3: #e7e7e9;
+
+    --color-border-subtle: #f1f1f3;
+
+    --color-text: #0a0a0a;
+    --color-text-main: #0a0a0a;
+    --color-text-muted: #6b7280;
+    --color-text-subtle: #9ca3af;
+
+    --color-danger: #cf222e;
+    --color-success: #10b981;
+    --color-warning: #f59e0b;
+    --color-info: #3b82f6;
+
+    --radius-brand: 10px;
+    --radius-brand-lg: 14px;
+
+    --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+    --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.18);
+    --shadow-elevated: 0 12px 28px -4px rgba(60, 50, 45, 0.06);
+    --shadow-elev:
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.8), 0 1px 2px rgba(15, 23, 42, 0.04),
+        0 12px 36px -8px rgba(15, 23, 42, 0.1);
+    --shadow-focus: 0 0 0 3px rgba(229, 106, 74, 0.18);
+
+    --color-scrim: rgba(30, 24, 21, 0.34);
+
+    --color-bg-base: var(--color-bg);
+    --color-bg-subtle: var(--color-bg-alt);
+    --color-bg-secondary: var(--color-surface-2);
+    --color-bg-tertiary: var(--color-surface-3);
+    --color-surface-secondary: var(--color-surface-2);
+    --color-text-primary: var(--color-text-main);
+    --color-border-hover: var(--color-primary);
+    --color-bg-hover: color-mix(in srgb, var(--color-text-main) 6%, transparent);
+}
+
+.dark {
+    --color-primary: #e56a4a;
+    --color-primary-hover: #cc5236;
+
+    --color-bg: #1a1a1a;
+    --color-bg-alt: #1f1f1e;
+    --color-surface: #262626;
+    --color-surface-2: #303030;
+    --color-surface-3: #3a3a3a;
+
+    --color-border-subtle: #2a2a2a;
+
+    --color-text: #ededed;
+    --color-text-main: #ededed;
+    --color-text-muted: #9ca3af;
+    --color-text-subtle: #6b7280;
+
+    --color-danger: #ef4444;
+    --color-success: #22c55e;
+    --color-warning: #fbbf24;
+    --color-info: #60a5fa;
+
+    --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+    --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.25);
+    --shadow-elevated: 0 12px 28px -4px rgba(0, 0, 0, 0.45);
+    --shadow-elev:
+        inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 48px -8px rgba(0, 0, 0, 0.55);
+    --shadow-focus: 0 0 0 3px rgba(229, 106, 74, 0.18);
+
+    --color-scrim: rgba(0, 0, 0, 0.55);
+}
+
+@theme inline {
+    --color-brand-50: var(--color-brand-50);
+    --color-brand-100: var(--color-brand-100);
+    --color-brand-200: var(--color-brand-200);
+    --color-brand-300: var(--color-brand-300);
+    --color-brand-400: var(--color-brand-400);
+    --color-brand-500: var(--color-brand-500);
+    --color-brand-600: var(--color-brand-600);
+    --color-brand-700: var(--color-brand-700);
+    --color-brand-800: var(--color-brand-800);
+    --color-brand-900: var(--color-brand-900);
+
+    --color-primary: var(--color-primary);
+    --color-primary-hover: var(--color-primary-hover);
+
+    --color-bg: var(--color-bg);
+    --color-bg-alt: var(--color-bg-alt);
+    --color-surface: var(--color-surface);
+    --color-surface-2: var(--color-surface-2);
+    --color-surface-3: var(--color-surface-3);
+    --color-border-subtle: var(--color-border-subtle);
+    --color-text: var(--color-text);
+    --color-text-main: var(--color-text-main);
+    --color-text-muted: var(--color-text-muted);
+    --color-text-subtle: var(--color-text-subtle);
+    --color-danger: var(--color-danger);
+    --color-success: var(--color-success);
+    --color-warning: var(--color-warning);
+    --color-info: var(--color-info);
+    --color-scrim: var(--color-scrim);
+    --color-state-hover: var(--state-hover);
+    --color-state-press: var(--state-press);
+    --color-bg-base: var(--color-bg-base);
+    --color-bg-subtle: var(--color-bg-subtle);
+    --color-bg-secondary: var(--color-bg-secondary);
+    --color-bg-tertiary: var(--color-bg-tertiary);
+    --color-surface-secondary: var(--color-surface-secondary);
+    --color-text-primary: var(--color-text-primary);
+    --color-border-hover: var(--color-border-hover);
+    --color-bg-hover: var(--color-bg-hover);
+
+    --radius-brand: var(--radius-brand);
+    --radius-brand-lg: var(--radius-brand-lg);
+
+    --shadow-soft: var(--shadow-soft);
+    --shadow-warm: var(--shadow-warm);
+    --shadow-elevated: var(--shadow-elevated);
+    --shadow-elev: var(--shadow-elev);
+    --shadow-focus: var(--shadow-focus);
+}
+
+.card-soft {
+    background-color: var(--color-surface);
+    box-shadow: var(--shadow-soft);
+    border-radius: var(--radius-brand-lg);
+}
+.card-elev {
+    background-color: var(--color-surface);
+    box-shadow: var(--shadow-elev);
+    border-radius: var(--radius-brand-lg);
+}
+.custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+    background-color: rgba(120, 120, 120, 0.35);
+    border-radius: 9999px;
+}
+.scroll-thin-x::-webkit-scrollbar {
+    height: 3px;
+}
+.scroll-thin-x::-webkit-scrollbar-thumb {
+    background: rgba(229, 106, 74, 0.55);
+    border-radius: 3px;
+}

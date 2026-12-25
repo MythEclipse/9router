@@ -1,19 +1,21 @@
+use app::models::User;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn the_dashboard_is_the_default_page(app: Application) {
+async fn the_dashboard_is_the_default_page(app: Application) -> laravel::Result<()> {
     app.get("/").await.assert_redirect_to("/dashboard");
     app.get("/welcome").await.assert_redirect_to("/dashboard");
-    app.get("/login").await.assert_inertia().component("Login");
-    app.get("/dashboard").await.assert_redirect_to("/login");
+    app.get("/login").await.assert_redirect_to("/dashboard/login");
+    app.get("/dashboard").await.assert_redirect_to("/dashboard/login");
 
-    let session = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
-    session.assert_ok();
-
+    let user = User::factory().create().await?;
     app.get("/dashboard")
-        .with_cookies_from(&session)
+        .acting_as(&user)
         .await
-        .assert_inertia()
-        .component("Dashboard/Endpoint")
-        .has("machineId");
+        .assert_redirect_to("/dashboard/endpoint");
+    app.get("/dashboard/endpoint")
+        .acting_as(&user)
+        .await
+        .assert_ok();
+    Ok(())
 }

@@ -1,4 +1,6 @@
+use laravel::cookie::EncryptCookies;
 use laravel::prelude::*;
+use laravel::session::StartSession;
 
 use crate::http::handlers::{
     admin, auth, changelog, cli_tools, combos, extras, health, keys, models, oauth, observability, provider_nodes,
@@ -57,7 +59,11 @@ pub fn routes(route: &mut Router) {
         route.get("/init", health::init);
         route.post("/auth/login", auth::login);
         route.post("/auth/logout", auth::logout);
-        route.get("/auth/status", auth::status);
+        route
+            .middleware((EncryptCookies::except(["auth_token"]), StartSession))
+            .group(|route| {
+                route.get("/auth/status", auth::status);
+            });
         route.get("/auth/oidc/test", auth::sso_test);
         route.post("/auth/oidc/test", auth::sso_test);
         route.post("/auth/saml/test", auth::sso_test);
@@ -66,8 +72,10 @@ pub fn routes(route: &mut Router) {
 
         v1_routes(route);
 
-        // Dashboard management API (session cookie guarded).
-        route.middleware(dashboard_auth).group(|route| {
+        // Dashboard management API (session cookie or Halogen User session guarded).
+        route
+            .middleware((EncryptCookies::except(["auth_token"]), StartSession, dashboard_auth))
+            .group(|route| {
             route.get("/settings", settings::show);
             route.patch("/settings", settings::update);
             route.put("/settings", settings::update);

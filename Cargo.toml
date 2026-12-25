@@ -15,6 +15,8 @@ path = "src/main.rs"
 
 [dependencies]
 laravel-rust = { version = "0.5", features = ["database-sqlite"] }
+halogen = "0.6"
+halogen-react = "0.6"
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -44,6 +46,9 @@ rand = "0.8"
 aes-gcm = "0.10"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 aws-lc-rs = "1"
+
+[dev-dependencies]
+halogen = { version = "0.6", features = ["contract-checks"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

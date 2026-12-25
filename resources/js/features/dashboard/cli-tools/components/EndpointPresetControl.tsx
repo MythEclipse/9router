@@ -3,15 +3,11 @@ import Icon from "@/shared/components/Icon"
 
 const STORAGE_KEY = "9router.cliToolEndpointPresets"
 
-function maskApiKey(apiKey) {
-	if (!apiKey) return "No API key"
-	if (apiKey.length <= 12) return `${apiKey.slice(0, 4)}...`
-	return `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}`
-}
-
 function normalizePresets(value) {
 	if (!Array.isArray(value)) return []
-	return value.filter((preset) => preset?.name && preset?.baseUrl && preset?.apiKey)
+	return value
+		.filter((preset) => preset?.name && preset?.baseUrl)
+		.map((preset) => ({ name: String(preset.name), baseUrl: String(preset.baseUrl) }))
 }
 
 function readPresets() {
@@ -30,9 +26,9 @@ function writePresets(presets) {
 
 export default function EndpointPresetControl({
 	baseUrl,
-	apiKey,
+	apiKey: _apiKey,
 	onBaseUrlChange,
-	onApiKeyChange,
+	onApiKeyChange: _onApiKeyChange,
 }) {
 	const [presets, setPresets] = useState([])
 	const [selectedName, setSelectedName] = useState("")
@@ -64,13 +60,11 @@ export default function EndpointPresetControl({
 		const preset = presets.find((item) => item.name === name)
 		if (!preset) return
 		onBaseUrlChange(preset.baseUrl)
-		onApiKeyChange(preset.apiKey)
 	}
 
 	const handleSave = () => {
 		const trimmedBaseUrl = (baseUrl || "").trim()
-		const trimmedApiKey = (apiKey || "").trim()
-		if (!trimmedBaseUrl || !trimmedApiKey) return
+		if (!trimmedBaseUrl) return
 
 		let defaultName = selectedPreset?.name || trimmedBaseUrl
 		try {
@@ -81,7 +75,7 @@ export default function EndpointPresetControl({
 		const name = window.prompt("Preset name", defaultName)
 		if (!name?.trim()) return
 
-		const nextPreset = { name: name.trim(), baseUrl: trimmedBaseUrl, apiKey: trimmedApiKey }
+		const nextPreset = { name: name.trim(), baseUrl: trimmedBaseUrl }
 		const nextPresets = [
 			...presets.filter((preset) => preset.name !== nextPreset.name),
 			nextPreset,
@@ -112,7 +106,7 @@ export default function EndpointPresetControl({
 				<option value="">Manual / current endpoint</option>
 				{presets.map((preset) => (
 					<option key={preset.name} value={preset.name}>
-						{preset.name} - {preset.baseUrl} ({maskApiKey(preset.apiKey)})
+						{preset.name} - {preset.baseUrl}
 					</option>
 				))}
 			</select>

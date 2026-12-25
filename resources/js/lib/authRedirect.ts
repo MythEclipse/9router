@@ -1,4 +1,4 @@
-const PUBLIC_AUTH_PATHS = new Set(['/login', '/callback']);
+const PUBLIC_AUTH_PATHS = new Set(['/login', '/dashboard/login', '/callback']);
 
 let redirecting = false;
 
@@ -15,13 +15,13 @@ export function isAuthPublicPath(pathname: string): boolean {
     return PUBLIC_AUTH_PATHS.has(pathname);
 }
 
-export function redirectToLogin(target = '/login'): void {
+export function redirectToLogin(target = '/dashboard/login'): void {
     if (typeof window === 'undefined' || redirecting || isAuthPublicPath(window.location.pathname)) {
         return;
     }
 
     redirecting = true;
-    const safeTarget = target.startsWith('/') && !target.startsWith('//') ? target : '/login';
+    const safeTarget = target.startsWith('/') && !target.startsWith('//') ? target : '/dashboard/login';
     window.location.replace(safeTarget);
 }
 
@@ -37,7 +37,7 @@ export async function verifySessionOrRedirect(): Promise<boolean> {
         }
         const status = (await response.json()) as AuthStatusResponse;
         if (status.authenticated === false && status.requireLogin !== false) {
-            redirectToLogin('/login');
+            redirectToLogin('/dashboard/login');
             return false;
         }
     } catch {

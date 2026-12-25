@@ -439,3 +439,71 @@ pub async fn post_action(
         .with_status(400)),
     }
 }
+
+/// Self-contained OAuth callback page that relays query parameters back to the opener window.
+pub async fn callback_page() -> laravel::view::Html {
+    laravel::view::Html::raw(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OAuth Callback · 9Router</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0f1115; color: #f4f4f5; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+  .card { max-width: 440px; padding: 32px; border-radius: 14px; border: 1px solid #27272a; background: #18181b; text-align: center; }
+  h1 { margin: 0 0 8px; font-size: 20px; }
+  p { margin: 0; color: #a1a1aa; font-size: 14px; line-height: 1.5; }
+  code { display: block; margin-top: 16px; padding: 12px; border-radius: 8px; background: #09090b; border: 1px solid #27272a; font-size: 12px; word-break: break-all; text-align: left; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1 id="title">Processing...</h1>
+  <p id="message">Please wait while we complete authorization.</p>
+  <code id="url" style="display:none"></code>
+</div>
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var data = {
+    code: params.get('code'),
+    token: params.get('token'),
+    state: params.get('state'),
+    error: params.get('error'),
+    errorDescription: params.get('error_description'),
+    fullUrl: window.location.href
+  };
+  var origins = [window.location.origin, 'http://localhost:1455'];
+  if (window.opener) {
+    origins.forEach(function (origin) {
+      try { window.opener.postMessage({ type: 'oauth_callback', data: data }, origin); } catch (_) {}
+    });
+  }
+  try {
+    var ch = new BroadcastChannel('oauth_callback');
+    ch.postMessage(data);
+    ch.close();
+  } catch (_) {}
+  try {
+    localStorage.setItem('oauth_callback', JSON.stringify(Object.assign({}, data, { timestamp: Date.now() })));
+  } catch (_) {}
+  var title = document.getElementById('title');
+  var message = document.getElementById('message');
+  if (!(data.code || data.token || data.error)) {
+    title.textContent = 'Copy This URL';
+    message.textContent = 'Copy the URL below and paste it into 9Router.';
+    var urlEl = document.getElementById('url');
+    urlEl.textContent = window.location.href;
+    urlEl.style.display = 'block';
+    return;
+  }
+  title.textContent = data.error ? 'Authorization Failed' : 'Authorization Successful';
+  message.textContent = data.error ? (data.errorDescription || data.error) : 'You can close this window now.';
+  setTimeout(function () { window.close(); }, 1500);
+})();
+</script>
+</body>
+</html>"#,
+    )
+}

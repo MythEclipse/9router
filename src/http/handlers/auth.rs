@@ -1,8 +1,10 @@
+use laravel::auth::Auth;
 use laravel::http::{Request, Response};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::auth;
+use crate::models::User;
 use crate::services::storage::api_keys;
 
 const MAX_LOGIN_FAILURES: i64 = 10;
@@ -102,7 +104,7 @@ pub async fn logout() -> Response {
     Response::new(Json(json!({ "ok": true }))).with_header("set-cookie", auth::clear_cookie_header())
 }
 
-pub async fn status(request: Request) -> Json<Value> {
+pub async fn status(auth_guard: Auth<User>, request: Request) -> Json<Value> {
     let full_permissions = json!({
         "manageApiKeys": true,
         "manageModels": true,
@@ -114,8 +116,8 @@ pub async fn status(request: Request) -> Json<Value> {
         "viewUsage": true,
     });
     let require_login = auth::login_required().await;
-    match auth::session_from_cookie_header(request.header("cookie")) {
-        Some(claims) => Json(json!({
+    if let Some(claims) = auth::session_from_cookie_header(request.header("cookie")) {
+        return Json(json!({
             "authenticated": true,
             "hasPassword": true,
             "role": claims.get("role").and_then(Value::as_str).unwrap_or("admin"),
@@ -123,16 +125,35 @@ pub async fn status(request: Request) -> Json<Value> {
             "userId": claims.get("userId").and_then(Value::as_str).unwrap_or("dashboard"),
             "permissions": full_permissions,
             "requireLogin": require_login,
-        })),
-        None => Json(json!({
-            "authenticated": false,
+        }));
+    }
+    if let Some(user) = auth_guard
+        .user()
+        .await
+        .ok()
+        .flatten()
+        .filter(|user| user.email_verified_at.is_some())
+    {
+        return Json(json!({
+            "authenticated": true,
             "hasPassword": true,
-            "role": null,
+            "role": "admin",
             "keyId": null,
+            "userId": user.id.to_string(),
+            "displayName": user.name,
+            "email": user.email,
             "permissions": full_permissions,
             "requireLogin": require_login,
-        })),
+        }));
     }
+    Json(json!({
+        "authenticated": false,
+        "hasPassword": true,
+        "role": null,
+        "keyId": null,
+        "permissions": full_permissions,
+        "requireLogin": require_login,
+    }))
 }
 
 /// OIDC/SAML are not configured in the single-crate build unless env is supplied.

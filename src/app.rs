@@ -1,9 +1,9 @@
+use laravel::Application;
 use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
+use laravel::model;
 use laravel::prelude::*;
-use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
 use crate::routes;
 
@@ -13,6 +13,9 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_providers(|providers| {
+            providers.add(crate::admin::panel());
+        })
         .with_ticks(|ticks, _| {
             ticks
                 .every(30.seconds(), crate::services::auto_backup::tick)
@@ -40,10 +43,6 @@ pub fn configure() -> ApplicationBuilder {
                 "127.0.0.1",
                 "localhost",
             ]);
-            middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
-            });
         })
 }
 

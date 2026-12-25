@@ -209,7 +209,7 @@ export default function ProfilePage() {
 				title: busy.title || "Backup Operation",
 				message: busy.message || "Working",
 				progress: pct,
-				href: "/dashboard/profile",
+				href: "/dashboard/settings",
 			}
 			const existing = useTaskStore.getState().tasks.find((t) => t.id === taskId)
 			if (!existing || existing.state === "done") {
@@ -828,7 +828,7 @@ export default function ProfilePage() {
 			if (res.ok) {
 				// replace() keeps the signed-in page out of history; refresh() makes the
 				// layouts re-read /api/auth/status now that the cookie is gone.
-				router.replace("/login")
+				router.replace("/dashboard/login")
 				router.refresh()
 			}
 		} catch (err) {

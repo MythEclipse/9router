@@ -1,0 +1,31 @@
+import { registerHalogenPage } from '@halogenhq/core/registry';
+import { installFetchAuthInterceptor } from '@/lib/authRedirect';
+
+installFetchAuthInterceptor();
+
+registerHalogenPage('EndpointPage', () => import('./halogen/pages/EndpointPage'));
+registerHalogenPage('ProvidersPage', () => import('./halogen/pages/ProvidersPage'));
+registerHalogenPage('ProvidersNewPage', () => import('./halogen/pages/ProvidersNewPage'));
+registerHalogenPage('ProviderDetailPage', () => import('./halogen/pages/ProviderDetailPage'));
+registerHalogenPage('CombosPage', () => import('./halogen/pages/CombosPage'));
+registerHalogenPage('UsagePage', () => import('./halogen/pages/UsagePage'));
+registerHalogenPage('ApiKeyUsagePage', () => import('./halogen/pages/ApiKeyUsagePage'));
+registerHalogenPage('QuotaPage', () => import('./halogen/pages/QuotaPage'));
+registerHalogenPage('TokenSaverPage', () => import('./halogen/pages/TokenSaverPage'));
+registerHalogenPage('CliToolsPage', () => import('./halogen/pages/CliToolsPage'));
+registerHalogenPage('CliToolDetailPage', () => import('./halogen/pages/CliToolDetailPage'));
+registerHalogenPage('AuditPage', () => import('./halogen/pages/AuditPage'));
+registerHalogenPage('ConsoleLogPage', () => import('./halogen/pages/ConsoleLogPage'));
+registerHalogenPage('ErrorLogPage', () => import('./halogen/pages/ErrorLogPage'));
+registerHalogenPage('LogsPage', () => import('./halogen/pages/LogsPage'));
+registerHalogenPage('TranslatorPage', () => import('./halogen/pages/TranslatorPage'));
+registerHalogenPage('ProxyPoolsPage', () => import('./halogen/pages/ProxyPoolsPage'));
+registerHalogenPage('MitmPage', () => import('./halogen/pages/MitmPage'));
+registerHalogenPage('SettingsPage', () => import('./halogen/pages/SettingsPage'));
+registerHalogenPage('PxpipePage', () => import('./halogen/pages/PxpipePage'));
+registerHalogenPage('ExperimentsPage', () => import('./halogen/pages/ExperimentsPage'));
+registerHalogenPage('BasicChatPage', () => import('./halogen/pages/BasicChatPage'));
+registerHalogenPage('MediaWebPage', () => import('./halogen/pages/MediaWebPage'));
+registerHalogenPage('MediaKindPage', () => import('./halogen/pages/MediaKindPage'));
+registerHalogenPage('MediaDetailPage', () => import('./halogen/pages/MediaDetailPage'));
+registerHalogenPage('MediaComboPage', () => import('./halogen/pages/MediaComboPage'));

@@ -15,7 +15,6 @@ WORKDIR /app
 COPY --chmod=0755 9router /usr/local/bin/9router
 COPY CHANGELOG.md /app/CHANGELOG.md
 COPY public /app/public
-COPY resources/views /app/resources/views
 COPY database/migrations /app/database/migrations
 ENV PORT=20128 \
     SERVER_HOST=0.0.0.0 \

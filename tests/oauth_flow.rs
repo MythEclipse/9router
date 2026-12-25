@@ -159,12 +159,11 @@ async fn oauth_builtin_providers_and_callback_page(app: Application) {
         .assert_ok()
         .assert_json_path("success", json!(true));
 
-    // /callback Inertia page
+    // /callback self-contained OAuth relay page
     app.get("/callback")
         .await
         .assert_ok()
-        .assert_inertia()
-        .component("Callback");
+        .assert_see("oauth_callback");
 }
 
 #[test]

@@ -1,3 +1,6 @@
+#![recursion_limit = "256"]
+
+pub mod admin;
 mod app;
 pub mod auth;
 pub mod config;
@@ -7,6 +10,7 @@ pub mod http;
 pub mod launcher;
 pub mod listeners;
 pub mod models;
+pub mod policies;
 pub mod routes;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;

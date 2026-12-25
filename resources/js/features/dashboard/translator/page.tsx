@@ -1,18 +1,10 @@
 import dynamic from "@/lib/lazyComponent"
 import { useState } from "react"
 import { Button, Card } from "@/shared/components"
-import { MONACO_VS_PATH } from "@/shared/constants/monaco"
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard"
 import Icon from "@/shared/components/Icon"
 
-const Editor = dynamic(
-	() =>
-		import("@monaco-editor/react").then((mod) => {
-			mod.loader.config({ paths: { vs: MONACO_VS_PATH } })
-			return mod.default
-		}),
-	{ ssr: false },
-)
+const CodeEditor = dynamic(() => import("@/shared/components/CodeEditor"), { ssr: false })
 
 // 7 steps matching requestLogger files exactly
 const STEPS = [
@@ -66,15 +58,6 @@ const STEPS = [
 		desc: "Final response to client",
 	},
 ]
-
-const EDITOR_OPTIONS: import("@monaco-editor/react").EditorProps["options"] = {
-	minimap: { enabled: false },
-	fontSize: 12,
-	lineNumbers: "on",
-	scrollBeyondLastLine: false,
-	wordWrap: "on",
-	automaticLayout: true,
-}
 
 export default function TranslatorPage() {
 	const [contents, setContents] = useState<Record<number, string>>({})
@@ -370,16 +353,14 @@ export default function TranslatorPage() {
 							{isExpanded && (
 								<>
 									<div className="border border-border rounded-lg overflow-hidden">
-										<Editor
+										<CodeEditor
 											height="400px"
-											defaultLanguage={step.lang === "text" ? "plaintext" : "json"}
+											language={step.lang === "text" ? "plaintext" : "json"}
 											value={content}
 											onChange={(v) => {
-												setContent(step.id, v || "")
-												if (step.id === 1) detectMeta(v || "")
+												setContent(step.id, v)
+												if (step.id === 1) detectMeta(v)
 											}}
-											theme="vs-dark"
-											options={EDITOR_OPTIONS}
 										/>
 									</div>
 									<div className="flex gap-2 flex-wrap">

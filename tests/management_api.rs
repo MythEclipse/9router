@@ -24,11 +24,11 @@ async fn dashboard_routes_require_a_session(app: Application) {
     app.get("/api/settings")
         .await
         .assert_unauthorized()
-        .assert_header("x-auth-redirect", "/login");
+        .assert_header("x-auth-redirect", "/dashboard/login");
     app.get("/api/keys")
         .await
         .assert_unauthorized()
-        .assert_header("x-auth-redirect", "/login");
+        .assert_header("x-auth-redirect", "/dashboard/login");
     app.post("/api/auth/login")
         .json(json!({ "password": "wrong-password" }))
         .await

@@ -97,8 +97,11 @@ export function useRouter() {
 }
 
 export function useParams<T extends Record<string, string> = Record<string, string>>(): T {
-    const pageProps = usePage().props as { params?: Record<string, string> };
-    return (pageProps.params ?? {}) as T;
+    const pageProps = usePage().props as {
+        params?: Record<string, string>;
+        props?: { params?: Record<string, string> };
+    };
+    return (pageProps.params ?? pageProps.props?.params ?? {}) as T;
 }
 
 export function notFound(): never {

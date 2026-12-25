@@ -1,3 +1,4 @@
+import DOMPurify from "dompurify"
 import { marked } from "marked"
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
@@ -54,7 +55,20 @@ async function loadChangelogs() {
 }
 
 function escapeHtml(s) {
-	return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+	return String(s)
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;")
+}
+
+function htmlToPlainText(fragment: string): string {
+	if (typeof DOMParser !== "undefined") {
+		const doc = new DOMParser().parseFromString(fragment, "text/html")
+		return (doc.body.textContent || "").trim()
+	}
+	return String(fragment || "").replace(/[<>]/g, "").trim()
 }
 
 // A version's body runs until the next version heading, so it always ends with the
@@ -391,12 +405,12 @@ function renderBody(bodyMd) {
 	// this matches h1..h6 rather than one level. The level is preserved on the
 	// element and the visual treatment comes from the pill, so the document keeps
 	// its structure while reading as a labelled category.
-	let out = html.replace(/<h([1-6])([^>]*)>([\s\S]*?)<\/h\1>/g, (_m, level, attrs, inner) => {
-		const raw = inner.replace(/<[^>]+>/g, "").trim()
+	let out = html.replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/g, (_m, level, inner) => {
+		const raw = htmlToPlainText(inner)
 		const name = canonicalCategory(raw)
 		const st = categoryStyle(raw)
 		return (
-			`<h${level}${attrs} class="cl-cat" data-cat="${escapeHtml(name)}" style="display:flex;align-items:center;gap:8px;margin:18px 0 10px;padding:7px 11px;border-radius:10px;border-left:3px solid ${st.color};` +
+			`<h${level} class="cl-cat" data-cat="${escapeHtml(name)}" style="display:flex;align-items:center;gap:8px;margin:18px 0 10px;padding:7px 11px;border-radius:10px;border-left:3px solid ${st.color};` +
 			`background:${st.tint};border:1px solid ${st.color}33;font-size:inherit;font-weight:inherit;">` +
 			`${sheetIconHtml(st.icon, 16, st.color)}` +
 			`<span style="font-size:12.5px;font-weight:800;letter-spacing:.06em;color:${st.color};">${escapeHtml(st.question || (st.verb || name).toUpperCase())}</span>` +
@@ -407,7 +421,7 @@ function renderBody(bodyMd) {
 	// Each bullet gets its change-kind icon, so add / fix / remove are separable
 	// without reading the sentence.
 	out = out.replace(/<li>([\s\S]*?)<\/li>/g, (m, inner) => {
-		const text = inner.replace(/<[^>]+>/g, "").trim()
+		const text = htmlToPlainText(inner)
 		const v = changeKind(text)
 		if (!v) return m
 		return (
@@ -418,7 +432,10 @@ function renderBody(bodyMd) {
 		)
 	})
 
-	return out
+	return DOMPurify.sanitize(out, {
+		USE_PROFILES: { html: true, svg: true, svgFilters: true },
+		ADD_ATTR: ["data-cat"],
+	})
 }
 
 // A merged day card concatenates several patch bodies, each carrying its own
@@ -717,7 +734,14 @@ export default function ChangelogModal({ isOpen, onClose }: ChangelogModalProps)
 					) : error ? (
 						<p className="text-red-500">{error}</p>
 					) : htmlBySource[shown] ? (
-						<div dangerouslySetInnerHTML={{ __html: htmlBySource[shown] }} />
+						<div
+							dangerouslySetInnerHTML={{
+								__html: DOMPurify.sanitize(htmlBySource[shown] || "", {
+									USE_PROFILES: { html: true, svg: true, svgFilters: true },
+									ADD_ATTR: ["data-cat"],
+								}),
+							}}
+						/>
 					) : (
 						<p className="text-text-muted">No changelog available.</p>
 					)}

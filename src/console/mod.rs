@@ -1,5 +1,6 @@
 mod inspire;
 mod legacy;
+mod make_halogen_user;
 mod router;
 
 use laravel::schedule::{self, Schedule};

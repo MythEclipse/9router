@@ -1,17 +1,31 @@
+use laravel::auth::Auth;
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::prelude::*;
 use serde_json::json;
 
 use crate::auth;
+use crate::models::User;
 
-async fn is_authorized(request: &Request) -> bool {
-    !auth::login_required().await || auth::session_from_cookie_header(request.header("cookie")).is_some()
+async fn is_authorized(auth_guard: &Auth<User>, request: &Request) -> bool {
+    if !auth::login_required().await {
+        return true;
+    }
+    if auth::session_from_cookie_header(request.header("cookie")).is_some() {
+        return true;
+    }
+    auth_guard
+        .user()
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|user| user.email_verified_at.is_some())
 }
 
-/// Dashboard API guard: accepts the signed `auth_token` session cookie. When login is
+/// Dashboard API guard: accepts either the signed `auth_token` session cookie or an
+/// authenticated, verified Laravel `User` session (used by the Halogen panel). When login is
 /// disabled (`REQUIRE_LOGIN=false` or `settings.requireLogin=false`) the dashboard is open.
 #[middleware]
-pub async fn require_dashboard_auth(request: Request, next: Next) -> Response {
+pub async fn require_dashboard_auth(auth_guard: Auth<User>, request: Request, next: Next) -> Response {
     let started = std::time::Instant::now();
     let method = request.method().to_string();
     let path = request.path().to_string();
@@ -23,13 +37,13 @@ pub async fn require_dashboard_auth(request: Request, next: Next) -> Response {
         .or_else(|| request.header("x-real-ip").map(str::trim))
         .unwrap_or("127.0.0.1")
         .to_string();
-    let authorized = is_authorized(&request).await;
+    let authorized = is_authorized(&auth_guard, &request).await;
     let response = if authorized {
         next.run(request).await
     } else {
         Response::new(Json(json!({ "error": "Unauthorized" })))
             .with_status(401)
-            .with_header("x-auth-redirect", "/login")
+            .with_header("x-auth-redirect", "/dashboard/login")
     };
     let status = response.status().as_u16() as i64;
     let _ = crate::services::storage::observability::insert_access_event(&json!({
@@ -42,14 +56,4 @@ pub async fn require_dashboard_auth(request: Request, next: Next) -> Response {
     }))
     .await;
     response
-}
-
-/// Dashboard web guard: redirects unauthenticated page visits to `/login`.
-#[middleware]
-pub async fn require_dashboard_web_auth(request: Request, next: Next) -> Response {
-    if is_authorized(&request).await {
-        next.run(request).await
-    } else {
-        Redirect::to("/login").into_response()
-    }
 }
