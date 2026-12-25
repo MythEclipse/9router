@@ -6,16 +6,14 @@
 # GitHub-native answer, and like the Dependabot config it belongs in a template so
 # every repo gets the same one and a drift is a sync rather than a review.
 #
-# The language list covers javascript-typescript, rust, and actions using
-# `build-mode: none` so CodeQL analyzes all three cleanly without a full rebuild.
+# The language list is substituted per repo from what the repo actually contains
+# (javascript-typescript, rust, python, go), plus `actions` for the workflow
+# files. Every entry uses `build-mode: none`, so no language needs a compile
+# step and the matrix has the same shape for interpreted and compiled languages.
 # Do NOT write the placeholder token in this comment: `String.replace` replaces the
 # FIRST occurrence, and a mention up here made it substitute the comment and leave
 # the matrix with a literal placeholder — a workflow that does not parse, in 20
 # repos, while the sync reported success.
-#
-# `autobuild` is included because it is a no-op for the interpreted languages and
-# required for the compiled ones; without it a Go repo would analyse an empty
-# database and report success.
 name: "CodeQL"
 
 on:
