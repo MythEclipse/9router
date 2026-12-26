@@ -370,123 +370,34 @@ pub async fn root() -> laravel::Result<Json<Value>> {
     })))
 }
 
-/// `POST /api/v1/search` — web search passthrough via an OpenAI-compatible provider model.
+/// `POST /api/v1/search` — web search via dedicated search APIs or search-capable chat models.
 pub async fn search(request: Request) -> laravel::Result<Response> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let query = body
-        .get("query")
-        .or_else(|| body.get("q"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    if query.is_empty() {
-        return Ok(Response::new(Json(json!({
-            "error": { "message": "Missing query", "type": "invalid_request_error" }
-        })))
-        .with_status(400));
-    }
-    let mut forward = body.clone();
-    if let Some(map) = forward.as_object_mut() {
-        map.entry("model").or_insert_with(|| json!("perplexity/sonar"));
-        map.insert("messages".into(), json!([{ "role": "user", "content": query }]));
-    }
-    chat::handle_value(request, ClientFormat::OpenAi, forward).await
+    crate::services::gateway::media::search(request).await
 }
 
-/// `POST /api/v1/web/fetch` — fetch a public URL and return bounded text content.
+/// `POST /api/v1/web/fetch` — fetch a public URL directly or via a web-fetch provider.
 pub async fn web_fetch(request: Request) -> laravel::Result<Response> {
-    if let Err(resp) = chat::authorize_request(&request).await {
-        return Ok(resp);
-    }
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let Some(raw_url) = body.get("url").and_then(Value::as_str) else {
-        return Ok(Response::new(Json(json!({
-            "error": { "message": "Missing url", "type": "invalid_request_error" }
-        })))
-        .with_status(400));
-    };
-    let (parsed_url, addrs) = match crate::services::gateway::proxy::resolve_and_validate_public_url(raw_url).await {
-        Ok(result) => result,
-        Err(message) => {
-            return Ok(Response::new(Json(json!({
-                "error": { "message": message, "type": "invalid_request_error" }
-            })))
-            .with_status(400));
-        }
-    };
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none());
-    if let Some(host) = parsed_url.host_str()
-        && !addrs.is_empty()
-    {
-        let bare = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
-        builder = builder.resolve_to_addrs(bare, &addrs);
-    }
-    let client = match builder.build() {
-        Ok(client) => client,
-        Err(error) => {
-            return Ok(Response::new(Json(json!({
-                "error": { "message": format!("HTTP client error: {error}"), "type": "server_error" }
-            })))
-            .with_status(500));
-        }
-    };
-    const MAX_FETCH_BYTES: usize = 2 * 1024 * 1024;
-    match client.get(parsed_url.clone()).send().await {
-        Ok(response) if response.status().is_success() => {
-            let bytes = response.bytes().await.unwrap_or_default();
-            if bytes.len() > MAX_FETCH_BYTES {
-                return Ok(Response::new(Json(json!({
-                    "error": { "message": "Response exceeds 2 MB limit", "type": "invalid_request_error" }
-                })))
-                .with_status(413));
-            }
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            Ok(Response::new(Json(json!({
-                "url": parsed_url.as_str(),
-                "content": text,
-                "fetchedAt": now_iso(),
-            }))))
-        }
-        Ok(response) => Ok(Response::new(Json(json!({
-            "error": { "message": format!("Upstream returned {}", response.status()), "type": "server_error" }
-        })))
-        .with_status(502)),
-        Err(error) => Ok(Response::new(Json(json!({
-            "error": { "message": format!("Fetch failed: {error}"), "type": "server_error" }
-        })))
-        .with_status(502)),
-    }
+    crate::services::gateway::media::web_fetch(request).await
 }
 
-/// `POST /v1/videos/generations` — video generation through OpenAI-compatible providers.
+/// `POST /v1/videos/generations` — video generation through configured providers.
 pub async fn video_generations(request: Request) -> laravel::Result<Response> {
-    chat::passthrough_tracked(request, "/videos/generations").await
+    crate::services::gateway::media::videos(request, "generations").await
 }
 
-/// `POST /v1/videos/edits` — video edits through OpenAI-compatible providers.
+/// `POST /v1/videos/edits` — video edits through configured providers.
 pub async fn video_edits(request: Request) -> laravel::Result<Response> {
-    chat::passthrough_tracked(request, "/videos/edits").await
+    crate::services::gateway::media::videos(request, "edits").await
 }
 
-/// `POST /v1/videos/extensions` — video extensions through OpenAI-compatible providers.
+/// `POST /v1/videos/extensions` — video extensions through configured providers.
 pub async fn video_extensions(request: Request) -> laravel::Result<Response> {
-    chat::passthrough_tracked(request, "/videos/extensions").await
+    crate::services::gateway::media::videos(request, "extensions").await
 }
 
 /// `GET /v1/videos/{id}` — fetch a previously recorded video job.
 pub async fn video_show(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
-    if let Err(resp) = chat::authorize_request(&request).await {
-        return Ok(resp);
-    }
-    match kv::get("videoJobs", &id).await? {
-        Some(job) => Ok(Response::new(Json(job))),
-        None => Ok(Response::new(Json(
-            json!({ "error": { "message": "Video not found", "type": "invalid_request_error", "code": "not_found" } }),
-        ))
-        .with_status(404)),
-    }
+    crate::services::gateway::media::video_show(id, request).await
 }
 
 /// `GET /v1/streams/{id}` — fetch a recorded stream descriptor.
@@ -523,9 +434,9 @@ pub async fn code_session_worker(
     Ok(Response::new(Json(record)).with_status(202))
 }
 
-/// `POST /v1/systemone` — forward to the OpenAI-compatible chat surface.
+/// `POST /v1/systemone` — native SystemOne decision/extraction passthrough.
 pub async fn systemone(request: Request) -> laravel::Result<Response> {
-    chat::passthrough(request, "/chat/completions").await
+    crate::services::gateway::media::systemone(request).await
 }
 
 /// `POST /v1/api/chat` — Ollama-style chat mapped to the OpenAI handler.

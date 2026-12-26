@@ -103,7 +103,7 @@ export function GenericExampleCard({ providerId, kind }) {
 			if (url) setTunnelEndpoint(url)
 		})
 		// Load active connections of this provider for pinning
-		fetch("/api/providers/client")
+		fetch("/api/providers", { cache: "no-store" })
 			.then((r) => r.json())
 			.then((d) => {
 				const conns = (d.connections || []).filter(
@@ -226,8 +226,15 @@ export function GenericExampleCard({ providerId, kind }) {
 				body: JSON.stringify(body),
 			})
 			if (!res.ok) {
-				const data = await res.json().catch(() => ({}))
-				setError(data?.error?.message || data?.error || `HTTP ${res.status}`)
+				const raw = await res.text().catch(() => "")
+				let msg = `HTTP ${res.status}`
+				try {
+					const data = raw ? JSON.parse(raw) : {}
+					msg = data?.error?.message || data?.error || msg
+				} catch {
+					if (raw.trim()) msg = raw.trim().slice(0, 200)
+				}
+				setError(msg)
 				return
 			}
 			const ctype = res.headers.get("content-type") || ""

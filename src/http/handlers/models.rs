@@ -87,10 +87,31 @@ pub async fn custom_store(request: Request) -> laravel::Result<Response> {
     Ok(Response::new(Json(json!({ "model": entry }))).with_status(201))
 }
 
-/// `DELETE /api/models/custom` — remove a custom model by `id` body or query-less field.
-pub async fn custom_destroy(request: Request) -> laravel::Result<Json<Value>> {
+#[laravel::query]
+pub struct CustomModelDeleteQuery {
+    id: Option<String>,
+    #[serde(rename = "providerAlias")]
+    provider_alias: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+/// `DELETE /api/models/custom` — remove a custom model by query string or JSON body.
+pub async fn custom_destroy(
+    Query(query): Query<CustomModelDeleteQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let id = query
+        .id
+        .or_else(|| body.get("id").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let provider_alias = query
+        .provider_alias
+        .or_else(|| body.get("providerAlias").and_then(Value::as_str).map(str::to_string));
+    let kind = query
+        .kind
+        .or_else(|| body.get("type").and_then(Value::as_str).map(str::to_string));
     let mut current = settings::read().await?;
     let mut models = current
         .get("customModels")
@@ -98,7 +119,25 @@ pub async fn custom_destroy(request: Request) -> laravel::Result<Json<Value>> {
         .cloned()
         .unwrap_or_default();
     let before = models.len();
-    models.retain(|model| model.get("id").and_then(Value::as_str) != Some(id));
+    models.retain(|model| {
+        let same_id = model.get("id").and_then(Value::as_str) == Some(id.as_str());
+        if !same_id {
+            return true;
+        }
+        if let Some(ref alias) = provider_alias
+            && let Some(m_alias) = model.get("providerAlias").and_then(Value::as_str)
+            && m_alias != alias
+        {
+            return true;
+        }
+        if let Some(ref k) = kind
+            && let Some(m_kind) = model.get("type").and_then(Value::as_str)
+            && m_kind != k
+        {
+            return true;
+        }
+        false
+    });
     if let Some(object) = current.as_object_mut() {
         object.insert("customModels".into(), Value::Array(models.clone()));
     }
@@ -149,18 +188,40 @@ pub async fn availability() -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "providers": providers_out })))
 }
 
-/// `POST /api/models/test` — probe a model via an active connection using the real upstream client payload.
+/// `POST /api/models/test` — probe a model via an active connection or media dispatcher.
 pub async fn test_model(request: Request) -> laravel::Result<Json<Value>> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    let explicit_kind = body
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
     if model.is_empty() {
         return Ok(Json(json!({ "ok": false, "valid": false, "error": "Missing model" })));
     }
     if combos::find_by_name(model).await?.is_some() {
-        return Ok(Json(json!({ "ok": true, "valid": true, "kind": "combo", "model": model })));
+        return Ok(Json(
+            json!({ "ok": true, "valid": true, "kind": "combo", "model": model }),
+        ));
     }
     let (provider, model_id) = model.split_once('/').unwrap_or(("", model));
+    if provider.is_empty()
+        && let Some(kind) = explicit_kind
+        && kind != "llm"
+    {
+        return Ok(Json(
+            crate::services::gateway::media::probe_model(model, "", kind).await,
+        ));
+    }
     if !provider.is_empty() {
+        let effective_kind = explicit_kind
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::services::gateway::media::infer_model_kind(provider, model_id));
+        if effective_kind != "llm" {
+            return Ok(Json(
+                crate::services::gateway::media::probe_model(provider, model_id, &effective_kind).await,
+            ));
+        }
         let entry = providers::find(provider);
         let canonical = entry.map(providers::id_of).unwrap_or(provider);
         let conns = provider_store::list_by_provider(canonical).await?;

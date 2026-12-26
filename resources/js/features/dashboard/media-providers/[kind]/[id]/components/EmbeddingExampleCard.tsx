@@ -93,7 +93,13 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
 				body: JSON.stringify(buildBody()),
 			})
 			const latencyMs = Date.now() - start
-			const data = await res.json()
+			const raw = await res.text()
+			let data: any = {}
+			try {
+				data = raw ? JSON.parse(raw) : {}
+			} catch {
+				data = { error: raw.trim().slice(0, 200) || `HTTP ${res.status}` }
+			}
 			if (!res.ok) {
 				setError(data?.error?.message || data?.error || `HTTP ${res.status}`)
 				return

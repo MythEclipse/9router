@@ -121,6 +121,7 @@ pub fn openai_model_list(kind: Option<&str>) -> Vec<Value> {
                 "stt" => "stt",
                 "video" => "video",
                 "imageToText" => "imageToText",
+                "systemone" => "systemone",
                 _ => "llm",
             };
             let wanted = kind.unwrap_or("llm");
@@ -178,4 +179,16 @@ pub fn upstream_model_id(entry: &Value, model_id: &str) -> String {
         .and_then(|model| model.get("upstreamModelId").and_then(Value::as_str))
         .unwrap_or(model_id)
         .to_string()
+}
+
+/// Look up a media config block (e.g. `embeddingConfig`, `ttsConfig`, `systemoneConfig`) on a registry entry.
+pub fn media_config<'a>(entry: &'a Value, key: &str) -> Option<&'a Value> {
+    entry.get(key)
+}
+
+/// Look up a single model entry by id on a registry provider.
+pub fn find_model<'a>(entry: &'a Value, model_id: &str) -> Option<&'a Value> {
+    models(entry)
+        .iter()
+        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
 }

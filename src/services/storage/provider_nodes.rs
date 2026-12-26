@@ -37,12 +37,17 @@ pub async fn get(id: &str) -> laravel::Result<Option<Value>> {
 }
 
 pub async fn create(input: &Value) -> laravel::Result<Value> {
+    let kind = input.get("type").and_then(Value::as_str);
     let id = input
         .get("id")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .unwrap_or_else(new_id);
-    let kind = input.get("type").and_then(Value::as_str);
+        .unwrap_or_else(|| match kind {
+            Some(k @ ("custom-embedding" | "openai-compatible" | "anthropic-compatible")) => {
+                format!("{k}-{}", new_id())
+            }
+            _ => new_id(),
+        });
     let name = input.get("name").and_then(Value::as_str);
     let mut data = input.clone();
     if let Some(map) = data.as_object_mut() {

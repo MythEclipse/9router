@@ -41,19 +41,21 @@ pub async fn responses(request: Request) -> laravel::Result<Response> {
 }
 
 pub async fn embeddings(request: Request) -> laravel::Result<Response> {
-    chat::passthrough(request, "/embeddings").await
+    crate::services::gateway::media::embeddings(request).await
 }
 
 pub async fn images(request: Request) -> laravel::Result<Response> {
-    chat::passthrough(request, "/images/generations").await
+    crate::services::gateway::media::images(request).await
 }
 
 pub async fn audio_speech(request: Request) -> laravel::Result<Response> {
-    chat::passthrough(request, "/audio/speech").await
+    crate::services::gateway::media::audio_speech(request).await
 }
 
-pub async fn audio_transcriptions(request: Request) -> laravel::Result<Response> {
-    chat::passthrough(request, "/audio/transcriptions").await
+pub async fn audio_transcriptions(
+    input: laravel::validation::ValidRequest<crate::services::gateway::media::SttForm>,
+) -> laravel::Result<Response> {
+    crate::services::gateway::media::audio_transcriptions(input).await
 }
 
 pub async fn retrieve_model(Params((provider, model)): Params<(String, String)>) -> Json<Value> {

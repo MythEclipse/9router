@@ -96,9 +96,7 @@ pub async fn cli_tool_configure(Params(tool): Params<String>, request: Request) 
     for (k, v) in body.as_object().into_iter().flatten() {
         entry.insert(k.clone(), v.clone());
     }
-    entry
-        .entry("baseUrl")
-        .or_insert_with(|| json!(default_api_base_url()));
+    entry.entry("baseUrl").or_insert_with(|| json!(default_api_base_url()));
     entry.entry("updatedAt").or_insert_with(|| json!(now_iso()));
     let value = Value::Object(entry);
     tools.insert(tool.clone(), value.clone());
@@ -121,10 +119,7 @@ pub async fn cli_tool_config(Params(tool): Params<String>) -> laravel::Result<Re
         .cloned()
         .unwrap_or_else(|| json!({}));
     let default_base = default_api_base_url();
-    let base_url = config
-        .get("baseUrl")
-        .and_then(Value::as_str)
-        .unwrap_or(&default_base);
+    let base_url = config.get("baseUrl").and_then(Value::as_str).unwrap_or(&default_base);
     let env_var = match *id {
         "claude" => "ANTHROPIC_BASE_URL",
         "gemini" => "GEMINI_API_BASE",
@@ -532,8 +527,7 @@ pub async fn audit_log(request: Request) -> laravel::Result<Json<Value>> {
         }
     }
     let limit = limit.clamp(1, 500);
-    let entries =
-        crate::services::storage::observability::list_audit_events(limit, action_filter.as_deref()).await?;
+    let entries = crate::services::storage::observability::list_audit_events(limit, action_filter.as_deref()).await?;
     Ok(Json(json!({ "entries": entries })))
 }
 
@@ -615,9 +609,37 @@ pub async fn translator_translate(request: Request) -> laravel::Result<Json<Valu
     translator_test(request).await
 }
 
-/// `GET /api/media-providers/tts/voices` — TTS voice list.
-pub async fn tts_voices() -> Json<Value> {
-    Json(json!({ "voices": [] }))
+#[laravel::query]
+pub struct TtsVoicesQuery {
+    provider: Option<String>,
+    lang: Option<String>,
+}
+
+/// `GET /api/media-providers/tts/voices` — TTS voice list grouped by language.
+pub async fn tts_voices(Query(query): Query<TtsVoicesQuery>) -> Json<Value> {
+    let provider = query.provider.as_deref().unwrap_or("edge-tts");
+    Json(crate::services::gateway::media::list_tts_voices(provider, query.lang.as_deref()).await)
+}
+
+pub async fn tts_elevenlabs_voices(Query(query): Query<TtsVoicesQuery>) -> Json<Value> {
+    Json(crate::services::gateway::media::list_elevenlabs_voices(query.lang.as_deref()).await)
+}
+
+pub async fn tts_elevenlabs_models() -> Json<Value> {
+    Json(crate::services::gateway::media::list_elevenlabs_models().await)
+}
+
+pub async fn tts_deepgram_voices(Query(query): Query<TtsVoicesQuery>) -> Json<Value> {
+    Json(crate::services::gateway::media::list_deepgram_voices(query.lang.as_deref()).await)
+}
+
+pub async fn tts_inworld_voices(Query(query): Query<TtsVoicesQuery>) -> Json<Value> {
+    Json(crate::services::gateway::media::list_inworld_voices(query.lang.as_deref()).await)
+}
+
+pub async fn tts_minimax_voices(Query(query): Query<TtsVoicesQuery>) -> Json<Value> {
+    let provider = query.provider.as_deref().unwrap_or("minimax");
+    Json(crate::services::gateway::media::list_minimax_voices(provider, query.lang.as_deref()).await)
 }
 
 /// `GET /api/tunnel/tailscale-check` — tailscale availability.

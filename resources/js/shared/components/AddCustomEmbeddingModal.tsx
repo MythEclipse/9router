@@ -77,8 +77,9 @@ export default function AddCustomEmbeddingModal({
 			})
 			const data = await res.json()
 			if (res.ok) {
-				if (isEdit) onSaved?.(data.node)
-				else onCreated?.(data.node)
+				const nodeData = data.node ?? data
+				if (isEdit) onSaved?.(nodeData)
+				else onCreated?.(nodeData)
 			}
 		} catch (error) {
 			console.log("Error saving custom embedding node:", error)

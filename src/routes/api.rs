@@ -23,7 +23,9 @@ fn v1_routes(route: &mut Router) {
     route.post("/v1/embeddings", v1::embeddings);
     route.post("/v1/images/generations", v1::images);
     route.post("/v1/audio/speech", v1::audio_speech);
-    route.post("/v1/audio/transcriptions", v1::audio_transcriptions);
+    route
+        .post("/v1/audio/transcriptions", v1::audio_transcriptions)
+        .middleware(laravel::http::middleware::LimitUploads::megabytes(50));
     route.get("/v1/audio/voices", v1_compat::audio_voices);
     route.post("/v1/files", v1_compat::store_file);
     route.get("/v1/files", v1_compat::list_files);
@@ -266,6 +268,11 @@ pub fn routes(route: &mut Router) {
                 route.get("/pxpipe/logs", extras::pxpipe_status);
                 route.post("/pxpipe/{action}", extras::pxpipe_action);
                 route.get("/media-providers/tts/voices", extras::tts_voices);
+                route.get("/media-providers/tts/elevenlabs/voices", extras::tts_elevenlabs_voices);
+                route.get("/media-providers/tts/elevenlabs/models", extras::tts_elevenlabs_models);
+                route.get("/media-providers/tts/deepgram/voices", extras::tts_deepgram_voices);
+                route.get("/media-providers/tts/inworld/voices", extras::tts_inworld_voices);
+                route.get("/media-providers/tts/minimax/voices", extras::tts_minimax_voices);
                 route.post("/tunnel/enable", extras::tunnel_start);
                 route.post("/tunnel/disable", extras::tunnel_stop);
                 route.get("/tunnel/tailscale-check", extras::tunnel_tailscale_check);
