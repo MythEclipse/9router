@@ -842,7 +842,9 @@ pub async fn resolve_proxy_for_request(
 
 /// Build a `reqwest::Client` optionally configured with a proxy URL and timeout.
 pub fn build_http_client(proxy: Option<&str>, timeout: Option<Duration>) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder();
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .tcp_keepalive(Duration::from_secs(30));
     if let Some(t) = timeout {
         builder = builder.timeout(t);
     }

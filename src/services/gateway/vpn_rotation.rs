@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 pub const VPN_ROTATE_COOLDOWN_MS: u64 = 20_000;
-const ROTATE_TIMEOUT_SECS: u64 = 30;
+const ROTATE_TIMEOUT_SECS: u64 = 45;
 const DEFAULT_PREFERRED_REGIONS: &[&str] = &["SG", "MY", "ID", "HK", "JP", "TW", "TH", "VN", "KR", "AU"];
 
 #[derive(Clone, Debug)]

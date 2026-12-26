@@ -37,7 +37,8 @@ const BASE62_CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn
 const SESSION_PREFIX_MASK: u64 = (1u64 << 48) - 1;
 const SESSION_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_STABLE_SESSIONS: usize = 1000;
-const DEFAULT_BUN_TIMEOUT_MS: u64 = 120_000;
+const DEFAULT_BUN_TIMEOUT_MS: u64 = 300_000;
+const DEFAULT_BUN_STREAM_IDLE_MS: u64 = 300_000;
 
 pub const OVERLOAD_MAX_RETRIES: u8 = 6;
 pub const NETWORK_MAX_RETRIES: u8 = 2;
@@ -53,7 +54,7 @@ const raw = await new Response(Bun.stdin.stream()).text();
 const cfg = JSON.parse(raw);
 try {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 120000);
+  const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 300000);
   const init = {
     method: cfg.method || "POST",
     headers: cfg.headers || {},
@@ -68,15 +69,30 @@ try {
   process.stdout.write(JSON.stringify({ status: resp.status, headers }) + "\n");
   if (resp.body) {
     const reader = resp.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        const ok = process.stdout.write(Buffer.from(value));
-        if (!ok) {
-          await new Promise((resolve) => process.stdout.once("drain", resolve));
+    const idleMs = cfg.idleTimeoutMs || 300000;
+    let idleTimer;
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        try { reader.cancel("stream idle timeout"); } catch {}
+        try { controller.abort(); } catch {}
+      }, idleMs);
+    };
+    resetIdle();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetIdle();
+        if (value && value.byteLength > 0) {
+          const ok = process.stdout.write(Buffer.from(value));
+          if (!ok) {
+            await new Promise((resolve) => process.stdout.once("drain", resolve));
+          }
         }
       }
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
     }
   }
   await new Promise((resolve) => process.stdout.end(resolve));
@@ -1435,13 +1451,24 @@ pub async fn send_via_bun(
             header_obj.insert(k.as_str().to_string(), json!(val));
         }
     }
+    let default_timeout_ms = std::env::var("OPENCODE_TIMEOUT_MS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(DEFAULT_BUN_TIMEOUT_MS);
+    let default_idle_ms = std::env::var("OPENCODE_STREAM_IDLE_MS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(DEFAULT_BUN_STREAM_IDLE_MS);
     let cfg = json!({
         "url": url,
         "method": "POST",
         "headers": header_obj,
         "body": serde_json::to_string(body).map_err(|e| e.to_string())?,
         "proxy": proxy_url.filter(|s| !s.trim().is_empty()),
-        "timeoutMs": timeout_ms.unwrap_or(DEFAULT_BUN_TIMEOUT_MS),
+        "timeoutMs": timeout_ms.unwrap_or(default_timeout_ms),
+        "idleTimeoutMs": default_idle_ms,
     });
     let cfg_bytes = serde_json::to_vec(&cfg).map_err(|e| e.to_string())?;
 

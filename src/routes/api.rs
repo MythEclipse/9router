@@ -10,44 +10,53 @@ use crate::http::middleware::dashboard_auth;
 
 fn v1_routes(route: &mut Router) {
     // OpenAI-compatible gateway surface (`/v1/*`) and Gemini (`/v1beta/*`).
-    route.get("/v1", v1_compat::root);
-    route.get("/v1/models", v1::models);
-    route.get("/v1/models/info", v1_compat::models_info);
-    route.get("/v1/models/{model}", v1::retrieve_bare_model);
-    route.get("/v1/models/{provider}/{model}", v1::retrieve_model);
-    route.post("/v1/chat/completions", v1::chat_completions);
-    route.post("/v1/messages", v1::messages);
-    route.post("/v1/messages/count_tokens", v1_compat::count_tokens);
-    route.post("/v1/responses", v1::responses);
-    route.post("/v1/responses/compact", v1_compat::compact_responses);
-    route.post("/v1/embeddings", v1::embeddings);
-    route.post("/v1/images/generations", v1::images);
-    route.post("/v1/audio/speech", v1::audio_speech);
+    // Long-running agentic clients send large contexts/tool outputs and wait past Laravel's
+    // 30s default handler timeout and 2 MB body limit.
     route
-        .post("/v1/audio/transcriptions", v1::audio_transcriptions)
-        .middleware(laravel::http::middleware::LimitUploads::megabytes(50));
-    route.get("/v1/audio/voices", v1_compat::audio_voices);
-    route.post("/v1/files", v1_compat::store_file);
-    route.get("/v1/files", v1_compat::list_files);
-    route.get("/v1/files/{id}", v1_compat::show_file);
-    route.delete("/v1/files/{id}", v1_compat::destroy_file);
-    route.post("/v1/batches", v1_compat::store_batch);
-    route.get("/v1/batches", v1_compat::list_batches);
-    route.get("/v1/batches/{id}", v1_compat::show_batch);
-    route.post("/v1/batches/{id}/cancel", v1_compat::cancel_batch);
-    route.delete("/v1/batches/{id}", v1_compat::destroy_batch);
-    route.post("/v1/search", v1_compat::search);
-    route.post("/v1/web/fetch", v1_compat::web_fetch);
-    route.post("/v1/videos/generations", v1_compat::video_generations);
-    route.post("/v1/videos/edits", v1_compat::video_edits);
-    route.post("/v1/videos/extensions", v1_compat::video_extensions);
-    route.get("/v1/videos/{id}", v1_compat::video_show);
-    route.get("/v1/streams/{id}", v1_compat::stream_show);
-    route.post("/v1/code/sessions/{id}/worker/{worker}", v1_compat::code_session_worker);
-    route.post("/v1/systemone", v1_compat::systemone);
-    route.post("/v1/api/chat", v1_compat::api_chat);
-    route.get("/v1beta/models", v1_compat::v1beta_models);
-    route.post("/v1beta/models/{model}", v1_compat::v1beta_model);
+        .middleware((
+            laravel::http::middleware::Timeout::after(10.minutes()),
+            laravel::http::middleware::LimitBody::megabytes(50),
+        ))
+        .group(|route| {
+            route.get("/v1", v1_compat::root);
+            route.get("/v1/models", v1::models);
+            route.get("/v1/models/info", v1_compat::models_info);
+            route.get("/v1/models/{model}", v1::retrieve_bare_model);
+            route.get("/v1/models/{provider}/{model}", v1::retrieve_model);
+            route.post("/v1/chat/completions", v1::chat_completions);
+            route.post("/v1/messages", v1::messages);
+            route.post("/v1/messages/count_tokens", v1_compat::count_tokens);
+            route.post("/v1/responses", v1::responses);
+            route.post("/v1/responses/compact", v1_compat::compact_responses);
+            route.post("/v1/embeddings", v1::embeddings);
+            route.post("/v1/images/generations", v1::images);
+            route.post("/v1/audio/speech", v1::audio_speech);
+            route
+                .post("/v1/audio/transcriptions", v1::audio_transcriptions)
+                .middleware(laravel::http::middleware::LimitUploads::megabytes(50));
+            route.get("/v1/audio/voices", v1_compat::audio_voices);
+            route.post("/v1/files", v1_compat::store_file);
+            route.get("/v1/files", v1_compat::list_files);
+            route.get("/v1/files/{id}", v1_compat::show_file);
+            route.delete("/v1/files/{id}", v1_compat::destroy_file);
+            route.post("/v1/batches", v1_compat::store_batch);
+            route.get("/v1/batches", v1_compat::list_batches);
+            route.get("/v1/batches/{id}", v1_compat::show_batch);
+            route.post("/v1/batches/{id}/cancel", v1_compat::cancel_batch);
+            route.delete("/v1/batches/{id}", v1_compat::destroy_batch);
+            route.post("/v1/search", v1_compat::search);
+            route.post("/v1/web/fetch", v1_compat::web_fetch);
+            route.post("/v1/videos/generations", v1_compat::video_generations);
+            route.post("/v1/videos/edits", v1_compat::video_edits);
+            route.post("/v1/videos/extensions", v1_compat::video_extensions);
+            route.get("/v1/videos/{id}", v1_compat::video_show);
+            route.get("/v1/streams/{id}", v1_compat::stream_show);
+            route.post("/v1/code/sessions/{id}/worker/{worker}", v1_compat::code_session_worker);
+            route.post("/v1/systemone", v1_compat::systemone);
+            route.post("/v1/api/chat", v1_compat::api_chat);
+            route.get("/v1beta/models", v1_compat::v1beta_models);
+            route.post("/v1beta/models/{model}", v1_compat::v1beta_model);
+        });
 }
 
 pub fn routes(route: &mut Router) {
@@ -144,7 +153,9 @@ pub fn routes(route: &mut Router) {
                 route.put("/proxy-pools/{id}", proxy_pools::update);
                 route.delete("/proxy-pools/{id}", proxy_pools::destroy);
                 route.post("/proxy-pools/{id}/test", proxy_pools::test);
-                route.post("/proxy-pools/{id}/rotate", proxy_pools::rotate);
+                route
+                    .post("/proxy-pools/{id}/rotate", proxy_pools::rotate)
+                    .middleware(laravel::http::middleware::Timeout::after(2.minutes()));
 
                 route.get("/usage", usage::index);
                 route.get("/usage/daily", observability::usage_daily);
