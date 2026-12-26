@@ -1280,9 +1280,42 @@ fn record_auth_failure(ip: &str) {
         .or_insert((1, now));
 }
 
+pub(crate) fn extract_pinned_connection_id(request: &Request) -> Option<String> {
+    request
+        .header("x-connection-id")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn model_allowed_for_key(record: &Value, model: &str) -> bool {
+    model_allowed(record, model)
+}
+
+pub(crate) fn error_json(status: u16, message: &str) -> Response {
+    error_response(ClientFormat::OpenAi, status, message)
+}
+
+pub(crate) fn shared_http_client() -> Arc<reqwest::Client> {
+    shared_client()
+}
+
+pub(crate) fn connection_secret_of(conn: &Value) -> Option<String> {
+    connection_secret(conn)
+}
+
+pub(crate) fn env_key_for(provider_id: &str) -> Option<String> {
+    env_api_key(provider_id)
+}
+
 async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
     let ip = client_ip(request);
     let Some(key) = extract_api_key(request) else {
+        if let Some(claims) = crate::auth::session_from_cookie_header(request.header("cookie"))
+            && claims.get("role").and_then(Value::as_str) == Some("admin")
+        {
+            return Ok(None);
+        }
         if api_key_required().await {
             if is_auth_rate_limited(&ip) {
                 return Err(deny(
@@ -1529,12 +1562,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 .and_then(|c| c.get("name").or_else(|| c.get("id")).and_then(Value::as_str))
                 .unwrap_or("no-auth")
                 .to_string();
-            let proxy_label = upstream
+            let mut proxy_label = upstream
                 .proxy
                 .as_ref()
                 .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
-            let proxy_redacted = upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
-            let proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
+            let mut proxy_redacted = upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
+            let mut proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
             if let Some(ref p) = upstream.proxy {
                 crate::services::console_log::push(format!(
                     "[INFO] [PROXY] {prov_upper} | {} | pool={} ({}) | conn={conn_label}",
@@ -1888,7 +1921,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         && !tried_direct_fallback
                         && upstream.proxy.as_ref().is_some_and(|p| !p.strict_proxy)
                     {
-                        let failed_proxy = proxy_label.as_deref().unwrap_or("proxy");
+                        let failed_proxy = proxy_label.take().unwrap_or_else(|| "proxy".to_string());
+                        proxy_redacted = None;
+                        proxy_pool_id = None;
                         tried_direct_fallback = true;
                         upstream.proxy = None;
                         if upstream.opencode_session.is_some() {
@@ -3424,6 +3459,13 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
         .and_then(Value::as_str)
         .unwrap_or("Connection");
     let provider_alias = connection.get("provider").and_then(Value::as_str).unwrap_or("");
+    if let Some(entry) = providers::find(provider_alias)
+        && let Some(kinds) = entry.get("serviceKinds").and_then(Value::as_array)
+        && !kinds.is_empty()
+        && !kinds.iter().any(|k| k.as_str() == Some("llm"))
+    {
+        return super::media::probe_connection_media(connection, model_override).await;
+    }
     let auth_type = connection.get("authType").and_then(Value::as_str).unwrap_or("apikey");
     let model_id = model_override
         .filter(|s| !s.trim().is_empty())

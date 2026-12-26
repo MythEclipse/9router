@@ -176,6 +176,50 @@ fn extract_rotate_token(pool: &Value) -> Option<String> {
     None
 }
 
+struct InflightGuard {
+    key: String,
+    tx: Option<watch::Sender<Option<VpnRotateResult>>>,
+    finished: bool,
+}
+
+impl InflightGuard {
+    fn finish(mut self, result: &VpnRotateResult) {
+        self.finished = true;
+        {
+            let mut guard = state_store().lock().unwrap_or_else(|e| e.into_inner());
+            let entry = guard.entry(self.key.clone()).or_insert(PoolRotationState {
+                last_rotated_at: None,
+                inflight: None,
+            });
+            if result.ok {
+                entry.last_rotated_at = Some(Instant::now());
+            }
+            entry.inflight = None;
+        }
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(result.clone()));
+        }
+    }
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let mut guard = state_store().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get_mut(&self.key) {
+            entry.inflight = None;
+        }
+        drop(guard);
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(VpnRotateResult::failed(
+                "VPN rotation interrupted (leader cancelled)",
+            )));
+        }
+    }
+}
+
 pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown: Duration) -> VpnRotateResult {
     let Some(rotate_url) = pool
         .get("vpnRotateUrl")
@@ -241,19 +285,13 @@ pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown:
             }
         },
         Action::Dial(tx) => {
+            let guard = InflightGuard {
+                key,
+                tx: Some(tx),
+                finished: false,
+            };
             let result = perform_rotate_request(&rotate_url, reason, &regions, bearer_token.as_deref()).await;
-            {
-                let mut guard = state_store().lock().unwrap_or_else(|e| e.into_inner());
-                let entry = guard.entry(key).or_insert(PoolRotationState {
-                    last_rotated_at: None,
-                    inflight: None,
-                });
-                if result.ok {
-                    entry.last_rotated_at = Some(Instant::now());
-                }
-                entry.inflight = None;
-            }
-            let _ = tx.send(Some(result.clone()));
+            guard.finish(&result);
             result
         }
     }

@@ -537,3 +537,63 @@ async fn vpn_rotation_parses_fastvpnrelay_payload_and_allows_relay_host() {
     assert_eq!(res.new_ip.as_deref(), Some("173.255.171.35"));
     assert_eq!(res.profile.as_deref(), Some("NCVPN-CA-Vancouver-TCP.ovpn"));
 }
+
+#[tokio::test]
+async fn cancelled_rotation_leader_clears_inflight_and_unblocks_next_caller() {
+    use app::services::gateway::vpn_rotation::{reset_vpn_rotation, rotate_vpn_exit_with_cooldown};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_srv = calls.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = Router::new().route(
+        "/api/rotate",
+        post(move || {
+            let calls_srv = calls_srv.clone();
+            async move {
+                let n = calls_srv.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    // Simulate a slow watchdog call so the leader future gets cancelled mid-flight.
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                AxumResponse::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "ok": true,
+                            "profile": "NCVPN-SG-Singapore-TCP.ovpn",
+                            "exit_ip": "103.209.252.86",
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap()
+            }
+        }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, srv).await;
+    });
+
+    let pool_id = "test-cancelled-leader";
+    let pool = json!({
+        "id": pool_id,
+        "name": "fastvpnrelay",
+        "vpnRotateUrl": format!("http://{addr}/api/rotate"),
+    });
+    reset_vpn_rotation(Some(pool_id));
+
+    // Cancel the leader mid-rotation.
+    let timed_out = tokio::time::timeout(
+        Duration::from_millis(80),
+        rotate_vpn_exit_with_cooldown(&pool, "rate_limit_429", Duration::from_secs(20)),
+    )
+    .await;
+    assert!(timed_out.is_err(), "leader should have been cancelled");
+
+    // The next caller MUST dial fresh and succeed instead of getting stuck with "waiter interrupted".
+    let res = rotate_vpn_exit_with_cooldown(&pool, "rate_limit_429", Duration::from_secs(20)).await;
+    assert!(res.ok, "expected recovery after cancelled leader, got: {:?}", res.error);
+    assert_eq!(res.new_ip.as_deref(), Some("103.209.252.86"));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
