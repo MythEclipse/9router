@@ -127,13 +127,14 @@ pub fn decrypt_xiaomi_callback(private_key_32: &[u8], encrypted_b64: &str) -> Re
     serde_json::from_slice(&plaintext).map_err(|e| format!("Decrypted callback is not JSON: {e}"))
 }
 
-fn oauth_str(provider: &str, key: &str) -> Option<String> {
+fn registry_str(provider: &str, key: &str) -> Option<String> {
     let val = registry_entry(provider)
         .and_then(|e| e.get("oauth"))
         .and_then(|o| o.get(key))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())?;
-    if (key.ends_with("Url") || key.ends_with("Endpoint")) && !val.starts_with("https://") {
+    let is_url = key.ends_with("Url") || key.ends_with("UrlBase") || key.ends_with("Endpoint");
+    if is_url && reqwest::Url::parse(val).ok().map(|u| u.scheme().to_string()).as_deref() != Some("https") {
         return None;
     }
     Some(val.to_string())
@@ -175,7 +176,7 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
         "claude" => {
             let cid = client_id.unwrap_or_else(|| CLAUDE_CLIENT_ID.to_string());
             let base =
-                oauth_str("claude", "authorizeUrl").unwrap_or_else(|| "https://claude.ai/oauth/authorize".to_string());
+                registry_str("claude", "authorizeUrl").unwrap_or_else(|| "https://claude.ai/oauth/authorize".to_string());
             let scope = oauth_scopes("claude", "org:create_api_key user:profile user:inference");
             let url = format!(
                 "{base}?code=true&client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}",
@@ -195,7 +196,7 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
         }
         "codex" => {
             let cid = client_id.unwrap_or_else(|| CODEX_CLIENT_ID.to_string());
-            let base = oauth_str("codex", "authorizeUrl")
+            let base = registry_str("codex", "authorizeUrl")
                 .unwrap_or_else(|| "https://auth.openai.com/oauth/authorize".to_string());
             let scope = oauth_scopes("codex", "openid profile email offline_access");
             let url = format!(
@@ -281,7 +282,7 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
         }
         "iflow" => {
             let cid = client_id.unwrap_or_else(|| IFLOW_CLIENT_ID.to_string());
-            let base = oauth_str("iflow", "authorizeUrl").unwrap_or_else(|| "https://iflow.cn/oauth".to_string());
+            let base = registry_str("iflow", "authorizeUrl").unwrap_or_else(|| "https://iflow.cn/oauth".to_string());
             let url = format!(
                 "{base}?loginMethod=phone&type=phone&redirect={}&state={}&client_id={}",
                 urlencode(redirect_uri),
@@ -297,7 +298,7 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
             )
         }
         "cline" | "clinepass" => {
-            let base = oauth_str(canon, "authorizeUrl")
+            let base = registry_str(canon, "authorizeUrl")
                 .unwrap_or_else(|| "https://api.cline.bot/api/v1/auth/authorize".to_string());
             let url = format!(
                 "{base}?client_type=extension&callback_url={}&redirect_uri={}",
@@ -313,7 +314,7 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
             )
         }
         "perchai" => {
-            let base = oauth_str("perchai", "authorizeUrl")
+            let base = registry_str("perchai", "authorizeUrl")
                 .unwrap_or_else(|| "https://zlfuvsfjtgsdtqcaykia.supabase.co/auth/v1/authorize".to_string());
             let url = format!(
                 "{base}?provider=google&redirect_to={}&code_challenge={}&code_challenge_method=s256",
@@ -403,7 +404,7 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
-                .or_else(|| oauth_str(canon, "authorizeUrl"))
+                .or_else(|| registry_str(canon, "authorizeUrl"))
                 .unwrap_or_else(|| format!("https://{provider}.com/oauth/authorize"));
             let scope = meta
                 .get("scopes")
@@ -458,7 +459,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
         "github" => {
             let cid = resolve_client_id("github").unwrap_or_else(|| GITHUB_CLIENT_ID.to_string());
             let scope = oauth_scopes("github", "read:user");
-            let url = oauth_str("github", "deviceCodeUrl")
+            let url = registry_str("github", "deviceCodeUrl")
                 .unwrap_or_else(|| "https://github.com/login/device/code".to_string());
             let resp = client
                 .post(&url)
@@ -551,7 +552,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
         "kimi" => {
             let cid = resolve_client_id("kimi").unwrap_or_else(|| KIMI_CLIENT_ID.to_string());
             let device_id = uuid::Uuid::new_v4().to_string();
-            let url = oauth_str("kimi", "deviceCodeUrl")
+            let url = registry_str("kimi", "deviceCodeUrl")
                 .unwrap_or_else(|| "https://auth.kimi.com/api/oauth/device_authorization".to_string());
             let resp = client
                 .post(&url)
@@ -579,7 +580,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
             }))
         }
         "kilocode" => {
-            let url = oauth_str("kilocode", "initiateUrl")
+            let url = registry_str("kilocode", "initiateUrl")
                 .unwrap_or_else(|| "https://api.kilo.ai/api/device-auth/codes".to_string());
             let resp = client
                 .post(&url)
@@ -602,7 +603,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
         }
         "grok-cli" => {
             let cid = resolve_client_id("grok-cli").unwrap_or_else(|| XAI_CLIENT_ID.to_string());
-            let url = oauth_str("grok-cli", "deviceCodeUrl")
+            let url = registry_str("grok-cli", "deviceCodeUrl")
                 .unwrap_or_else(|| "https://auth.x.ai/oauth2/device/code".to_string());
             let resp = client
                 .post(&url)
@@ -621,7 +622,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
         }
         "muse" => {
             let cid = resolve_client_id("muse").unwrap_or_else(|| MUSE_CLIENT_ID.to_string());
-            let url = oauth_str("muse", "deviceCodeUrl")
+            let url = registry_str("muse", "deviceCodeUrl")
                 .unwrap_or_else(|| "https://auth.meta.com/oidc/device/authorization/".to_string());
             let resp = client
                 .post(&url)
@@ -637,7 +638,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
         }
         "nous" => {
             let cid = resolve_client_id("nous").unwrap_or_else(|| NOUS_CLIENT_ID.to_string());
-            let url = oauth_str("nous", "deviceCodeUrl")
+            let url = registry_str("nous", "deviceCodeUrl")
                 .unwrap_or_else(|| "https://portal.nousresearch.com/api/oauth/device/code".to_string());
             let resp = client
                 .post(&url)
@@ -655,7 +656,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
             resp.json::<Value>().await.map_err(|e| e.to_string())
         }
         "glm" => {
-            let url = oauth_str("glm", "cliInitUrl")
+            let url = registry_str("glm", "cliInitUrl")
                 .unwrap_or_else(|| "https://zcode.z.ai/api/v1/oauth/cli/init".to_string());
             let resp = client
                 .post(&url)
@@ -694,7 +695,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
             } else {
                 "https://account.minimax.io/oauth2/device/code"
             };
-            let url = oauth_str(canon, "deviceUrl").unwrap_or_else(|| default_url.to_string());
+            let url = registry_str(canon, "deviceUrl").unwrap_or_else(|| default_url.to_string());
             let cid = resolve_client_id(canon).unwrap_or_else(|| MINIMAX_CODE_CLIENT_ID.to_string());
             let resp = client
                 .post(&url)
@@ -719,15 +720,15 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
                 "www.codebuddy.ai"
             };
             let default_platform = if canon == "codebuddy-cn" { "CLI" } else { "ide" };
-            let platform = oauth_str(canon, "platform").unwrap_or_else(|| default_platform.to_string());
+            let platform = registry_str(canon, "platform").unwrap_or_else(|| default_platform.to_string());
             let user_agent =
-                oauth_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
+                registry_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
             let poll_interval = crate::services::gateway::providers::find(canon)
                 .and_then(|e| e.get("oauth"))
                 .and_then(|o| o.get("pollInterval"))
                 .and_then(Value::as_u64)
                 .unwrap_or(5000);
-            let url = oauth_str(canon, "stateUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
+            let url = registry_str(canon, "stateUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
             let resp = client
                 .post(format!("{url}?platform={}", urlencode(&platform)))
                 .header(CONTENT_TYPE, "application/json")
@@ -811,7 +812,7 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
     match canon {
         "github" => {
             let cid = resolve_client_id("github").unwrap_or_else(|| GITHUB_CLIENT_ID.to_string());
-            let url = oauth_str("github", "tokenUrl")
+            let url = registry_str("github", "tokenUrl")
                 .unwrap_or_else(|| "https://github.com/login/oauth/access_token".to_string());
             let Ok(resp) = client
                 .post(&url)
@@ -905,7 +906,7 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
             })
         }
         "kilocode" => {
-            let base = oauth_str("kilocode", "pollUrlBase")
+            let base = registry_str("kilocode", "pollUrlBase")
                 .unwrap_or_else(|| "https://api.kilo.ai/api/device-auth/codes".to_string());
             let Ok(resp) = client.get(format!("{base}/{device_code}")).send().await else {
                 return json!({ "success": false, "error": "network_error" });
@@ -935,7 +936,7 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
         "kimi" => {
             let cid = resolve_client_id("kimi").unwrap_or_else(|| KIMI_CLIENT_ID.to_string());
             let url =
-                oauth_str("kimi", "tokenUrl").unwrap_or_else(|| "https://auth.kimi.com/api/oauth/token".to_string());
+                registry_str("kimi", "tokenUrl").unwrap_or_else(|| "https://auth.kimi.com/api/oauth/token".to_string());
             let mut req = client.post(&url).header(ACCEPT, "application/json");
             if let Some(dev_id) = extra.get("_kimiDeviceId").and_then(Value::as_str) {
                 req = req.header("X-Msh-Device-Id", dev_id);
@@ -980,7 +981,7 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
                 "minimax-code" => ("https://account.minimax.cn/oauth2/token", MINIMAX_CODE_CLIENT_ID),
                 _ => ("https://account.minimax.io/oauth2/token", MINIMAX_CODE_CLIENT_ID),
             };
-            let url = oauth_str(canon, "tokenUrl").unwrap_or_else(|| default_url.to_string());
+            let url = registry_str(canon, "tokenUrl").unwrap_or_else(|| default_url.to_string());
             let cid = resolve_client_id(canon).unwrap_or_else(|| default_cid.to_string());
             let mut form = vec![
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
@@ -1021,7 +1022,7 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
                 .get("_zcodePollToken")
                 .and_then(Value::as_str)
                 .unwrap_or(device_code);
-            let url = oauth_str("glm", "cliPollUrl")
+            let url = registry_str("glm", "cliPollUrl")
                 .unwrap_or_else(|| "https://zcode.z.ai/api/v1/oauth/cli/poll".to_string());
             let Ok(resp) = client
                 .post(&url)
@@ -1049,8 +1050,8 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
                 "www.codebuddy.ai"
             };
             let user_agent =
-                oauth_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
-            let url = oauth_str(canon, "tokenUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
+                registry_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
+            let url = registry_str(canon, "tokenUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
             let Ok(resp) = client
                 .get(format!("{url}?state={}", urlencode(device_code)))
                 .header(ACCEPT, "application/json")
@@ -1228,7 +1229,7 @@ pub async fn exchange_tokens(
         };
         let cid = resolve_client_id("claude").unwrap_or_else(|| CLAUDE_CLIENT_ID.to_string());
         let token_url =
-            oauth_str("claude", "tokenUrl").unwrap_or_else(|| "https://api.anthropic.com/v1/oauth/token".to_string());
+            registry_str("claude", "tokenUrl").unwrap_or_else(|| "https://api.anthropic.com/v1/oauth/token".to_string());
         let resp = client
             .post(&token_url)
             .header(CONTENT_TYPE, "application/json")
@@ -1263,7 +1264,7 @@ pub async fn exchange_tokens(
         } else {
             ("https://auth.x.ai/oauth2/token", XAI_CLIENT_ID)
         };
-        let token_url = oauth_str(canon, "tokenUrl").unwrap_or_else(|| default_url.to_string());
+        let token_url = registry_str(canon, "tokenUrl").unwrap_or_else(|| default_url.to_string());
         let cid = resolve_client_id(canon).unwrap_or_else(|| default_cid.to_string());
         let resp = client
             .post(&token_url)
@@ -1352,7 +1353,7 @@ pub async fn exchange_tokens(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| oauth_str(canon, "tokenUrl"))
+        .or_else(|| registry_str(canon, "tokenUrl"))
         .unwrap_or_else(|| {
             if canon == "iflow" {
                 "https://iflow.cn/oauth/token".to_string()
@@ -1406,8 +1407,12 @@ pub async fn exchange_tokens(
     {
         form.push(("code_verifier", v));
     }
+    let parsed_token_url = reqwest::Url::parse(&token_url).map_err(|_| "Invalid OAuth token URL".to_string())?;
+    if parsed_token_url.scheme() != "https" {
+        return Err("OAuth token URL must use HTTPS".to_string());
+    }
     let resp = client
-        .post(&token_url)
+        .post(parsed_token_url)
         .header(ACCEPT, "application/json")
         .form(&form)
         .send()

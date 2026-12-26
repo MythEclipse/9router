@@ -83,8 +83,14 @@ async fn settings_patch_blocks_protected_fields_and_redacts_secrets(app: Applica
         .assert_ok();
 
     assert!(app::auth::login_required().await);
-    assert!(app::auth::password_matches("123456").await);
-    assert!(!app::auth::password_matches("hacked").await);
+    app.post("/api/auth/login")
+        .json(json!({ "password": "123456" }))
+        .await
+        .assert_ok();
+    app.post("/api/auth/login")
+        .json(json!({ "password": "hacked" }))
+        .await
+        .assert_status(401);
 
     app.post("/api/settings/require-login")
         .with_cookies_from(&session)

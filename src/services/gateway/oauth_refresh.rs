@@ -42,7 +42,7 @@ fn build_client(proxy: Option<&str>) -> reqwest::Client {
     }
 }
 
-fn oauth_env(provider_id: &str, suffix: &str) -> Option<String> {
+fn provider_env(provider_id: &str, suffix: &str) -> Option<String> {
     let normalized: String = provider_id
         .chars()
         .map(|c| {
@@ -411,24 +411,25 @@ async fn refresh_generic(
         .and_then(|o| o.get("tokenUrl").or_else(|| o.get("refreshUrl")))
         .and_then(Value::as_str)
         .map(str::to_string)
-        .or_else(|| oauth_env(provider_id, "TOKEN_URL"))?;
-    if !token_url.starts_with("https://") {
+        .or_else(|| provider_env(provider_id, "TOKEN_URL"))?;
+    let parsed_token_url = reqwest::Url::parse(&token_url).ok()?;
+    if parsed_token_url.scheme() != "https" {
         return None;
     }
     let client_id = oauth
         .and_then(|o| o.get("clientId"))
         .and_then(Value::as_str)
         .map(str::to_string)
-        .or_else(|| oauth_env(provider_id, "CLIENT_ID"))?;
+        .or_else(|| provider_env(provider_id, "CLIENT_ID"))?;
     let client_secret = oauth
         .and_then(|o| o.get("clientSecret"))
         .and_then(Value::as_str)
         .map(str::to_string)
-        .or_else(|| oauth_env(provider_id, "CLIENT_SECRET"))
+        .or_else(|| provider_env(provider_id, "CLIENT_SECRET"))
         .unwrap_or_default();
 
     let response = client
-        .post(&token_url)
+        .post(parsed_token_url)
         .header(ACCEPT, "application/json")
         .form(&[
             ("grant_type", "refresh_token"),

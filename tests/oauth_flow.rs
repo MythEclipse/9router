@@ -192,8 +192,8 @@ async fn oauth_builtin_providers_and_callback_page(app: Application) {
 
 #[test]
 fn zed_rsa_and_xiaomi_x25519_roundtrip() {
-    use aes_gcm::aead::{Aead, KeyInit};
-    use aes_gcm::{Aes256Gcm, Nonce};
+    use aes_gcm::Aes256Gcm;
+    use aes_gcm::aead::{Aead, AeadCore, KeyInit};
     use aws_lc_rs::encoding::{AsDer, PublicKeyX509Der};
     use aws_lc_rs::rsa::{
         OAEP_SHA256_MGF1SHA256, OaepPublicEncryptingKey, PublicEncryptingKey, PublicKey as RsaPublicKey,
@@ -232,15 +232,12 @@ fn zed_rsa_and_xiaomi_x25519_roundtrip() {
     let shared = eph_secret.diffie_hellman(&client_pub);
     let key = Sha256::digest(shared.as_bytes());
     let aes = Aes256Gcm::new_from_slice(&key).unwrap();
-    let mut nonce_bytes = [0u8; 12];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce_bytes);
+    let nonce = Aes256Gcm::generate_nonce(&mut rand::rngs::OsRng);
     let payload_json = br#"{"uid":"u1","sk":"sk-test-123"}"#;
-    let ct = aes
-        .encrypt(Nonce::from_slice(&nonce_bytes), payload_json.as_ref())
-        .unwrap();
+    let ct = aes.encrypt(&nonce, payload_json.as_ref()).unwrap();
 
     let mut wire = Vec::new();
-    wire.extend_from_slice(&nonce_bytes);
+    wire.extend_from_slice(&nonce);
     wire.extend_from_slice(eph_pub.as_bytes());
     wire.extend_from_slice(&ct);
     let decoded =

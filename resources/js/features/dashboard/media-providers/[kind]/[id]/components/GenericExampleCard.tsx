@@ -130,22 +130,20 @@ export function GenericExampleCard({ providerId, kind }) {
 	const imageEditDefaults = getImageEditDefaults(providerId, selectedModel)
 	const effectiveRefImage = refImage.trim() || imageEditDefaults.image || ""
 	const effectiveMaskImage = maskImage.trim() || imageEditDefaults.mask_image || ""
-	const refImagePreviewSrc = toImagePreviewSrc(effectiveRefImage)
-	const maskImagePreviewSrc = toImagePreviewSrc(effectiveMaskImage)
-	const safeRefImageSrc =
-		refImagePreviewSrc &&
-		(refImagePreviewSrc.startsWith("https://") ||
-			refImagePreviewSrc.startsWith("http://") ||
-			/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(refImagePreviewSrc))
-			? refImagePreviewSrc
-			: ""
-	const safeMaskImageSrc =
-		maskImagePreviewSrc &&
-		(maskImagePreviewSrc.startsWith("https://") ||
-			maskImagePreviewSrc.startsWith("http://") ||
-			/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(maskImagePreviewSrc))
-			? maskImagePreviewSrc
-			: ""
+	const sanitizeImgSrc = (value: string): string => {
+		const src = toImagePreviewSrc(value)
+		if (!src) return ""
+		if (
+			src.startsWith("https://") ||
+			src.startsWith("http://") ||
+			/^data:image\/(png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=]+$/.test(src)
+		) {
+			return src.replace(/[<>"']/g, "")
+		}
+		return ""
+	}
+	const safeRefImageSrc = sanitizeImgSrc(effectiveRefImage)
+	const safeMaskImageSrc = sanitizeImgSrc(effectiveMaskImage)
 
 	// Build request body with optional extra fields (only non-empty values)
 	const effectiveExtraValues =

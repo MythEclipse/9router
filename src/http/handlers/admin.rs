@@ -442,7 +442,7 @@ fn env_key(provider: &str, suffix: &str) -> String {
     format!("{normalized}_OAUTH_{suffix}")
 }
 
-fn oauth_config(provider: &str, body: &Value) -> OAuthConfig {
+fn resolve_provider_config(provider: &str, body: &Value) -> OAuthConfig {
     let pick = |field: &str, suffix: &str| -> String {
         body.get(field)
             .and_then(Value::as_str)
@@ -469,7 +469,7 @@ fn oauth_config(provider: &str, body: &Value) -> OAuthConfig {
 }
 
 async fn oauth_start(provider: &str, body: &Value) -> laravel::Result<Response> {
-    let config = oauth_config(provider, body);
+    let config = resolve_provider_config(provider, body);
     if config.client_id.is_empty() {
         return Ok(Response::new(Json(json!({
             "ok": false,
@@ -654,7 +654,7 @@ async fn oauth_refresh(provider: &str, body: &Value) -> laravel::Result<Response
             Response::new(Json(json!({ "ok": false, "error": "Connection has no refresh token" }))).with_status(400),
         );
     }
-    let config = oauth_config(provider, body);
+    let config = resolve_provider_config(provider, body);
     if config.client_id.is_empty() {
         return Ok(Response::new(Json(json!({ "ok": false, "error": "Missing OAuth client id" }))).with_status(400));
     }
@@ -711,7 +711,7 @@ async fn oauth_refresh(provider: &str, body: &Value) -> laravel::Result<Response
 
 /// `GET /api/oauth/{provider}` — OAuth flow configuration status for a provider.
 pub fn oauth_status_for(provider: &str) -> Value {
-    let config = oauth_config(provider, &json!({}));
+    let config = resolve_provider_config(provider, &json!({}));
     json!({
         "provider": provider,
         "configured": !config.client_id.is_empty(),
