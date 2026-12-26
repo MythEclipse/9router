@@ -1,6 +1,6 @@
 [package]
 name = "nine-router"
-version = "38.14.6"
+version = "38.14.7"
 edition = "2024"
 rust-version = "1.99"
 publish = false
