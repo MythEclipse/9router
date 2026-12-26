@@ -85,6 +85,11 @@ fn proxy_helpers_parse_egress_ip_and_no_proxy_and_redact_credentials() {
         "http://127.0.0.1:8080/v1",
         "localhost,127.0.0.1"
     ));
+    assert!(should_bypass_no_proxy(
+        "http://[::1]:8080/v1",
+        "127.0.0.1,localhost,::1"
+    ));
+    assert!(should_bypass_no_proxy("http://[::1]:8080/v1", "[::1]"));
     assert!(should_bypass_no_proxy("https://api.internal/v1", ".internal"));
     assert!(!should_bypass_no_proxy(
         "https://api.openai.com/v1",
@@ -350,4 +355,185 @@ async fn lowest_latency_strategy_selects_fastest_and_fails_over(_app: Applicatio
     mark_proxy_unhealthy("openai", "lat-sg", Duration::from_secs(60));
     let second = resolve_proxy_for_request("openai", None, None, &[]).await.unwrap();
     assert_eq!(second.pool_id.as_deref(), Some("lat-jp"));
+}
+
+#[laravel::test]
+async fn default_fastvpnrelay_pool_seeded_and_used_by_opencode(_app: Application) {
+    use app::services::gateway::proxy::{
+        DEFAULT_FASTVPN_RELAY_POOL_ID, DEFAULT_NO_PROXY, DEFAULT_PROXY_URL, DEFAULT_VPN_ROTATE_URL,
+        reset_proxy_routing_state, resolve_proxy_for_request,
+    };
+    use app::services::gateway::vpn_rotation::is_rotatable_pool;
+    use app::services::storage::{proxy_pools, settings};
+
+    reset_proxy_routing_state();
+
+    let pool = proxy_pools::get(DEFAULT_FASTVPN_RELAY_POOL_ID)
+        .await
+        .unwrap()
+        .expect("default fastvpnrelay pool should be seeded by migration");
+    assert_eq!(pool["proxyUrl"], json!(DEFAULT_PROXY_URL));
+    assert_eq!(pool["vpnRotateUrl"], json!(DEFAULT_VPN_ROTATE_URL));
+    assert_eq!(pool["noProxy"], json!(DEFAULT_NO_PROXY));
+    assert_eq!(pool["isDefault"], json!(true));
+    assert_eq!(pool["isActive"], json!(true));
+
+    let resolved = resolve_proxy_for_request(
+        "opencode",
+        None,
+        Some("https://opencode.ai/inference/openai/v1/chat/completions"),
+        &[],
+    )
+    .await
+    .expect("opencode should resolve to default fastvpnrelay pool");
+    assert_eq!(resolved.pool_id.as_deref(), Some(DEFAULT_FASTVPN_RELAY_POOL_ID));
+    assert_eq!(resolved.url, DEFAULT_PROXY_URL);
+    assert_eq!(resolved.source, "default_pool");
+    assert!(is_rotatable_pool(resolved.pool.as_ref().unwrap()));
+
+    // Loopback targets bypass default proxy.
+    assert!(
+        resolve_proxy_for_request("ollama", None, Some("http://127.0.0.1:8080/v1"), &[])
+            .await
+            .is_none()
+    );
+    assert!(
+        resolve_proxy_for_request("ollama", None, Some("http://[::1]:8080/v1"), &[])
+            .await
+            .is_none()
+    );
+
+    // Explicit opt-out disables default proxy fallback.
+    settings::write(&json!({ "outboundProxyEnabled": false }))
+        .await
+        .unwrap();
+    assert!(
+        resolve_proxy_for_request(
+            "opencode",
+            None,
+            Some("https://opencode.ai/inference/openai/v1/chat/completions"),
+            &[]
+        )
+        .await
+        .is_none()
+    );
+}
+
+#[laravel::test]
+async fn legacy_namecheap_pool_and_outbound_setting_migrate_to_fastvpnrelay(_app: Application) {
+    use app::services::gateway::proxy::{
+        DEFAULT_FASTVPN_RELAY_POOL_ID, DEFAULT_FASTVPN_RELAY_POOL_NAME, DEFAULT_NO_PROXY, DEFAULT_PROXY_URL,
+        DEFAULT_VPN_ROTATE_URL, migrate_legacy_namecheap_proxies, reset_proxy_routing_state, resolve_proxy_for_request,
+    };
+    use app::services::storage::{providers, proxy_pools, settings};
+
+    reset_proxy_routing_state();
+
+    // Remove seeded default pool to simulate an older DB upgraded in place.
+    proxy_pools::delete(DEFAULT_FASTVPN_RELAY_POOL_ID).await.unwrap();
+
+    let legacy_id = "legacy-nc-1";
+    proxy_pools::create(&json!({
+        "id": legacy_id,
+        "name": "fastvpn-namecheap",
+        "proxyUrl": "http://127.0.0.1:18888",
+        "vpnRotateUrl": "http://127.0.0.1:18889/rotate",
+        "isActive": false,
+    }))
+    .await
+    .unwrap();
+
+    let conn = providers::create(&json!({
+        "provider": "opencode",
+        "authType": "apikey",
+        "name": "OpenCode Legacy",
+        "isActive": true,
+        "providerSpecificData": { "proxyPoolId": legacy_id },
+    }))
+    .await
+    .unwrap();
+
+    settings::write(&json!({
+        "outboundProxyEnabled": true,
+        "outboundProxyUrl": "http://127.0.0.1:18888",
+    }))
+    .await
+    .unwrap();
+
+    let report = migrate_legacy_namecheap_proxies().await.unwrap();
+    assert_eq!(report.migrated_pools, 1);
+    assert!(report.migrated_outbound_setting);
+    assert_eq!(report.default_pool_id.as_deref(), Some(legacy_id));
+
+    let migrated = proxy_pools::get(legacy_id).await.unwrap().unwrap();
+    assert_eq!(migrated["name"], json!(DEFAULT_FASTVPN_RELAY_POOL_NAME));
+    assert_eq!(migrated["proxyUrl"], json!(DEFAULT_PROXY_URL));
+    assert_eq!(migrated["vpnRotateUrl"], json!(DEFAULT_VPN_ROTATE_URL));
+    assert_eq!(migrated["noProxy"], json!(DEFAULT_NO_PROXY));
+    assert_eq!(migrated["isDefault"], json!(true));
+    assert_eq!(migrated["isActive"], json!(true));
+
+    let resolved = resolve_proxy_for_request(
+        "opencode",
+        Some(&conn),
+        Some("https://opencode.ai/inference/openai/v1/chat/completions"),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.pool_id.as_deref(), Some(legacy_id));
+    assert_eq!(resolved.url, DEFAULT_PROXY_URL);
+
+    let updated_settings = settings::read().await.unwrap();
+    assert_eq!(updated_settings["outboundProxyUrl"], json!(DEFAULT_PROXY_URL));
+    assert_eq!(updated_settings["outboundNoProxy"], json!(DEFAULT_NO_PROXY));
+}
+
+#[tokio::test]
+async fn vpn_rotation_parses_fastvpnrelay_payload_and_allows_relay_host() {
+    use app::services::gateway::vpn_rotation::{reset_vpn_rotation, rotate_vpn_exit_with_cooldown};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = Router::new().route(
+        "/api/rotate",
+        post(|| async {
+            AxumResponse::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "ok": true,
+                        "rotated": true,
+                        "profile": "NCVPN-CA-Vancouver-TCP.ovpn",
+                        "exit_ip": "173.255.171.35",
+                        "watchdog": {
+                            "profile": "NCVPN-CA-Vancouver-TCP.ovpn",
+                            "exit_ip": "173.255.171.35",
+                            "rotations": [
+                                { "old_ip": "205.185.192.140", "new_ip": "173.255.171.35" }
+                            ]
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap()
+        }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, srv).await;
+    });
+
+    let pool = json!({
+        "id": "test-fastvpnrelay-payload",
+        "name": "fastvpnrelay",
+        "vpnRotateUrl": format!("http://{addr}/api/rotate"),
+    });
+    reset_vpn_rotation(Some("test-fastvpnrelay-payload"));
+
+    let res = rotate_vpn_exit_with_cooldown(&pool, "rate_limit_429", Duration::from_secs(20)).await;
+    assert!(res.ok);
+    assert_eq!(res.old_ip.as_deref(), Some("205.185.192.140"));
+    assert_eq!(res.new_ip.as_deref(), Some("173.255.171.35"));
+    assert_eq!(res.profile.as_deref(), Some("NCVPN-CA-Vancouver-TCP.ovpn"));
 }

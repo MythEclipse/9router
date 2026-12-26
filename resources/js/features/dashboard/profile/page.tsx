@@ -1115,7 +1115,7 @@ export default function ProfilePage() {
 								<div className="flex flex-col gap-2">
 									<label className="font-medium text-sm sm:text-base">Proxy URL</label>
 									<Input
-										placeholder="http://127.0.0.1:7897"
+										placeholder="https://relay.asepharyana.my.id:18443"
 										value={proxyForm.outboundProxyUrl}
 										onChange={(e) => setProxyForm((prev) => ({ ...prev, outboundProxyUrl: e.target.value }))}
 										disabled={loading || proxyLoading}

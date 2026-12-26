@@ -222,12 +222,23 @@ pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel
         return Ok(Response::new(Json(cached)));
     }
 
+    let entry = registry::find(&provider);
+    let target_hint = node
+        .as_ref()
+        .and_then(|n| n.get("baseUrl").and_then(Value::as_str))
+        .or_else(|| {
+            connection.get("baseUrl").and_then(Value::as_str).or_else(|| {
+                connection
+                    .get("providerSpecificData")
+                    .and_then(|d| d.get("baseUrl"))
+                    .and_then(Value::as_str)
+            })
+        })
+        .or_else(|| entry.and_then(registry::base_url));
     let proxy: Option<String> =
-        crate::services::gateway::proxy::resolve_proxy_for_request(&provider, Some(&connection), None, &[])
+        crate::services::gateway::proxy::resolve_proxy_for_request(&provider, Some(&connection), target_hint, &[])
             .await
             .map(|r| r.url);
-
-    let entry = registry::find(&provider);
     if auth_type == "oauth"
         && let Some(refreshed) =
             oauth_refresh::refresh_if_needed(&provider, entry, &connection, false, proxy.as_deref()).await

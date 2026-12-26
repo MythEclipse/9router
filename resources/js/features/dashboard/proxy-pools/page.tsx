@@ -1227,6 +1227,11 @@ export default function ProxyPoolsPage() {
 													netlify relay
 												</Badge>
 											)}
+											{pool.isDefault === true && (
+												<Badge variant="success" size="sm">
+													Default
+												</Badge>
+											)}
 											{pool.vpnRotateUrl && (
 												<Badge variant="default" size="sm">
 													vpn rotate
@@ -1661,7 +1666,7 @@ export default function ProxyPoolsPage() {
 						label="Proxy URL"
 						value={formData.proxyUrl}
 						onChange={(e) => setFormData((prev) => ({ ...prev, proxyUrl: e.target.value }))}
-						placeholder="http://127.0.0.1:7897"
+						placeholder="https://relay.asepharyana.my.id:18443"
 					/>
 					<Input
 						label="No Proxy"
@@ -1674,8 +1679,8 @@ export default function ProxyPoolsPage() {
 						label="VPN Rotate URL"
 						value={formData.vpnRotateUrl}
 						onChange={(e) => setFormData((prev) => ({ ...prev, vpnRotateUrl: e.target.value }))}
-						placeholder="http://127.0.0.1:18889/rotate"
-						hint="Optional sidecar endpoint (e.g. FastVPN watchdog) to rotate the VPN exit on rate limits"
+						placeholder="https://relay.asepharyana.my.id/api/rotate"
+						hint="Optional sidecar endpoint (e.g. fastvpnrelay) to rotate the VPN exit on rate limits"
 					/>
 
 					<div className="flex flex-col gap-3 rounded-lg border border-border/50 p-3 sm:flex-row sm:items-center sm:justify-between">

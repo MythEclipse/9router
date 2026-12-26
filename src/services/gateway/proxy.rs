@@ -11,10 +11,43 @@ use serde_json::Value;
 
 use crate::services::storage::{proxy_pools, settings};
 
+pub const DEFAULT_FASTVPN_RELAY_POOL_ID: &str = "fastvpn-relay";
+pub const DEFAULT_FASTVPN_RELAY_POOL_NAME: &str = "fastvpnrelay";
+pub const DEFAULT_PROXY_URL: &str = "https://relay.asepharyana.my.id:18443";
+pub const DEFAULT_VPN_ROTATE_URL: &str = "https://relay.asepharyana.my.id/api/rotate";
+pub const DEFAULT_NO_PROXY: &str = "127.0.0.1,localhost,::1";
+
 pub const EGRESS_PROBE_URL: &str = "https://httpbin.org/ip";
 pub const EGRESS_PROBE_FALLBACK_URL: &str = "https://api.ipify.org?format=json";
 const DEFAULT_TEST_TIMEOUT_SECS: u64 = 8;
 const EGRESS_TIMEOUT_SECS: u64 = 6;
+
+fn parse_optional_env_url(name: &str, default: &str) -> Option<String> {
+    match std::env::var(name) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Some(default.to_string())
+            } else if matches!(
+                trimmed.to_ascii_lowercase().as_str(),
+                "none" | "off" | "false" | "0" | "direct"
+            ) {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Err(_) => Some(default.to_string()),
+    }
+}
+
+pub fn configured_default_proxy_url() -> Option<String> {
+    parse_optional_env_url("DEFAULT_PROXY_URL", DEFAULT_PROXY_URL)
+}
+
+pub fn configured_default_vpn_rotate_url() -> Option<String> {
+    parse_optional_env_url("DEFAULT_VPN_ROTATE_URL", DEFAULT_VPN_ROTATE_URL)
+}
 
 fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name)
@@ -268,6 +301,12 @@ pub fn should_bypass_no_proxy(target_url: &str, no_proxy: &str) -> bool {
     let host = url::Url::parse(target_url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .map(|h| {
+            h.strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(&h)
+                .to_string()
+        })
         .unwrap_or_default();
     if host.is_empty() {
         return false;
@@ -279,13 +318,212 @@ pub fn should_bypass_no_proxy(target_url: &str, no_proxy: &str) -> bool {
         if entry == "*" {
             return true;
         }
-        let pattern = entry.split(':').next().unwrap_or(&entry);
+        let pattern = if let Some(rest) = entry.strip_prefix('[') {
+            rest.split(']').next().unwrap_or(rest)
+        } else if entry.matches(':').count() > 1 {
+            entry.as_str()
+        } else {
+            entry.split(':').next().unwrap_or(&entry)
+        };
         let bare = pattern.trim_start_matches('.');
         if host == bare || host.ends_with(&format!(".{bare}")) {
             return true;
         }
     }
     false
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host)
+        .to_ascii_lowercase();
+    matches!(unbracketed.as_str(), "127.0.0.1" | "localhost" | "::1")
+}
+
+pub fn is_legacy_namecheap_proxy_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    is_loopback_host(host) && parsed.port_or_known_default() == Some(18888)
+}
+
+pub fn is_legacy_namecheap_rotate_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    is_loopback_host(host) && parsed.port_or_known_default() == Some(18889)
+}
+
+pub fn is_legacy_namecheap_pool(pool: &Value) -> bool {
+    let proxy_url = pool_proxy_url(pool);
+    if proxy_url.as_deref().is_some_and(is_legacy_namecheap_proxy_url) {
+        return true;
+    }
+    if pool
+        .get("vpnRotateUrl")
+        .and_then(Value::as_str)
+        .is_some_and(is_legacy_namecheap_rotate_url)
+    {
+        return true;
+    }
+    let id_lower = pool
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let name_lower = pool
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if id_lower.contains("namecheap") || name_lower.contains("namecheap") {
+        return true;
+    }
+    let is_old_fastvpn = (id_lower.contains("fastvpn") || name_lower.contains("fastvpn"))
+        && !id_lower.contains("fastvpnrelay")
+        && !name_lower.contains("fastvpnrelay");
+    is_old_fastvpn
+        && !proxy_url
+            .as_deref()
+            .is_some_and(|u| u.contains("relay.asepharyana.my.id"))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProxyMigrationReport {
+    pub migrated_pools: usize,
+    pub seeded_default_pool: bool,
+    pub migrated_outbound_setting: bool,
+    pub default_pool_id: Option<String>,
+}
+
+/// Migrate legacy local Namecheap FastVPN proxy pools (`:18888` / `:18889/rotate`)
+/// and outbound proxy settings to `fastvpnrelay`, and ensure a default pool exists.
+pub async fn migrate_legacy_namecheap_proxies() -> laravel::Result<ProxyMigrationReport> {
+    let target_proxy_url = configured_default_proxy_url().unwrap_or_else(|| DEFAULT_PROXY_URL.to_string());
+    let target_rotate_url = configured_default_vpn_rotate_url().unwrap_or_else(|| DEFAULT_VPN_ROTATE_URL.to_string());
+    let mut report = ProxyMigrationReport::default();
+
+    let existing_pools = proxy_pools::list().await?;
+    for pool in existing_pools {
+        if !is_legacy_namecheap_pool(&pool) {
+            continue;
+        }
+        let Some(id) = pool.get("id").and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        let mut data = pool.clone();
+        if let Some(map) = data.as_object_mut() {
+            for key in [
+                "id",
+                "isActive",
+                "testStatus",
+                "createdAt",
+                "updatedAt",
+                "url",
+                "proxy",
+                "lastError",
+            ] {
+                map.remove(key);
+            }
+            map.insert("proxyUrl".into(), serde_json::json!(target_proxy_url));
+            map.insert("vpnRotateUrl".into(), serde_json::json!(target_rotate_url));
+            map.insert("type".into(), serde_json::json!("https"));
+            let no_proxy_empty = map
+                .get("noProxy")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if no_proxy_empty {
+                map.insert("noProxy".into(), serde_json::json!(DEFAULT_NO_PROXY));
+            }
+            let current_name = map
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if current_name.is_empty() || current_name.contains("namecheap") || current_name == "fastvpn" {
+                map.insert("name".into(), serde_json::json!(DEFAULT_FASTVPN_RELAY_POOL_NAME));
+            }
+            if report.default_pool_id.is_none() {
+                map.insert("isDefault".into(), serde_json::json!(true));
+                report.default_pool_id = Some(id.clone());
+            }
+        }
+        let data_raw = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
+        let now = crate::services::storage::now_iso();
+        laravel::db::query!(
+            "UPDATE proxyPools SET isActive = 1, testStatus = 'untested', data = {data_raw}, updatedAt = {now} WHERE id = {id}"
+        )
+        .update()
+        .await?;
+        report.migrated_pools += 1;
+    }
+
+    let after_pools = proxy_pools::list().await?;
+    if let Some(existing_default) = after_pools
+        .iter()
+        .find(|p| p.get("isDefault").and_then(Value::as_bool) == Some(true))
+    {
+        report.default_pool_id = existing_default.get("id").and_then(Value::as_str).map(str::to_string);
+    } else if let Some(matching) = after_pools.iter().find(|p| {
+        p.get("id").and_then(Value::as_str) == Some(DEFAULT_FASTVPN_RELAY_POOL_ID)
+            || pool_proxy_url(p).as_deref() == Some(target_proxy_url.as_str())
+    }) {
+        if let Some(id) = matching.get("id").and_then(Value::as_str) {
+            proxy_pools::update(id, &serde_json::json!({ "isDefault": true, "isActive": true })).await?;
+            report.default_pool_id = Some(id.to_string());
+        }
+    } else {
+        proxy_pools::create(&serde_json::json!({
+            "id": DEFAULT_FASTVPN_RELAY_POOL_ID,
+            "name": DEFAULT_FASTVPN_RELAY_POOL_NAME,
+            "proxyUrl": target_proxy_url,
+            "type": "https",
+            "noProxy": DEFAULT_NO_PROXY,
+            "strictProxy": false,
+            "vpnRotateUrl": target_rotate_url,
+            "isActive": true,
+            "isDefault": true,
+        }))
+        .await?;
+        report.seeded_default_pool = true;
+        report.default_pool_id = Some(DEFAULT_FASTVPN_RELAY_POOL_ID.to_string());
+    }
+
+    let settings_row = laravel::db::query!("SELECT data FROM settings WHERE id = 1")
+        .select_one()
+        .await?;
+    if let Some(row) = settings_row {
+        let raw: String = row.try_get("data")?;
+        if let Ok(mut current) = serde_json::from_str::<Value>(&raw)
+            && current
+                .get("outboundProxyUrl")
+                .and_then(Value::as_str)
+                .is_some_and(is_legacy_namecheap_proxy_url)
+            && let Some(map) = current.as_object_mut()
+        {
+            map.insert("outboundProxyUrl".into(), serde_json::json!(target_proxy_url));
+            let no_proxy_empty = map
+                .get("outboundNoProxy")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if no_proxy_empty {
+                map.insert("outboundNoProxy".into(), serde_json::json!(DEFAULT_NO_PROXY));
+            }
+            settings::write(&current).await?;
+            report.migrated_outbound_setting = true;
+        }
+    }
+
+    Ok(report)
 }
 
 fn pool_to_resolution(pool: Value, source: &'static str) -> Option<ProxyResolution> {
@@ -522,16 +760,32 @@ pub async fn resolve_proxy_for_request(
     }
 
     // 4. Global outbound proxy
-    if let Some(s) = settings_val.as_ref()
-        && s.get("outboundProxyEnabled").and_then(Value::as_bool) == Some(true)
-        && let Some(url) = s
-            .get("outboundProxyUrl")
+    let outbound_enabled = settings_val
+        .as_ref()
+        .and_then(|s| s.get("outboundProxyEnabled"))
+        .and_then(Value::as_bool);
+    if outbound_enabled == Some(true)
+        && let Some(url) = settings_val
+            .as_ref()
+            .and_then(|s| s.get("outboundProxyUrl"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|u| !u.is_empty())
     {
-        let no_proxy = s.get("outboundNoProxy").and_then(Value::as_str).unwrap_or("");
+        let no_proxy = settings_val
+            .as_ref()
+            .and_then(|s| s.get("outboundNoProxy"))
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_NO_PROXY);
         if !target_url.is_some_and(|t| should_bypass_no_proxy(t, no_proxy)) {
+            if let Some(matched) =
+                proxy_pools::list().await.unwrap_or_default().into_iter().find(|p| {
+                    pool_is_usable(p, target_url, excluded_pool_ids) && pool_proxy_url(p).as_deref() == Some(url)
+                })
+                && let Some(res) = pool_to_resolution(matched, "global_outbound")
+            {
+                return Some(res);
+            }
             return Some(ProxyResolution {
                 url: url.to_string(),
                 pool_id: None,
@@ -539,6 +793,46 @@ pub async fn resolve_proxy_for_request(
                 pool: None,
                 strict_proxy: false,
                 source: "global_outbound",
+            });
+        }
+        return None;
+    }
+
+    if outbound_enabled == Some(false) {
+        return None;
+    }
+
+    // 5. Default proxy pool fallback (e.g. fastvpnrelay)
+    if let Some(default_url) = configured_default_proxy_url() {
+        let all_pools = proxy_pools::list().await.unwrap_or_default();
+        let chosen = all_pools
+            .iter()
+            .find(|p| {
+                p.get("isDefault").and_then(Value::as_bool) == Some(true)
+                    && pool_is_usable(p, target_url, excluded_pool_ids)
+            })
+            .or_else(|| {
+                all_pools.iter().find(|p| {
+                    p.get("id").and_then(Value::as_str) == Some(DEFAULT_FASTVPN_RELAY_POOL_ID)
+                        && pool_is_usable(p, target_url, excluded_pool_ids)
+                })
+            })
+            .cloned();
+        if let Some(pool) = chosen
+            && let Some(res) = pool_to_resolution(pool, "default_pool")
+        {
+            return Some(res);
+        }
+        if std::env::var("DEFAULT_PROXY_URL").is_ok_and(|v| !v.trim().is_empty())
+            && !target_url.is_some_and(|t| should_bypass_no_proxy(t, DEFAULT_NO_PROXY))
+        {
+            return Some(ProxyResolution {
+                url: default_url,
+                pool_id: None,
+                pool_name: Some(DEFAULT_FASTVPN_RELAY_POOL_NAME.to_string()),
+                pool: None,
+                strict_proxy: false,
+                source: "default_pool",
             });
         }
     }

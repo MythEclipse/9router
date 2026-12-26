@@ -91,6 +91,8 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 
 	const canRotate = proxyPools.length >= 2
 	const isRotation = rotateStrategy !== "none"
+	const defaultPool = proxyPools.find((pool) => pool.isDefault === true)
+	const noneOptionLabel = defaultPool ? `Default (${defaultPool.name})` : "None (direct)"
 
 	return (
 		<Card>
@@ -117,7 +119,7 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 				onChange={(e) => handlePoolChange(e.target.value)}
 				disabled={saving || isRotation}
 				options={[
-					{ value: NONE_PROXY_POOL_VALUE, label: "None (direct)" },
+					{ value: NONE_PROXY_POOL_VALUE, label: noneOptionLabel },
 					...proxyPools.map((pool) => ({ value: pool.id, label: pool.name })),
 				]}
 				hint={

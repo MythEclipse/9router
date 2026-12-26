@@ -1,5 +1,5 @@
 //! VPN exit rotation for proxy pools that declare `vpnRotateUrl`
-//! (e.g. the Namecheap FastVPN watchdog sidecar at `http://127.0.0.1:18889/rotate`).
+//! (e.g. `fastvpnrelay` at `https://relay.asepharyana.my.id/api/rotate`).
 //!
 //! Three guards match the upstream `vpnRotation.ts` contract:
 //! - In-flight deduplication: concurrent rate-limit errors share one dial.
@@ -132,16 +132,48 @@ fn validate_rotate_url(raw: &str) -> Result<(), String> {
     if host == "metadata.google.internal" || host.starts_with("169.254.") || host.starts_with("[fe80:") {
         return Err("vpnRotateUrl cannot target link-local or metadata hosts".to_string());
     }
-    let allowed_env = std::env::var("VPN_ROTATE_ALLOWED_HOSTS").unwrap_or_else(|_| "127.0.0.1,localhost".to_string());
-    let allowed = allowed_env
+    let allowed_env = std::env::var("VPN_ROTATE_ALLOWED_HOSTS")
+        .unwrap_or_else(|_| "127.0.0.1,localhost,relay.asepharyana.my.id".to_string());
+    let mut allowed = allowed_env
         .split(',')
         .map(|entry| entry.trim().to_ascii_lowercase())
         .filter(|entry| !entry.is_empty())
         .any(|entry| entry == host);
+    if !allowed
+        && let Ok(default_rotate) = std::env::var("DEFAULT_VPN_ROTATE_URL")
+        && let Ok(default_parsed) = url::Url::parse(default_rotate.trim())
+        && let Some(default_host) = default_parsed.host_str()
+    {
+        allowed = default_host.trim().to_ascii_lowercase() == host;
+    }
     if !allowed {
         return Err("vpnRotateUrl host is not in VPN_ROTATE_ALLOWED_HOSTS".to_string());
     }
     Ok(())
+}
+
+fn extract_rotate_token(pool: &Value) -> Option<String> {
+    for key in ["vpnRotateToken", "relayToken"] {
+        if let Some(tok) = pool
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(tok.to_string());
+        }
+    }
+    if let Some(raw_proxy) = pool
+        .get("proxyUrl")
+        .or_else(|| pool.get("url"))
+        .or_else(|| pool.get("proxy"))
+        .and_then(Value::as_str)
+        && let Ok(parsed) = url::Url::parse(raw_proxy.trim())
+        && let Some(password) = parsed.password().map(str::trim).filter(|s| !s.is_empty())
+    {
+        return Some(password.to_string());
+    }
+    None
 }
 
 pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown: Duration) -> VpnRotateResult {
@@ -166,6 +198,7 @@ pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown:
         .unwrap_or("pool")
         .to_string();
     let regions = preferred_regions(pool);
+    let bearer_token = extract_rotate_token(pool);
     enum Action {
         Wait(watch::Receiver<Option<VpnRotateResult>>),
         Cooldown,
@@ -208,7 +241,7 @@ pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown:
             }
         },
         Action::Dial(tx) => {
-            let result = perform_rotate_request(&rotate_url, reason, &regions).await;
+            let result = perform_rotate_request(&rotate_url, reason, &regions, bearer_token.as_deref()).await;
             {
                 let mut guard = state_store().lock().unwrap_or_else(|e| e.into_inner());
                 let entry = guard.entry(key).or_insert(PoolRotationState {
@@ -226,7 +259,12 @@ pub async fn rotate_vpn_exit_with_cooldown(pool: &Value, reason: &str, cooldown:
     }
 }
 
-async fn perform_rotate_request(rotate_url: &str, reason: &str, regions: &[String]) -> VpnRotateResult {
+async fn perform_rotate_request(
+    rotate_url: &str,
+    reason: &str,
+    regions: &[String],
+    bearer_token: Option<&str>,
+) -> VpnRotateResult {
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(ROTATE_TIMEOUT_SECS))
         .build()
@@ -235,7 +273,7 @@ async fn perform_rotate_request(rotate_url: &str, reason: &str, regions: &[Strin
         Err(err) => return VpnRotateResult::failed(err.to_string()),
     };
 
-    let resp = match client
+    let mut req = client
         .post(rotate_url)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .json(&json!({
@@ -243,10 +281,12 @@ async fn perform_rotate_request(rotate_url: &str, reason: &str, regions: &[Strin
             "preferNearest": true,
             "sortBy": "latency",
             "preferredRegions": regions,
-        }))
-        .send()
-        .await
-    {
+        }));
+    if let Some(token) = bearer_token.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.bearer_auth(token);
+    }
+
+    let resp = match req.send().await {
         Ok(r) => r,
         Err(err) => return VpnRotateResult::failed(err.to_string()),
     };
@@ -265,6 +305,30 @@ async fn perform_rotate_request(rotate_url: &str, reason: &str, regions: &[Strin
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
+    let old_ip = pick_str(&["old_ip", "oldIp", "previous_ip"]).or_else(|| {
+        body.pointer("/watchdog/rotations")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|entry| entry.get("old_ip"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
+    let new_ip = pick_str(&["new_ip", "newIp", "exit_ip", "exitIp", "ip"]).or_else(|| {
+        body.pointer("/watchdog/exit_ip")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
+    let profile = pick_str(&["profile", "new_profile", "server"]).or_else(|| {
+        body.pointer("/watchdog/profile")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
     let latency_ms = ["latency_ms", "latencyMs", "ping_ms"]
         .iter()
         .find_map(|k| body.get(*k).and_then(Value::as_i64));
@@ -272,9 +336,9 @@ async fn perform_rotate_request(rotate_url: &str, reason: &str, regions: &[Strin
     VpnRotateResult {
         ok,
         from_cooldown: false,
-        old_ip: pick_str(&["old_ip", "oldIp", "previous_ip"]),
-        new_ip: pick_str(&["new_ip", "newIp", "ip"]),
-        profile: pick_str(&["profile", "new_profile", "server"]),
+        old_ip,
+        new_ip,
+        profile,
         latency_ms,
         error: if ok {
             None

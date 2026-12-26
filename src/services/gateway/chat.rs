@@ -695,6 +695,15 @@ async fn build_upstream_for_connection(
     let target_hint = target
         .node_base_url
         .as_deref()
+        .or_else(|| {
+            initial_connection.as_ref().and_then(|c| {
+                c.get("baseUrl").and_then(Value::as_str).or_else(|| {
+                    c.get("providerSpecificData")
+                        .and_then(|d| d.get("baseUrl"))
+                        .and_then(Value::as_str)
+                })
+            })
+        })
         .or_else(|| entry.and_then(providers::base_url));
     let proxy = super::proxy::resolve_proxy_for_request(
         &provider_id,
