@@ -1152,9 +1152,7 @@ fn endpoint_allowed(record: &Value, path: &str) -> bool {
         if normalized.is_empty() {
             return false;
         }
-        path_lower == normalized
-            || path_lower.ends_with(normalized)
-            || path_lower.ends_with(&format!("{normalized}/"))
+        path_lower == normalized || path_lower.ends_with(normalized) || path_lower.ends_with(&format!("{normalized}/"))
     })
 }
 
@@ -1277,7 +1275,11 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
     let Some(key) = extract_api_key(request) else {
         if api_key_required().await {
             if is_auth_rate_limited(&ip) {
-                return Err(deny(429, "Too many failed authentication attempts.", "rate_limit_exceeded"));
+                return Err(deny(
+                    429,
+                    "Too many failed authentication attempts.",
+                    "rate_limit_exceeded",
+                ));
             }
             record_auth_failure(&ip);
             return Err(deny(401, "Missing API key.", "invalid_api_key"));
@@ -1285,7 +1287,11 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
         return Ok(None);
     };
     if is_auth_rate_limited(&ip) {
-        return Err(deny(429, "Too many failed authentication attempts.", "rate_limit_exceeded"));
+        return Err(deny(
+            429,
+            "Too many failed authentication attempts.",
+            "rate_limit_exceeded",
+        ));
     }
     match api_keys::find_by_key(&key).await {
         Ok(Some(record)) => {
@@ -1361,7 +1367,11 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
             record_auth_failure(&ip);
             Err(deny(401, "Invalid or expired API key.", "invalid_api_key"))
         }
-        Err(_) => Err(deny(503, "Authentication service temporarily unavailable.", "auth_unavailable")),
+        Err(_) => Err(deny(
+            503,
+            "Authentication service temporarily unavailable.",
+            "auth_unavailable",
+        )),
     }
 }
 
@@ -1559,6 +1569,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let mut last_transport_error: Option<String>;
             let mut vpn_rotated_any = false;
             let mut vpn_rotated_this_attempt = false;
+            let mut tried_direct_fallback = false;
             let mut overload_attempt = 0u8;
 
             'vpn_retry: loop {
@@ -1858,7 +1869,51 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         }
                     }
 
-                    if account_rotation::is_codebuddy_provider(&upstream.provider_id)
+                    // Free-lane OpenCode 429 (FreeUsageLimitError) is IP/session-scoped: if the
+                    // proxy still returns 429 after rotation (or rotation is unavailable) and the
+                    // pool is non-strict, retry once via direct egress with a fresh session.
+                    if upstream.use_bun_transport
+                        && code == 429
+                        && opencode::is_session_rejection(code, &text)
+                        && !tried_direct_fallback
+                        && upstream.proxy.as_ref().is_some_and(|p| !p.strict_proxy)
+                    {
+                        let failed_proxy = proxy_label.as_deref().unwrap_or("proxy");
+                        tried_direct_fallback = true;
+                        upstream.proxy = None;
+                        if upstream.opencode_session.is_some() {
+                            let fresh_ses = opencode::generate_session_id();
+                            let secret = upstream
+                                .connection
+                                .as_ref()
+                                .and_then(connection_secret)
+                                .unwrap_or_default();
+                            opencode::apply_headers(
+                                &mut upstream.headers,
+                                &upstream.provider_id,
+                                &target.upstream_model,
+                                &secret,
+                                &upstream.url,
+                                &fresh_ses,
+                                &downstream,
+                            );
+                            upstream.opencode_session = Some(fresh_ses);
+                        }
+                        crate::services::console_log::push(format!(
+                            "[WARN] [FALLBACK] {prov_upper} | {} | proxy={failed_proxy} returned {code} → retrying direct with fresh session",
+                            target.model_id
+                        ));
+                        continue 'vpn_retry;
+                    }
+
+                    if upstream.use_bun_transport && opencode::is_session_rejection(code, &text) {
+                        // OpenCode free tier is noAuth and IP/session-scoped; locking the shared
+                        // connection row for 256s blocks requests even after proxy/session rotation.
+                        crate::services::console_log::push(format!(
+                            "[WARN] [AUTH] {prov_upper} | {} | skipped account lock on free-tier {code} (session/IP scoped)",
+                            target.model_id
+                        ));
+                    } else if account_rotation::is_codebuddy_provider(&upstream.provider_id)
                         && let Some(parsed) = account_rotation::parse_codebuddy_error(&text)
                     {
                         if let Some(conn) = upstream.connection.as_ref() {
@@ -3359,10 +3414,7 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
         .and_then(Value::as_str)
         .unwrap_or("Connection");
     let provider_alias = connection.get("provider").and_then(Value::as_str).unwrap_or("");
-    let auth_type = connection
-        .get("authType")
-        .and_then(Value::as_str)
-        .unwrap_or("apikey");
+    let auth_type = connection.get("authType").and_then(Value::as_str).unwrap_or("apikey");
     let model_id = model_override
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
@@ -3394,27 +3446,23 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
     }
 
     let model_ref = format!("{provider_alias}/{model_id}");
-    let target = resolve_single(&model_ref)
-        .await
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| {
-            let entry = providers::find(provider_alias);
-            let upstream_model = entry
-                .map(|e| providers::upstream_model_id(e, &model_id))
-                .unwrap_or_else(|| model_id.clone());
-            Target {
-                provider_alias: provider_alias.to_string(),
-                provider_entry: entry,
-                model_id: model_id.clone(),
-                is_combo: false,
-                upstream_model,
-                node_provider_id: None,
-                node_base_url: None,
-                node_format: None,
-                node_headers: None,
-            }
-        });
+    let target = resolve_single(&model_ref).await.into_iter().next().unwrap_or_else(|| {
+        let entry = providers::find(provider_alias);
+        let upstream_model = entry
+            .map(|e| providers::upstream_model_id(e, &model_id))
+            .unwrap_or_else(|| model_id.clone());
+        Target {
+            provider_alias: provider_alias.to_string(),
+            provider_entry: entry,
+            model_id: model_id.clone(),
+            is_combo: false,
+            upstream_model,
+            node_provider_id: None,
+            node_base_url: None,
+            node_format: None,
+            node_headers: None,
+        }
+    });
 
     let downstream = opencode::DownstreamHeaders::default();
     let Some(mut upstream) =
@@ -3442,16 +3490,14 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
         &downstream,
     );
 
-    let client_http = match super::proxy::build_http_client(
-        upstream.proxy_url(),
-        Some(std::time::Duration::from_secs(20)),
-    ) {
-        Ok(c) => c,
-        Err(err) => {
-            persist_probe_status(connection_id, false, Some(&err)).await;
-            return make_err(0, "proxy_error", err, started.elapsed().as_millis() as u64);
-        }
-    };
+    let client_http =
+        match super::proxy::build_http_client(upstream.proxy_url(), Some(std::time::Duration::from_secs(20))) {
+            Ok(c) => c,
+            Err(err) => {
+                persist_probe_status(connection_id, false, Some(&err)).await;
+                return make_err(0, "proxy_error", err, started.elapsed().as_millis() as u64);
+            }
+        };
 
     let mut refreshed_once = false;
     let mut current_url = upstream.url.clone();
@@ -3465,15 +3511,9 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
         }
 
         let send_res = if upstream.use_bun_transport {
-            opencode::send_via_bun(
-                &current_url,
-                &req_headers,
-                &upstream_body,
-                upstream.proxy_url(),
-                None,
-            )
-            .await
-            .map(|r| UpstreamResponse::Bun(Box::new(r)))
+            opencode::send_via_bun(&current_url, &req_headers, &upstream_body, upstream.proxy_url(), None)
+                .await
+                .map(|r| UpstreamResponse::Bun(Box::new(r)))
         } else {
             client_http
                 .post(&current_url)

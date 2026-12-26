@@ -294,7 +294,11 @@ async fn opencode_gateway_routes_through_bun_retries_overload_and_tests_noauth(a
         .assert_ok()
         .assert_json_path("ok", json!(true))
         .assert_json_path("valid", json!(true));
-    assert_eq!(calls.load(Ordering::SeqCst), 3, "provider test should hit upstream once");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "provider test should hit upstream once"
+    );
 }
 
 #[test]
@@ -459,4 +463,76 @@ async fn opencode_cli_stream_passes_upstream_frames_untouched_while_other_client
         json!("thinking")
     );
     assert_eq!(other_frames[0]["model"], json!("oc/big-pickle"));
+}
+
+#[laravel::test]
+async fn opencode_free_429_does_not_lock_account(app: Application) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_srv = calls.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let mock_app = Router::new().fallback(any(move || {
+        let calls_srv = calls_srv.clone();
+        async move {
+            calls_srv.fetch_add(1, Ordering::SeqCst);
+            AxumResponse::builder()
+                .status(StatusCode::TOO_MANY_REQUESTS)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "type": "error",
+                        "error": {
+                            "type": "FreeUsageLimitError",
+                            "message": "Free usage limit reached."
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap()
+        }
+    }));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_app).await;
+    });
+
+    let conn = app::services::storage::providers::create(&json!({
+        "provider": "opencode",
+        "authType": "apikey",
+        "name": "OpenCode Lock Test",
+        "baseUrl": format!("http://{addr}"),
+        "priority": 1,
+    }))
+    .await
+    .unwrap();
+    let conn_id = conn["id"].as_str().unwrap().to_string();
+
+    let key = app::services::storage::api_keys::create(&json!({ "name": "oc-lock" }))
+        .await
+        .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = app
+        .post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "oc/hy4-flash-free",
+            "stream": false,
+            "messages": [{ "role": "user", "content": "hi" }]
+        }))
+        .await;
+    assert!(!resp.status().is_success());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let after = app::services::storage::providers::get(&conn_id)
+        .await
+        .unwrap()
+        .expect("connection should still exist");
+    assert!(
+        after.get("modelLock_hy4-flash-free").is_none(),
+        "free-tier 429 must not lock modelLock_hy4-flash-free, got: {after}"
+    );
+    assert_ne!(after.get("testStatus").and_then(Value::as_str), Some("unavailable"));
 }
