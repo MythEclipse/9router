@@ -65,6 +65,12 @@ async fn key_enforces_allowed_models_and_endpoints(app: Application) {
 
     app.post("/api/v1/chat/completions")
         .header("authorization", &auth)
+        .json(chat("openai/gpt-4o-mini[1m]"))
+        .await
+        .assert_ok();
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", &auth)
         .json(chat("openai/gpt-4o"))
         .await
         .assert_status(403);

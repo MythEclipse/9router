@@ -1118,7 +1118,8 @@ pub fn model_allowed(record: &Value, model: &str) -> bool {
     if raw.trim().is_empty() || raw.trim() == "*" {
         return true;
     }
-    raw.split(',').any(|pattern| wildcard_match(pattern, model))
+    let normalized = strip_marker(model.trim());
+    raw.split(',').any(|pattern| wildcard_match(pattern, normalized))
 }
 
 fn endpoint_allowed(record: &Value, path: &str) -> bool {
