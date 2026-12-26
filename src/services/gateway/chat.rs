@@ -1131,6 +1131,84 @@ pub fn model_allowed(record: &Value, model: &str) -> bool {
     raw.split(',').any(|pattern| wildcard_match(pattern, normalized))
 }
 
+fn normalize_endpoint_path(pathname: &str) -> String {
+    let lower = pathname.trim().to_ascii_lowercase();
+    let stripped = if lower.starts_with("/api/v1/")
+        || lower == "/api/v1"
+        || lower.starts_with("/api/v1beta/")
+        || lower == "/api/v1beta"
+    {
+        &lower[4..]
+    } else {
+        lower.as_str()
+    };
+    let collapsed = if stripped.starts_with("/v1/v1/") || stripped == "/v1/v1" {
+        stripped[3..].to_string()
+    } else {
+        stripped.to_string()
+    };
+    collapsed.trim_end_matches('/').to_string()
+}
+
+fn classify_api_key_endpoint(pathname: &str) -> &'static str {
+    let path = normalize_endpoint_path(pathname);
+    if path == "/responses" || path.starts_with("/responses/") || path == "/codex" || path.starts_with("/codex/") {
+        return "responses";
+    }
+    if path == "/systemone" || path.starts_with("/systemone/") {
+        return "systemone";
+    }
+    if path == "/v1/chat/completions"
+        || path.starts_with("/v1/chat/completions/")
+        || path == "/v1beta/chat/completions"
+        || path.starts_with("/v1beta/chat/completions/")
+        || path == "/v1/messages"
+        || path.starts_with("/v1/messages/")
+        || path == "/v1beta/messages"
+        || path.starts_with("/v1beta/messages/")
+        || path == "/v1/api/chat"
+        || path.starts_with("/v1/api/chat/")
+        || path == "/v1beta/api/chat"
+        || path.starts_with("/v1beta/api/chat/")
+        || (path.starts_with("/v1beta/models/")
+            && (path.contains(":generatecontent") || path.contains(":streamgeneratecontent")))
+    {
+        return "chat";
+    }
+    if path == "/v1/responses" || path.starts_with("/v1/responses/") {
+        return "responses";
+    }
+    if path == "/v1/models"
+        || path.starts_with("/v1/models/")
+        || path == "/v1beta/models"
+        || path.starts_with("/v1beta/models/")
+    {
+        return "models";
+    }
+    if path == "/v1/embeddings" || path.starts_with("/v1/embeddings/") {
+        return "embeddings";
+    }
+    if path == "/v1/images" || path.starts_with("/v1/images/") {
+        return "images";
+    }
+    if path == "/v1/audio" || path.starts_with("/v1/audio/") {
+        return "audio";
+    }
+    if path == "/v1/search" || path.starts_with("/v1/search/") {
+        return "search";
+    }
+    if path == "/v1/web" || path.starts_with("/v1/web/") {
+        return "web";
+    }
+    if path == "/v1/videos" || path.starts_with("/v1/videos/") {
+        return "videos";
+    }
+    if path == "/v1/systemone" || path.starts_with("/v1/systemone/") {
+        return "systemone";
+    }
+    "other"
+}
+
 fn endpoint_allowed(record: &Value, path: &str) -> bool {
     let list: Vec<String> = match record.get("allowedEndpoints") {
         Some(Value::Array(items)) => items
@@ -1138,7 +1216,11 @@ fn endpoint_allowed(record: &Value, path: &str) -> bool {
             .filter_map(Value::as_str)
             .map(|s| s.trim().to_ascii_lowercase())
             .collect(),
-        Some(Value::String(raw)) if raw.trim() == "*" || raw.trim().is_empty() => return true,
+        Some(Value::String(raw))
+            if raw.trim() == "*" || raw.trim().eq_ignore_ascii_case("all") || raw.trim().is_empty() =>
+        {
+            return true;
+        }
         Some(Value::String(raw)) => match serde_json::from_str::<Value>(raw) {
             Ok(Value::Array(items)) => items
                 .iter()
@@ -1153,16 +1235,28 @@ fn endpoint_allowed(record: &Value, path: &str) -> bool {
         },
         _ => Vec::new(),
     };
-    if list.is_empty() || list.iter().any(|item| item == "*") {
+    if list.is_empty() || list.iter().any(|item| item == "*" || item == "all") {
         return true;
     }
+    let kind = classify_api_key_endpoint(path);
     let path_lower = path.to_ascii_lowercase();
+    let norm_path = normalize_endpoint_path(path);
     list.iter().any(|item| {
-        let normalized = item.trim_end_matches('/');
+        if item.is_empty() {
+            return false;
+        }
+        if !item.starts_with('/') {
+            return item == kind;
+        }
+        let normalized = normalize_endpoint_path(item);
         if normalized.is_empty() {
             return false;
         }
-        path_lower == normalized || path_lower.ends_with(normalized) || path_lower.ends_with(&format!("{normalized}/"))
+        norm_path == normalized
+            || norm_path.starts_with(&format!("{normalized}/"))
+            || path_lower == normalized
+            || path_lower.ends_with(&normalized)
+            || path_lower.ends_with(&format!("{normalized}/"))
     })
 }
 

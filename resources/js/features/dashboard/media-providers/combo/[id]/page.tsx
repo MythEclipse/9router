@@ -1,7 +1,10 @@
 import { Link } from "@inertiajs/react"
 import { notFound, useParams, useRouter } from "@/lib/navigation"
 import { useCallback, useEffect, useState } from "react"
-import { fetchTunnelPublicUrl } from "@/features/dashboard/media-providers/[kind]/[id]/components/exampleShared"
+import {
+	fetchTunnelPublicUrl,
+	selectCompatibleApiKey,
+} from "@/features/dashboard/media-providers/[kind]/[id]/components/exampleShared"
 import { base64PngDataUrl } from "@/features/dashboard/media-providers/[kind]/[id]/components/imagePreview"
 import { Button, Card, Input, ModelSelectModal, Toggle } from "@/shared/components"
 import ProviderIcon from "@/shared/components/ProviderIcon"
@@ -123,10 +126,6 @@ export default function ComboDetailPage() {
 				fetch("/api/models/alias", { cache: "no-store" }),
 			])
 			if (aliasesRes.ok) setModelAliases((await aliasesRes.json()).aliases || {})
-			if (keysRes.ok) {
-				const k = await keysRes.json()
-				setApiKey((k.keys || []).find((x) => x.isActive !== false)?.key || "")
-			}
 			if (connsRes.ok)
 				setConnections(((await connsRes.json()).connections || []).filter((x) => x.isActive !== false))
 			if (!comboRes.ok) {
@@ -135,6 +134,10 @@ export default function ComboDetailPage() {
 				return
 			}
 			const c = await comboRes.json()
+			if (keysRes.ok) {
+				const k = await keysRes.json()
+				setApiKey(selectCompatibleApiKey(k.keys || [], EXAMPLE_PATHS[c.kind]))
+			}
 			setCombo(c)
 			setName(c.name)
 			setProviders(c.models || [])

@@ -16,7 +16,12 @@ fn allowed_endpoint_items(value: &Value) -> Vec<String> {
             .filter(|item| !item.is_empty())
             .map(str::to_string)
             .collect(),
-        Value::String(item) if !item.trim().is_empty() => vec![item.trim().to_string()],
+        Value::String(item) => item
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
         _ => Vec::new(),
     }
 }

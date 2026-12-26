@@ -119,7 +119,7 @@ export function TtsExampleCard({ providerId }) {
 
 	// `localEndpoint` is the client origin, fixed at first paint.
 	useEffect(() => {
-		void fetchFirstActiveApiKey().then(setApiKey)
+		void fetchFirstActiveApiKey("/v1/audio/speech").then(setApiKey)
 		fetch("/api/providers", { cache: "no-store" })
 			.then((r) => r.json())
 			.then((d) => {

@@ -1,12 +1,36 @@
+import {
+	classifyApiKeyEndpoint,
+	isApiKeyEndpointAllowed,
+} from "@/packages/db/src/shared/keyEndpoints"
+
+export function selectCompatibleApiKey(keys: any[], endpointPath?: string): string {
+	const active = (keys || []).filter((k) => k.isActive !== false && k.key)
+	if (!endpointPath) return active[0]?.key || ""
+	const targetKind = classifyApiKeyEndpoint(endpointPath)
+	const match = active.find((k) => {
+		const allowed = k.allowedEndpoints
+		if (!Array.isArray(allowed) || allowed.length === 0) return true
+		if (allowed.includes("*") || allowed.includes("all")) return true
+		if (isApiKeyEndpointAllowed(allowed, targetKind)) return true
+		return allowed.some(
+			(e) =>
+				typeof e === "string" &&
+				e.startsWith("/") &&
+				(endpointPath === e || endpointPath.startsWith(`${e}/`)),
+		)
+	})
+	return match?.key || ""
+}
+
 /**
- * The first active API key, or "" when none exists.
+ * The first active API key compatible with `endpointPath`, or "" when none exists.
  * Example cards all offer "use my key" and share this lookup.
  */
-export async function fetchFirstActiveApiKey() {
+export async function fetchFirstActiveApiKey(endpointPath?: string) {
 	try {
 		const res = await fetch("/api/keys")
 		const data = await res.json()
-		return (data.keys || []).find((k) => k.isActive !== false)?.key || ""
+		return selectCompatibleApiKey(data.keys || [], endpointPath)
 	} catch {
 		return ""
 	}

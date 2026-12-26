@@ -98,7 +98,7 @@ export function GenericExampleCard({ providerId, kind }) {
 
 	// `localEndpoint` is the client origin, fixed at first paint.
 	useEffect(() => {
-		void fetchFirstActiveApiKey().then(setApiKey)
+		void fetchFirstActiveApiKey(kindConfig?.endpoint?.path).then(setApiKey)
 		void fetchTunnelPublicUrl().then((url) => {
 			if (url) setTunnelEndpoint(url)
 		})

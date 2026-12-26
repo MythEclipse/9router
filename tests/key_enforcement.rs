@@ -142,3 +142,71 @@ async fn key_system_prompt_is_injected(app: Application) {
         .await;
     response.assert_ok();
 }
+
+#[laravel::test]
+async fn key_enforces_allowed_endpoints_by_kind(app: Application) {
+    setup().await;
+    let media_key = app::services::storage::api_keys::create(&json!({
+        "name": "media-only",
+        "allowedEndpoints": ["embeddings", "images", "audio", "search", "web", "videos", "systemone"],
+    }))
+    .await
+    .unwrap();
+    let media_auth = format!("Bearer {}", media_key["key"].as_str().unwrap());
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", &media_auth)
+        .json(chat("openai/gpt-4o-mini"))
+        .await
+        .assert_status(403);
+
+    for (path, body) in [
+        ("/api/v1/embeddings", json!({})),
+        ("/api/v1/images/generations", json!({})),
+        ("/api/v1/audio/speech", json!({})),
+        ("/api/v1/search", json!({})),
+        ("/api/v1/web/fetch", json!({})),
+        ("/api/v1/videos/generations", json!({})),
+        ("/api/v1/systemone", json!({})),
+    ] {
+        let resp = app.post(path).header("authorization", &media_auth).json(body).await;
+        assert_ne!(
+            resp.status(),
+            403,
+            "media key should not be blocked with 403 on {path}"
+        );
+    }
+
+    let chat_key = app::services::storage::api_keys::create(&json!({
+        "name": "chat-only",
+        "allowedEndpoints": ["chat"],
+    }))
+    .await
+    .unwrap();
+    let chat_auth = format!("Bearer {}", chat_key["key"].as_str().unwrap());
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", &chat_auth)
+        .json(chat("openai/gpt-4o-mini"))
+        .await
+        .assert_ok();
+
+    app.post("/api/v1/embeddings")
+        .header("authorization", &chat_auth)
+        .json(json!({ "model": "openai/text-embedding-3-small", "input": "hi" }))
+        .await
+        .assert_status(403);
+
+    let all_key = app::services::storage::api_keys::create(&json!({
+        "name": "all-endpoints",
+        "allowedEndpoints": ["all"],
+    }))
+    .await
+    .unwrap();
+    let all_auth = format!("Bearer {}", all_key["key"].as_str().unwrap());
+    app.post("/api/v1/chat/completions")
+        .header("authorization", &all_auth)
+        .json(chat("openai/gpt-4o-mini"))
+        .await
+        .assert_ok();
+}

@@ -49,7 +49,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
 	// `localEndpoint` is the client origin, fixed at first paint - no effect
 	// needed to keep it in sync with anything React owns.
 	useEffect(() => {
-		void fetchFirstActiveApiKey().then(setApiKey)
+		void fetchFirstActiveApiKey("/v1/embeddings").then(setApiKey)
 		void fetchTunnelPublicUrl().then((url) => {
 			if (url) setTunnelEndpoint(url)
 		})
