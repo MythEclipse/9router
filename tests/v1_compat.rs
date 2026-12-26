@@ -270,6 +270,19 @@ async fn video_stream_code_session_and_api_chat_endpoints(app: Application) {
 
     let models = app.get("/api/v1/models?kind=llm").await;
     models.assert_ok().assert_see("openai/gpt-4o-mini");
+
+    app::services::storage::combos::create(&json!({
+        "name": "ATLAS",
+        "models": ["openai/gpt-4o-mini"],
+    }))
+    .await
+    .unwrap();
+    app.get("/api/v1/models/ATLAS")
+        .await
+        .assert_ok()
+        .assert_json_path("id", json!("ATLAS"))
+        .assert_json_path("owned_by", json!("combo"));
+    app.get("/api/v1/models/info").await.assert_ok();
 }
 
 #[laravel::test]

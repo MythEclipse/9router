@@ -65,6 +65,22 @@ pub async fn retrieve_model(Params((provider, model)): Params<(String, String)>)
     }))
 }
 
+pub async fn retrieve_bare_model(Params(model): Params<String>) -> laravel::Result<Json<Value>> {
+    let normalized = model.strip_suffix("[1m]").unwrap_or(&model);
+    let owned_by = if combos::find_by_name(normalized).await?.is_some() {
+        "combo"
+    } else {
+        "9router"
+    };
+    Ok(Json(json!({
+        "id": model,
+        "object": "model",
+        "created": 0,
+        "owned_by": owned_by,
+        "name": normalized,
+    })))
+}
+
 /// Management model catalog used by the dashboard `/api/models`.
 pub async fn catalog() -> Json<Value> {
     let mut providers_out = Vec::new();

@@ -13,6 +13,7 @@ fn v1_routes(route: &mut Router) {
     route.get("/v1", v1_compat::root);
     route.get("/v1/models", v1::models);
     route.get("/v1/models/info", v1_compat::models_info);
+    route.get("/v1/models/{model}", v1::retrieve_bare_model);
     route.get("/v1/models/{provider}/{model}", v1::retrieve_model);
     route.post("/v1/chat/completions", v1::chat_completions);
     route.post("/v1/messages", v1::messages);
