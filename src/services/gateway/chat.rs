@@ -621,25 +621,37 @@ fn include_stream_usage(body: &mut Value) {
     }
 }
 
-/// TokenRouter rejects `reasoning_effort` outside `{none, low, high, max}`.
-fn normalize_tokenrouter_reasoning_effort(body: &mut Value) {
+const TOKENROUTER_NON_STREAM_MAX_TOKENS: u64 = 65_536;
+
+/// TokenRouter rejects `reasoning_effort` outside `{none, low, high, max}` and
+/// non-streaming requests with output tokens above 65536.
+fn normalize_tokenrouter_body(body: &mut Value) {
     let Some(map) = body.as_object_mut() else { return };
-    let Some(raw) = map.get("reasoning_effort").and_then(Value::as_str) else {
-        return;
-    };
-    let mapped = match raw.trim().to_ascii_lowercase().as_str() {
-        "none" => Some("none"),
-        "low" | "minimal" => Some("low"),
-        "high" | "medium" | "auto" | "default" => Some("high"),
-        "max" | "xhigh" | "ultra" => Some("max"),
-        _ => None,
-    };
-    match mapped {
-        Some(value) => {
-            map.insert("reasoning_effort".into(), json!(value));
+    if let Some(raw) = map.get("reasoning_effort").and_then(Value::as_str) {
+        let mapped = match raw.trim().to_ascii_lowercase().as_str() {
+            "none" => Some("none"),
+            "low" | "minimal" => Some("low"),
+            "high" | "medium" | "auto" | "default" => Some("high"),
+            "max" | "xhigh" | "ultra" => Some("max"),
+            _ => None,
+        };
+        match mapped {
+            Some(value) => {
+                map.insert("reasoning_effort".into(), json!(value));
+            }
+            None => {
+                map.remove("reasoning_effort");
+            }
         }
-        None => {
-            map.remove("reasoning_effort");
+    }
+    let is_stream = map.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    if !is_stream {
+        for key in ["max_tokens", "max_completion_tokens"] {
+            if let Some(val) = map.get(key).and_then(Value::as_u64)
+                && val > TOKENROUTER_NON_STREAM_MAX_TOKENS
+            {
+                map.insert(key.into(), json!(TOKENROUTER_NON_STREAM_MAX_TOKENS));
+            }
         }
     }
 }
@@ -1025,7 +1037,7 @@ fn build_upstream_body(
                 prepare_codebuddy_body(&mut internal);
             }
             if provider_id == "tokenrouter" {
-                normalize_tokenrouter_reasoning_effort(&mut internal);
+                normalize_tokenrouter_body(&mut internal);
             }
             internal
         }
