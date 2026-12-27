@@ -621,6 +621,29 @@ fn include_stream_usage(body: &mut Value) {
     }
 }
 
+/// TokenRouter rejects `reasoning_effort` outside `{none, low, high, max}`.
+fn normalize_tokenrouter_reasoning_effort(body: &mut Value) {
+    let Some(map) = body.as_object_mut() else { return };
+    let Some(raw) = map.get("reasoning_effort").and_then(Value::as_str) else {
+        return;
+    };
+    let mapped = match raw.trim().to_ascii_lowercase().as_str() {
+        "none" => Some("none"),
+        "low" | "minimal" => Some("low"),
+        "high" | "medium" | "auto" | "default" => Some("high"),
+        "max" | "xhigh" | "ultra" => Some("max"),
+        _ => None,
+    };
+    match mapped {
+        Some(value) => {
+            map.insert("reasoning_effort".into(), json!(value));
+        }
+        None => {
+            map.remove("reasoning_effort");
+        }
+    }
+}
+
 fn prepare_codebuddy_body(body: &mut Value) {
     include_stream_usage(body);
     let Some(map) = body.as_object_mut() else { return };
@@ -1000,6 +1023,9 @@ fn build_upstream_body(
             }
             if provider_id == "codebuddy-intl" || provider_id == "codebuddy-cn" {
                 prepare_codebuddy_body(&mut internal);
+            }
+            if provider_id == "tokenrouter" {
+                normalize_tokenrouter_reasoning_effort(&mut internal);
             }
             internal
         }
