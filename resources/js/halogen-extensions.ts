@@ -1,8 +1,9 @@
-import { registerHalogenPage } from '@halogenhq/core/registry';
+import { registerHalogenComponent, registerHalogenPage } from '@halogenhq/core/registry';
 import { installFetchAuthInterceptor } from '@/lib/authRedirect';
 
 installFetchAuthInterceptor();
 
+registerHalogenComponent('SidebarVersion', () => import('./halogen/components/SidebarVersion'));
 registerHalogenPage('EndpointPage', () => import('./halogen/pages/EndpointPage'));
 registerHalogenPage('ProvidersPage', () => import('./halogen/pages/ProvidersPage'));
 registerHalogenPage('ProvidersNewPage', () => import('./halogen/pages/ProvidersNewPage'));

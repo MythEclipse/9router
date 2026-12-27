@@ -2,11 +2,26 @@ pub mod custom_pages;
 pub mod pages;
 pub mod resources;
 
-use halogen::{AssetModule, Colors, Icon, NavigationGroup, NavigationItem, Panel, Sidebar, ThemeMode};
+use halogen::{
+    AssetModule, Colors, HookComponent, Icon, NavigationGroup, NavigationItem, Panel, RenderHook, Sidebar, ThemeMode,
+};
 use halogen_react::React;
+use serde::Serialize;
 
 use crate::models::User;
 use crate::policies::AdminPolicy;
+
+#[derive(Serialize)]
+struct SidebarVersionProps {
+    version: &'static str,
+}
+
+struct SidebarVersion;
+
+impl HookComponent for SidebarVersion {
+    const COMPONENT: &'static str = "SidebarVersion";
+    type Props = SidebarVersionProps;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, halogen::HasLabel)]
 pub enum Section {
@@ -32,7 +47,14 @@ pub fn panel() -> Panel<User> {
         .stylesheet("/build/halogen-extensions/extensions.css")
         .asset_module(
             AssetModule::new(React, "/build/halogen-extensions/extensions.js")
-                .pages(custom_pages::ALL_ASSET_PAGES.iter().copied()),
+                .pages(custom_pages::ALL_ASSET_PAGES.iter().copied())
+                .components(["SidebarVersion"]),
+        )
+        .render_hook::<SidebarVersion>(
+            RenderHook::SidebarNavStart,
+            SidebarVersionProps {
+                version: env!("CARGO_PKG_VERSION"),
+            },
         )
         .home_url("/dashboard/endpoint")
         .navigation_groups([
