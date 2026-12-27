@@ -1850,7 +1850,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         },
                     }))
                     .await;
-                    if super::vpn_rotation::should_rotate_proxy(0, err_msg)
+                    if opencode::is_opencode_family(&upstream.provider_id)
+                        && super::vpn_rotation::should_rotate_proxy(0, err_msg)
                         && let Some(ref p) = upstream.proxy
                     {
                         if let Some(ref pool) = p.pool
@@ -1950,10 +1951,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     }))
                     .await;
 
-                    let skip_vpn_rotate =
-                        super::vpn_rotation::is_account_scoped_error(&upstream.provider_id, code, &text);
-
-                    if !skip_vpn_rotate
+                    if opencode::is_opencode_family(&upstream.provider_id)
                         && super::vpn_rotation::should_rotate_proxy(code, &text)
                         && let Some(ref p) = upstream.proxy
                     {

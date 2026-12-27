@@ -141,7 +141,9 @@ pub fn is_usage_eligible(provider: &str, auth_type: &str, node: Option<&Value>) 
 }
 
 pub fn build_client(proxy: Option<&str>) -> reqwest::Client {
-    let builder = reqwest::Client::builder().timeout(Duration::from_secs(12));
+    let builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25));
     match proxy.and_then(|url| reqwest::Proxy::all(url).ok()) {
         Some(p) => builder.proxy(p).build().unwrap_or_default(),
         None => builder.build().unwrap_or_default(),

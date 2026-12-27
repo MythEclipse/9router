@@ -185,6 +185,10 @@ fn candidate_product_paths() -> Vec<PathBuf> {
     paths
 }
 
+fn has_codebuddy_product_config() -> bool {
+    candidate_product_paths().iter().any(|p| p.is_file())
+}
+
 pub fn is_codebuddy_free_model(model_id: &str) -> bool {
     if bare_model_id(model_id).is_empty() {
         return false;
@@ -1039,8 +1043,13 @@ pub async fn mark_account_unavailable(
     let is_cb = is_codebuddy_provider(provider_id);
     let is_cb_freq = is_cb && status == 429 && is_codebuddy_frequency_limit_text(error_text);
     let is_cb_free = model.is_some_and(is_codebuddy_free_model);
+    let has_cb_catalog = has_codebuddy_product_config();
+    // Without product.json on disk (e.g. prod VPS), we cannot tell free vs paid
+    // models by catalog metadata; still lock the free tier when CodeBuddy sends a
+    // frequency limit so we stop hammering the limited account.
+    let mark_cb_free_lock = is_cb_freq && (is_cb_free || !has_cb_catalog);
 
-    if is_cb_freq && !is_cb_free {
+    if is_cb_freq && !mark_cb_free_lock {
         crate::services::console_log::push(format!(
             "[WARN] [AUTH] {} | {} | {conn_name} frequency limit on paid/unknown model - account stays usable",
             provider_id.to_ascii_uppercase(),
@@ -1097,7 +1106,7 @@ pub async fn mark_account_unavailable(
         json!(decision.new_backoff_level.unwrap_or(backoff_level)),
     );
 
-    if is_cb_freq {
+    if mark_cb_free_lock {
         patch.insert(MODEL_LOCK_CODEBUDDY_FREE.into(), json!(lock_until));
     } else if is_cb_paid_quota {
         patch.insert(MODEL_LOCK_CODEBUDDY_PAID.into(), json!(lock_until));
