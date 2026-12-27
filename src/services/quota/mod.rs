@@ -276,6 +276,7 @@ pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel
         set_cached(connection_id, &provider, &payload);
         if let Some(quotas) = payload.get("quotas") {
             crate::services::gateway::account_rotation::prime_quota_observation(connection_id, &provider, quotas);
+            crate::services::gateway::account_rotation::sync_codebuddy_paid_lock(connection_id, &provider).await;
         }
     }
 

@@ -75,6 +75,53 @@ pub fn clear_quota_observations() {
     quota_cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+pub fn invalidate_quota_observation(connection_id: &str) {
+    if connection_id.is_empty() {
+        return;
+    }
+    quota_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(connection_id);
+}
+
+/// Persist or clear `modelLock___codebuddy_paid` from a freshly fetched CodeBuddy quota payload.
+pub async fn sync_codebuddy_paid_lock(connection_id: &str, provider: &str) {
+    if connection_id.is_empty() || !is_codebuddy_provider(provider) {
+        return;
+    }
+    let min_pct = codebuddy_paid_quota_min_pct();
+    let Some(conn) = provider_store::get(connection_id).await.ok().flatten() else {
+        return;
+    };
+    let existing = conn.get(MODEL_LOCK_CODEBUDDY_PAID).and_then(Value::as_str);
+    if let Some(block) = find_connection_quota_block(connection_id, min_pct) {
+        if existing != Some(block.reset_at.as_str()) {
+            let mut patch = serde_json::Map::new();
+            patch.insert(MODEL_LOCK_CODEBUDDY_PAID.into(), json!(block.reset_at));
+            let _ = provider_store::update(connection_id, &Value::Object(patch)).await;
+        }
+    } else if let Some(pct) = get_connection_remaining_quota_pct(connection_id) {
+        if pct < min_pct {
+            // Lock even when upstream omits or returns a stale resetAt.
+            if !is_codebuddy_tier_lock_active(&conn, "paid") {
+                let until = DateTime::from_timestamp_millis(
+                    Utc::now().timestamp_millis() + MAX_RATE_LIMIT_COOLDOWN_MS,
+                )
+                .unwrap_or_else(Utc::now)
+                .to_rfc3339();
+                let mut patch = serde_json::Map::new();
+                patch.insert(MODEL_LOCK_CODEBUDDY_PAID.into(), json!(until));
+                let _ = provider_store::update(connection_id, &Value::Object(patch)).await;
+            }
+        } else if existing.is_some() {
+            let mut patch = serde_json::Map::new();
+            patch.insert(MODEL_LOCK_CODEBUDDY_PAID.into(), Value::Null);
+            let _ = provider_store::update(connection_id, &Value::Object(patch)).await;
+        }
+    }
+}
+
 pub fn prime_quota_observation(connection_id: &str, _provider: &str, quotas: &Value) {
     if connection_id.is_empty() || !quotas.is_object() {
         return;
@@ -204,6 +251,24 @@ pub fn is_codebuddy_free_model(model_id: &str) -> bool {
 pub fn is_codebuddy_frequency_limit_text(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     text.contains("超出频率限制") || text.contains("限额") || lower.contains("frequency limit")
+}
+
+/// True for CodeBuddy credit / paid-quota exhaustion messages (HTTP 402, 403, or 429).
+pub fn is_codebuddy_credit_exhausted_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("insufficient credit")
+        || lower.contains("no credit")
+        || lower.contains("out of credit")
+        || lower.contains("credit exhausted")
+        || lower.contains("credits exhausted")
+        || lower.contains("quota exhausted")
+        || lower.contains("quota exceeded")
+        || lower.contains("insufficient quota")
+        || lower.contains("resource package")
+        || text.contains("余额不足")
+        || text.contains("额度不足")
+        || text.contains("积分不足")
+        || text.contains("资源包")
 }
 
 fn parse_codebuddy_reset_ms(msg: &str) -> Option<i64> {
@@ -411,7 +476,6 @@ pub fn get_connection_remaining_quota_pct(connection_id: &str) -> Option<f64> {
     let mut pooled_rem = 0.0f64;
     let mut pooled_total = 0.0f64;
     let mut pooled_max: Option<f64> = None;
-    let mut pooled_all_totals = true;
     let mut saw_pooled = false;
     let mut hard_min: Option<f64> = None;
 
@@ -431,8 +495,6 @@ pub fn get_connection_remaining_quota_pct(connection_id: &str) -> Option<f64> {
             if total > 0.0 {
                 pooled_total += total;
                 pooled_rem += (total - used).max(0.0);
-            } else {
-                pooled_all_totals = false;
             }
         } else {
             hard_min = Some(hard_min.map_or(clamped, |m| m.min(clamped)));
@@ -440,7 +502,7 @@ pub fn get_connection_remaining_quota_pct(connection_id: &str) -> Option<f64> {
     }
 
     let pooled_score = if saw_pooled {
-        if pooled_all_totals && pooled_total > 0.0 {
+        if pooled_total > 0.0 {
             Some((pooled_rem / pooled_total) * 100.0)
         } else {
             pooled_max
@@ -506,7 +568,6 @@ pub fn find_connection_quota_block(connection_id: &str, min_remaining_pct: f64) 
     let pooled_block = if !pooled.is_empty() {
         let mut rem_sum = 0.0f64;
         let mut total_sum = 0.0f64;
-        let mut all_totals = true;
         let mut max_pct: Option<f64> = None;
         for (_, row) in &pooled {
             if let Some(p) = row_remaining_pct(row) {
@@ -517,11 +578,9 @@ pub fn find_connection_quota_block(connection_id: &str, min_remaining_pct: f64) 
             if total > 0.0 {
                 total_sum += total;
                 rem_sum += (total - used).max(0.0);
-            } else {
-                all_totals = false;
             }
         }
-        let combined = if all_totals && total_sum > 0.0 {
+        let combined = if total_sum > 0.0 {
             Some((rem_sum / total_sum) * 100.0)
         } else {
             max_pct
@@ -1094,7 +1153,12 @@ pub async fn mark_account_unavailable(
         .unwrap_or_else(Utc::now)
         .to_rfc3339();
     let reason: String = error_text.chars().take(200).collect();
-    let is_cb_paid_quota = is_cb && status == 429 && !is_cb_freq && model.is_some() && !is_cb_free;
+    let is_cb_paid_quota = is_cb
+        && !is_cb_freq
+        && model.is_some()
+        && !is_cb_free
+        && (status == 429
+            || (matches!(status, 402 | 403) && is_codebuddy_credit_exhausted_text(error_text)));
 
     let mut patch = serde_json::Map::new();
     patch.insert(lock_key.clone(), json!(lock_until));
@@ -1109,6 +1173,7 @@ pub async fn mark_account_unavailable(
     if mark_cb_free_lock {
         patch.insert(MODEL_LOCK_CODEBUDDY_FREE.into(), json!(lock_until));
     } else if is_cb_paid_quota {
+        invalidate_quota_observation(conn_id);
         patch.insert(MODEL_LOCK_CODEBUDDY_PAID.into(), json!(lock_until));
         let cid = conn_id.to_string();
         tokio::spawn(async move {

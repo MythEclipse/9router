@@ -256,6 +256,61 @@ async fn codebuddy_two_tier_locks_separate_free_and_paid_credits(_app: Applicati
     );
     assert!(is_conn_locked_for_request("codebuddy-intl", &updated, Some("glm-5.2")));
 
+    // Zero-total empty bonus pack must not poison pooled calculation
+    prime_quota_observation(
+        "cb-tier-acc",
+        "codebuddy-intl",
+        &json!({
+            "Monthly": { "used": 495.0, "total": 500.0, "resetAt": "2099-12-01T00:00:00Z", "pooled": true },
+            "Bonus Pack 1": { "used": 0.0, "total": 0.0, "resetAt": "2099-12-01T00:00:00Z", "pooled": true }
+        }),
+    );
+    assert!(is_conn_locked_for_request("codebuddy-intl", &updated, Some("glm-5.2")));
+
+    // sync_codebuddy_paid_lock persists modelLock___codebuddy_paid when < 5%
+    app::services::gateway::account_rotation::sync_codebuddy_paid_lock("cb-tier-acc", "codebuddy-intl").await;
+    let synced_low = providers::get("cb-tier-acc").await.unwrap().unwrap();
+    assert!(synced_low.get(MODEL_LOCK_CODEBUDDY_PAID).is_some());
+
+    // Missing resetAt with < 5% remaining still persists a fallback paid lock
+    prime_quota_observation(
+        "cb-tier-acc",
+        "codebuddy-intl",
+        &json!({
+            "Monthly": { "used": 490.0, "total": 500.0, "pooled": true }
+        }),
+    );
+    app::services::gateway::account_rotation::sync_codebuddy_paid_lock("cb-tier-acc", "codebuddy-intl").await;
+    let synced_no_reset = providers::get("cb-tier-acc").await.unwrap().unwrap();
+    assert!(synced_no_reset.get(MODEL_LOCK_CODEBUDDY_PAID).is_some());
+    assert!(is_conn_locked_for_request("codebuddy-intl", &synced_no_reset, Some("glm-5.2")));
+
+    // sync_codebuddy_paid_lock clears modelLock___codebuddy_paid when >= 5%
+    prime_quota_observation(
+        "cb-tier-acc",
+        "codebuddy-intl",
+        &json!({
+            "Monthly": { "used": 100.0, "total": 500.0, "resetAt": "2099-12-01T00:00:00Z", "pooled": true }
+        }),
+    );
+    app::services::gateway::account_rotation::sync_codebuddy_paid_lock("cb-tier-acc", "codebuddy-intl").await;
+    let synced_ok = providers::get("cb-tier-acc").await.unwrap().unwrap();
+    assert!(synced_ok.get(MODEL_LOCK_CODEBUDDY_PAID).is_none_or(|v| v.is_null()));
+
+    // Paid-model credit error (402 insufficient credit) invalidates stale cache and locks paid tier
+    mark_account_unavailable(
+        &synced_ok,
+        402,
+        "insufficient credit balance",
+        "codebuddy-intl",
+        Some("glm-5.2"),
+        Some(reset_ms),
+    )
+    .await;
+    let paid_locked = providers::get("cb-tier-acc").await.unwrap().unwrap();
+    assert!(paid_locked.get(MODEL_LOCK_CODEBUDDY_PAID).is_some());
+    assert!(is_conn_locked_for_request("codebuddy-intl", &paid_locked, Some("glm-5.2")));
+
     unsafe {
         std::env::remove_var("ACC_PRODUCT_CONFIG_PATH");
     }
