@@ -2521,6 +2521,9 @@ struct SseState {
     claude_started: bool,
     claude_block_started: bool,
     claude_block_index: usize,
+    claude_active_block: Option<usize>,
+    claude_next_block_index: usize,
+    claude_tool_blocks: HashMap<usize, usize>,
     responses_started: bool,
     finished: bool,
     request_id: String,
@@ -2537,6 +2540,9 @@ impl SseState {
             claude_started: false,
             claude_block_started: false,
             claude_block_index: 0,
+            claude_active_block: None,
+            claude_next_block_index: 0,
+            claude_tool_blocks: HashMap::new(),
             responses_started: false,
             finished: false,
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -2810,10 +2816,15 @@ fn transform_openai_payload(
                     }),
                 ));
             }
-            if let Some(text) = delta.get("content").and_then(Value::as_str) {
-                if !state.claude_block_started {
+            if let Some(text) = delta.get("content").and_then(Value::as_str)
+                && !text.is_empty()
+            {
+                if state.claude_active_block.is_none() && state.claude_tool_blocks.is_empty() {
+                    let block_idx = state.claude_next_block_index;
+                    state.claude_next_block_index += 1;
                     state.claude_block_started = true;
-                    state.claude_block_index = 0;
+                    state.claude_block_index = block_idx;
+                    state.claude_active_block = Some(block_idx);
                     if state.ttft_ms.is_none() {
                         state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
                     }
@@ -2821,34 +2832,108 @@ fn transform_openai_payload(
                         "content_block_start",
                         json!({
                             "type": "content_block_start",
-                            "index": 0,
+                            "index": block_idx,
                             "content_block": { "type": "text", "text": "" },
                         }),
                     ));
                 }
-                if !text.is_empty() {
+                if state.claude_active_block == Some(state.claude_block_index) && state.claude_block_started {
                     state.saw_text = true;
                     out.push(claude_event(
                         "content_block_delta",
                         json!({
                             "type": "content_block_delta",
-                            "index": 0,
+                            "index": state.claude_block_index,
                             "delta": { "type": "text_delta", "text": text },
                         }),
                     ));
                 }
             }
+            if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                for tc in tool_calls {
+                    let tc_index = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let block_idx = if let Some(&existing) = state.claude_tool_blocks.get(&tc_index) {
+                        existing
+                    } else {
+                        if let Some(open_idx) = state.claude_active_block.take() {
+                            out.push(claude_event(
+                                "content_block_stop",
+                                json!({ "type": "content_block_stop", "index": open_idx }),
+                            ));
+                            state.claude_block_started = false;
+                        }
+                        let new_idx = state.claude_next_block_index;
+                        state.claude_next_block_index += 1;
+                        state.claude_tool_blocks.insert(tc_index, new_idx);
+                        state.claude_active_block = Some(new_idx);
+                        if state.ttft_ms.is_none() {
+                            state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                        }
+                        let id = tc
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("toolu_{}_{tc_index}", state.id));
+                        let name = tc
+                            .get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        out.push(claude_event(
+                            "content_block_start",
+                            json!({
+                                "type": "content_block_start",
+                                "index": new_idx,
+                                "content_block": {
+                                    "type": "tool_use",
+                                    "id": id,
+                                    "name": name,
+                                    "input": {},
+                                },
+                            }),
+                        ));
+                        new_idx
+                    };
+                    if let Some(args) = tc
+                        .get("function")
+                        .and_then(|f| f.get("arguments"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        out.push(claude_event(
+                            "content_block_delta",
+                            json!({
+                                "type": "content_block_delta",
+                                "index": block_idx,
+                                "delta": {
+                                    "type": "input_json_delta",
+                                    "partial_json": args,
+                                },
+                            }),
+                        ));
+                    }
+                }
+            }
             if finish.is_some() {
                 state.finished = true;
-                if state.claude_block_started {
+                if let Some(open_idx) = state.claude_active_block.take() {
+                    out.push(claude_event(
+                        "content_block_stop",
+                        json!({ "type": "content_block_stop", "index": open_idx }),
+                    ));
+                    state.claude_block_started = false;
+                } else if state.claude_block_started {
                     out.push(claude_event(
                         "content_block_stop",
                         json!({ "type": "content_block_stop", "index": 0 }),
                     ));
+                    state.claude_block_started = false;
                 }
                 let stop_reason = match finish.as_deref() {
                     Some("length") => "max_tokens",
                     Some("tool_calls") => "tool_use",
+                    _ if !state.claude_tool_blocks.is_empty() => "tool_use",
                     _ => "end_turn",
                 };
                 out.push(claude_event(
@@ -3260,7 +3345,12 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
                     }),
                 ));
             }
-            if state.claude_block_started {
+            if let Some(open_idx) = state.claude_active_block.take() {
+                out.push(claude_event(
+                    "content_block_stop",
+                    json!({ "type": "content_block_stop", "index": open_idx }),
+                ));
+            } else if state.claude_block_started {
                 out.push(claude_event(
                     "content_block_stop",
                     json!({ "type": "content_block_stop", "index": 0 }),
@@ -3774,5 +3864,84 @@ mod tests {
         assert_eq!(providers::upstream_model_id(&entry, "alias-a"), "real-model-a");
         assert_eq!(providers::upstream_model_id(&entry, "alias-b"), "alias-b");
         assert_eq!(providers::upstream_model_id(&entry, "unknown"), "unknown");
+    }
+
+    #[test]
+    fn openai_stream_tool_calls_translate_to_claude_blocks() {
+        let ctx = StreamContext {
+            upstream: UpstreamFormat::OpenAi,
+            client: ClientFormat::Claude,
+            model: "nvidia/test".to_string(),
+            requested_model: "ATLAS".to_string(),
+            is_combo: true,
+            provider: "nvidia".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/messages".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut state = SseState::new();
+        let (mut p, mut c) = (0, 0);
+
+        let mut events = Vec::new();
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({ "choices": [{ "delta": { "role": "assistant", "content": "Checking..." } }] }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_123",
+                            "type": "function",
+                            "function": { "name": "Bash", "arguments": "{\"command\":" }
+                        }]
+                    }
+                }]
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "function": { "arguments": "\"ls\"}" }
+                        }]
+                    },
+                    "finish_reason": "tool_calls"
+                }]
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+
+        let joined = events.join("");
+        assert!(joined.contains("event: message_start"), "{joined}");
+        assert!(joined.contains("\"type\":\"text\""), "{joined}");
+        assert!(joined.contains("Checking..."), "{joined}");
+        assert!(joined.contains("\"type\":\"tool_use\""), "{joined}");
+        assert!(joined.contains("\"id\":\"call_123\""), "{joined}");
+        assert!(joined.contains("\"name\":\"Bash\""), "{joined}");
+        assert!(joined.contains("\"index\":1"), "{joined}");
+        assert!(joined.contains("\"type\":\"input_json_delta\""), "{joined}");
+        assert!(joined.contains("{\\\"command\\\":"), "{joined}");
+        assert!(joined.contains("\\\"ls\\\"}"), "{joined}");
+        assert!(joined.contains("\"stop_reason\":\"tool_use\""), "{joined}");
+        assert!(joined.contains("event: message_stop"), "{joined}");
     }
 }
