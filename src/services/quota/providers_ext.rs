@@ -597,3 +597,145 @@ pub async fn fetch_custom_credits(
     let data: Value = resp.json().await.map_err(|e| e.to_string())?;
     Ok((200, data))
 }
+
+/// Parse DeepAI Code `GET /deepai_code/theos` response into `{ plan, quotas }` or a status message.
+pub fn parse_deepai_code_usage_response(data: &Value) -> Value {
+    let parse_num = |v: Option<&Value>| -> f64 {
+        v.and_then(|val| {
+            val.as_f64()
+                .or_else(|| val.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+        })
+        .filter(|n| n.is_finite())
+        .unwrap_or(0.0)
+    };
+    if data.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return json!({
+            "plan": "DeepAI Code",
+            "message": "DeepAI Code is not enabled on this account.",
+        });
+    }
+    let granted = parse_num(data.get("granted"));
+    let balance = parse_num(data.get("balance"));
+    if granted <= 0.0 {
+        return json!({
+            "plan": "DeepAI Code",
+            "message": format!(
+                "DeepAI Code connected. Balance {balance:.5} Theos, no daily allowance allocated yet."
+            ),
+        });
+    }
+    let used = (granted - balance).max(0.0);
+    let remaining_pct = ((balance / granted) * 100.0).round() as i64;
+    json!({
+        "plan": "DeepAI Code",
+        "quotas": {
+            "Daily Theos": {
+                "used": used,
+                "total": granted,
+                "remainingPercentage": remaining_pct,
+                "remaining": balance,
+                "resetAt": data.get("refresh_at").and_then(parse_reset_time),
+                "unlimited": false,
+                "unit": "Theos",
+            }
+        }
+    })
+}
+
+pub async fn fetch_deepai_code_from_url(
+    client: &reqwest::Client,
+    url: &str,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
+    let key = connection
+        .get("apiKey")
+        .or_else(|| connection.get("accessToken"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if key.is_empty() {
+        return Ok((
+            200,
+            json!({ "message": "DeepAI Code API key not available. Add a key to view usage." }),
+        ));
+    }
+
+    let mut headers = reqwest::header::HeaderMap::new();
+    crate::services::gateway::chat::apply_deepai_code_headers(&mut headers);
+    if let Ok(val) = HeaderValue::from_str(key) {
+        headers.insert(HeaderName::from_static("api-key"), val);
+    }
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+
+    let resp = client
+        .get(url)
+        .headers(headers)
+        .send()
+        .await
+        .map_err(|e| format!("DeepAI Code error: {e}"))?;
+    let status = resp.status().as_u16();
+    if status == 401 {
+        return Ok((
+            200,
+            json!({
+                "plan": "DeepAI Code",
+                "message": "DeepAI Code authentication failed. Check the API key.",
+            }),
+        ));
+    }
+    if status == 403 {
+        let body = resp.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(120).collect();
+        let suffix = if snippet.is_empty() {
+            String::new()
+        } else {
+            format!(" ({snippet})")
+        };
+        return Ok((
+            200,
+            json!({
+                "plan": "DeepAI Code",
+                "message": format!("DeepAI Code has no Theos allowance available right now{suffix}."),
+            }),
+        ));
+    }
+    if status == 426 {
+        return Ok((
+            200,
+            json!({
+                "plan": "DeepAI Code",
+                "message": "DeepAI Code rejected the lane version. Update 9router.",
+            }),
+        ));
+    }
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        let snippet: String = body.chars().take(120).collect();
+        let suffix = if snippet.is_empty() {
+            String::new()
+        } else {
+            format!(": {snippet}")
+        };
+        return Ok((
+            200,
+            json!({
+                "message": format!("DeepAI Code usage API error ({status}){suffix}"),
+            }),
+        ));
+    }
+    let data: Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok((200, parse_deepai_code_usage_response(&data)))
+}
+
+pub async fn fetch_deepai_code(
+    client: &reqwest::Client,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
+    let url = registry::find("deepai-code")
+        .and_then(|e| e.get("transport"))
+        .and_then(|t| t.get("usage"))
+        .and_then(|u| u.get("url"))
+        .and_then(Value::as_str)
+        .unwrap_or("https://api.deepai.org/deepai_code/theos");
+    fetch_deepai_code_from_url(client, url, connection).await
+}

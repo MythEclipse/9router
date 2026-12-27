@@ -722,7 +722,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
             let default_platform = if canon == "codebuddy-cn" { "CLI" } else { "ide" };
             let platform = registry_str(canon, "platform").unwrap_or_else(|| default_platform.to_string());
             let user_agent =
-                registry_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
+                registry_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.192.0 CodeBuddy/2.192.0".to_string());
             let poll_interval = crate::services::gateway::providers::find(canon)
                 .and_then(|e| e.get("oauth"))
                 .and_then(|o| o.get("pollInterval"))
@@ -1050,7 +1050,7 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
                 "www.codebuddy.ai"
             };
             let user_agent =
-                registry_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.190.0 CodeBuddy/2.190.0".to_string());
+                registry_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.192.0 CodeBuddy/2.192.0".to_string());
             let url = registry_str(canon, "tokenUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
             let Ok(resp) = client
                 .get(format!("{url}?state={}", urlencode(device_code)))

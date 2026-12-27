@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::services::gateway::kiro;
 
 const EXPIRY_LEAD_SECS: i64 = 300;
-const CODEBUDDY_UA: &str = "CLI/2.190.0 CodeBuddy/2.190.0";
+const CODEBUDDY_UA: &str = "CLI/2.192.0 CodeBuddy/2.192.0";
 
 fn parse_expiry(value: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     if let Some(raw) = value.as_str() {

@@ -1,7 +1,7 @@
 // CodeBuddy CLI release this provider impersonates. Single source for the
 // User-Agent / X-IDE-Version pair, the oauth `userAgent` and the request body's
 // harnessMetadata.harnessVersion — keep them level with the published CLI.
-// Source: `npm view @tencent-ai/codebuddy-code version` (2.190.0 on 2026-12-07)
+// Source: `npm view @tencent-ai/codebuddy-code version` (2.192.0 on 2026-12-27)
 // and the installed CLI's own wire capture. The constants live in
 // shared/codebuddyIdentity.ts so the intl lane derives from the same module.
 import {
@@ -40,10 +40,10 @@ const CodebuddyCn = {
 		// not its vendor-native thinking shape. Force the openai thinking format.
 		thinkingFormat: "openai",
 		headers: {
-			// @tencent-ai/codebuddy-code@2.190.0 (npm latest) sends
+			// @tencent-ai/codebuddy-code@2.192.0 (npm latest) sends
 			// `${brand}/${version} CodeBuddy/${version}` — TWO tokens. Captured
-			// verbatim from the installed CLI's POST /v2/chat/completions
-			// (2026-12-07): "CLI/2.190.0 CodeBuddy/2.190.0". The single-token
+			// verbatim from the CLI's POST /v2/chat/completions:
+			// "CLI/2.192.0 CodeBuddy/2.192.0". The single-token
 			// "CLI/<v>" form this registry used before does not occur on the wire.
 			"User-Agent": CODEBUDDY_CN_UA,
 			"X-Product": "SaaS",

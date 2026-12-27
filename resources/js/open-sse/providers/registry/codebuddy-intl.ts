@@ -43,7 +43,7 @@ const CodebuddyIntl = {
 	authModes: ["oauth", "apikey"],
 	hasOAuth: true,
 	transport: {
-		// Chat gateway matches installed @tencent-ai/codebuddy-code 2.190.0
+		// Chat gateway matches @tencent-ai/codebuddy-code 2.192.0
 		// product.json (`endpoint: "https://www.codebuddy.ai"`).
 		baseUrl: "https://www.codebuddy.ai/v2/chat/completions",
 		forceStream: true,

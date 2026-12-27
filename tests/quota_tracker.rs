@@ -155,7 +155,7 @@ async fn codebuddy_billing_mock(headers: HeaderMap, body: String) -> AxumRespons
     );
     assert_eq!(
         headers.get("user-agent").and_then(|v| v.to_str().ok()),
-        Some("CLI/2.190.0 CodeBuddy/2.190.0")
+        Some("CLI/2.192.0 CodeBuddy/2.192.0")
     );
     assert_eq!(headers.get("x-product").and_then(|v| v.to_str().ok()), Some("SaaS"));
     let payload = json!({

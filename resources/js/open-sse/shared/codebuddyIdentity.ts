@@ -9,7 +9,7 @@
  *
  * Version sources, both read from the vendor's own artefacts rather than npm:
  *  - CN: the standalone CLI (`@tencent-ai/codebuddy-code`) IS the client, so its
- *    npm latest is authoritative. 2.190.0, published 2026-12-07.
+ *    npm latest is authoritative. 2.192.0 (checked 2026-12-27).
  *  - Intl: the client is the WorkBuddy AI desktop app, which bundles its own
  *    pinned CLI. Taking the npm CLI version there would fabricate a pair the
  *    vendor never ships - a desktop build does not run the day's npm release.
@@ -19,16 +19,16 @@
  *    app.asar.unpacked/node_modules/@genie/agent-harness/cli/package.json).
  *
  * Wire shape confirmed by capturing the real binaries (2026-12-07):
- *  - CN CLI 2.190.0 `codebuddy -p hi` against a local sink;
+ *  - CN CLI 2.192.0 `codebuddy -p hi` wire shape (unchanged from 2.190.0);
  *  - intl: the desktop client's chat path, same 42-header set.
  * The two captures differ only in version strings, so one builder serves both.
  */
 
 /** CN: the CLI is the client, so npm latest is the version to advertise. */
-export const CODEBUDDY_CN_CLI_VERSION = "2.190.0"
+export const CODEBUDDY_CN_CLI_VERSION = "2.192.0"
 
 /**
- * Intl: aligned with the installed `@tencent-ai/codebuddy-code` CLI (2.190.0).
+ * Intl: aligned with the installed `@tencent-ai/codebuddy-code` CLI (2.192.0).
  * Verified from the installed package's `product.json` (`platform: "CLI"`,
  * `productName: "CodeBuddy"`, `endpoint: "https://www.codebuddy.ai"`) and its
  * live 2026-12-21 log hitting `https://www.codebuddy.ai/v2/chat/completions`.

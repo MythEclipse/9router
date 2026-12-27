@@ -167,6 +167,7 @@ async fn dispatch_fetch(
         "github" => github::fetch(client, connection).await,
         "kiro" => kiro::fetch(client, connection).await,
         "deepseek" => providers_ext::fetch_deepseek(client, connection).await,
+        "deepai-code" => providers_ext::fetch_deepai_code(client, connection).await,
         "codebuddy-cn" | "codebuddy-intl" => providers_ext::fetch_codebuddy(client, provider, connection).await,
         "kimi" => providers_ext::fetch_kimi(client, connection).await,
         "qoder" | "qoder-cn" => providers_ext::fetch_qoder(client, provider, connection).await,

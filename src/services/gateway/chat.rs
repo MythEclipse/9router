@@ -656,6 +656,111 @@ fn normalize_tokenrouter_body(body: &mut Value) {
     }
 }
 
+pub const DEEPAI_CODE_LANE: &str = "6";
+const DEEPAI_CODE_SYSTEM_FILLER: &str = "You are DeepAI Code.";
+
+pub fn deepai_code_machine_id() -> &'static str {
+    static MACHINE_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MACHINE_ID.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let raw = std::fs::read_to_string("/etc/machine-id")
+            .or_else(|_| std::fs::read_to_string("/var/lib/dbus/machine-id"))
+            .unwrap_or_else(|_| {
+                let host = std::env::var("HOSTNAME")
+                    .or_else(|_| std::env::var("COMPUTERNAME"))
+                    .unwrap_or_else(|_| "unknown".to_string());
+                format!("{host}|{}|{}", std::env::consts::OS, std::env::consts::ARCH)
+            });
+        let normalized = raw.trim().to_ascii_lowercase();
+        hex::encode(Sha256::digest(normalized.as_bytes()))
+    })
+}
+
+pub fn deepai_code_instance_id() -> &'static str {
+    static INSTANCE_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    INSTANCE_ID.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
+}
+
+pub fn deepai_code_session_id() -> &'static str {
+    static SESSION_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SESSION_ID.get_or_init(|| {
+        let hex_id = uuid::Uuid::new_v4().simple().to_string();
+        format!("ses_{}", &hex_id[..24])
+    })
+}
+
+/// Apply DeepAI Code lane, device fingerprint, and session affinity headers.
+/// Upstream rejects requests without `X-DeepAI-Code-Theos` with HTTP 426.
+pub fn apply_deepai_code_headers(headers: &mut HeaderMap) {
+    let set = |h: &mut HeaderMap, k: &'static str, v: &str| {
+        if let Ok(val) = HeaderValue::from_str(v) {
+            h.insert(HeaderName::from_static(k), val);
+        }
+    };
+    set(headers, "x-deepai-code-theos", DEEPAI_CODE_LANE);
+    set(headers, "x-deepai-code-machine", deepai_code_machine_id());
+    set(headers, "x-deepai-code-instance", deepai_code_instance_id());
+    set(headers, "x-session-affinity", deepai_code_session_id());
+    if !headers.contains_key(reqwest::header::USER_AGENT) {
+        set(headers, "user-agent", "9router/1.0");
+    }
+}
+
+/// Normalize DeepAI Code request bodies to match the upstream wire contract:
+/// - `supportsDeveloperRole: false` (rewrite `developer` role to `system`)
+/// - leading `system` turn on chat, non-empty `instructions` on `/responses`
+/// - `requiresReasoningContentOnAssistantMessages: true` (ensure `reasoning_content` on assistant `tool_calls`)
+/// - `supportsStrictMode: false` (strip `strict` from tool definitions)
+pub fn prepare_deepai_code_body(body: &mut Value) {
+    let Some(map) = body.as_object_mut() else { return };
+    if let Some(tools) = map.get_mut("tools").and_then(Value::as_array_mut) {
+        for tool in tools.iter_mut() {
+            if let Some(obj) = tool.as_object_mut() {
+                obj.remove("strict");
+                if let Some(func) = obj.get_mut("function").and_then(Value::as_object_mut) {
+                    func.remove("strict");
+                }
+            }
+        }
+    }
+    if let Some(messages) = map.get_mut("messages").and_then(Value::as_array_mut) {
+        for msg in messages.iter_mut() {
+            if let Some(obj) = msg.as_object_mut() {
+                if obj.get("role").and_then(Value::as_str) == Some("developer") {
+                    obj.insert("role".into(), json!("system"));
+                }
+                if obj.get("role").and_then(Value::as_str) == Some("assistant")
+                    && obj.get("tool_calls").and_then(Value::as_array).is_some_and(|t| !t.is_empty())
+                    && !obj.get("reasoning_content").is_some_and(Value::is_string)
+                {
+                    obj.insert("reasoning_content".into(), json!(""));
+                }
+            }
+        }
+        let first_role = messages
+            .first()
+            .and_then(|m| m.get("role"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if first_role != "system" {
+            messages.insert(
+                0,
+                json!({ "role": "system", "content": DEEPAI_CODE_SYSTEM_FILLER }),
+            );
+        }
+        return;
+    }
+    if map.contains_key("input") {
+        let has_instructions = map
+            .get("instructions")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if !has_instructions {
+            map.insert("instructions".into(), json!(DEEPAI_CODE_SYSTEM_FILLER));
+        }
+    }
+}
+
 fn prepare_codebuddy_body(body: &mut Value) {
     include_stream_usage(body);
     let Some(map) = body.as_object_mut() else { return };
@@ -691,7 +796,7 @@ fn prepare_codebuddy_body(body: &mut Value) {
     }
     let meta = json!({
         "schemaVersion": 1,
-        "harnessVersion": "2.190.0",
+        "harnessVersion": "2.192.0",
         "stepIndex": 0,
         "contextWindowId": uuid::Uuid::new_v4().to_string(),
         "agent": { "depth": 0 },
@@ -921,6 +1026,9 @@ async fn build_upstream_for_connection(
         if provider_id == "codebuddy-intl" || provider_id == "codebuddy-cn" {
             apply_codebuddy_headers(&mut h, connection.as_ref());
         }
+        if provider_id == "deepai-code" {
+            apply_deepai_code_headers(&mut h);
+        }
         if provider_id == "codex" {
             let session_id = connection_id.as_deref().unwrap_or("default");
             if let Ok(v) = HeaderValue::from_str(session_id) {
@@ -1036,6 +1144,9 @@ fn build_upstream_body(
             if provider_id == "codebuddy-intl" || provider_id == "codebuddy-cn" {
                 prepare_codebuddy_body(&mut internal);
             }
+            if provider_id == "deepai-code" {
+                prepare_deepai_code_body(&mut internal);
+            }
             if provider_id == "tokenrouter" {
                 normalize_tokenrouter_body(&mut internal);
             }
@@ -1051,7 +1162,12 @@ fn build_upstream_body(
             kiro::openai_to_kiro_request(&internal, &target.upstream_model, connection.unwrap_or(&dummy))
         }
         UpstreamFormat::OpenAiResponses => {
-            translator::openai_to_responses_request(&internal, &target.upstream_model, provider_id == "codex")
+            let mut body =
+                translator::openai_to_responses_request(&internal, &target.upstream_model, provider_id == "codex");
+            if provider_id == "deepai-code" {
+                prepare_deepai_code_body(&mut body);
+            }
+            body
         }
     };
     let renamed = if opencode::is_opencode_family(provider_id) {
