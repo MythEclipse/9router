@@ -1969,25 +1969,32 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         opencode::forget_session(ses);
                     }
 
-                    crate::services::console_log::push(format!(
-                        "[WARN] [PROXY] {prov_upper} | {} | ✗ ERROR {code} · {}/{} · {elapsed}ms{proxy_suffix}",
-                        target.model_id, target.provider_alias, target.model_id
-                    ));
-                    let _ = crate::services::storage::observability::insert_error_log(&json!({
-                        "provider": target.provider_alias,
-                        "model": format!("{}/{}", target.provider_alias, target.model_id),
-                        "endpoint": endpoint,
-                        "statusCode": code,
-                        "errorMessage": &text,
-                        "errorType": if code == 429 { "rate_limit" } else { "upstream_error" },
-                        "payload": {
-                            "proxyPoolId": proxy_pool_id,
-                            "proxyPoolName": proxy_label,
-                            "proxyUrl": proxy_redacted,
-                            "vpnRotated": vpn_rotated_any,
-                        },
-                    }))
-                    .await;
+                    if is_rate_limit_or_quota(code, &text) {
+                        crate::services::console_log::push(format!(
+                            "[WARN] [LIMIT] {prov_upper} | {} | LIMIT {code} · {}/{} · {elapsed}ms{proxy_suffix}",
+                            target.model_id, target.provider_alias, target.model_id
+                        ));
+                    } else {
+                        crate::services::console_log::push(format!(
+                            "[WARN] [PROXY] {prov_upper} | {} | ✗ ERROR {code} · {}/{} · {elapsed}ms{proxy_suffix}",
+                            target.model_id, target.provider_alias, target.model_id
+                        ));
+                        let _ = crate::services::storage::observability::insert_error_log(&json!({
+                            "provider": target.provider_alias,
+                            "model": format!("{}/{}", target.provider_alias, target.model_id),
+                            "endpoint": endpoint,
+                            "statusCode": code,
+                            "errorMessage": &text,
+                            "errorType": "upstream_error",
+                            "payload": {
+                                "proxyPoolId": proxy_pool_id,
+                                "proxyPoolName": proxy_label,
+                                "proxyUrl": proxy_redacted,
+                                "vpnRotated": vpn_rotated_any,
+                            },
+                        }))
+                        .await;
+                    }
 
                     if opencode::is_opencode_family(&upstream.provider_id)
                         && super::vpn_rotation::should_rotate_proxy(code, &text)
@@ -2494,6 +2501,17 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         502,
         &last_error.unwrap_or_else(|| "All upstream attempts failed".to_string()),
     ))
+}
+
+fn is_rate_limit_or_quota(status: u16, body: &str) -> bool {
+    if status == 429 {
+        return true;
+    }
+    let lower = body.to_ascii_lowercase();
+    (status == 402 && lower.contains("monthly_request_count"))
+        || lower.contains("freeusagelimiterror")
+        || lower.contains("rate_limit_exceeded")
+        || lower.contains("usage exceeds frequency limit")
 }
 
 fn format_vpn_rotate_detail(rot: &super::vpn_rotation::VpnRotateResult) -> String {
