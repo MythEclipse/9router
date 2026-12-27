@@ -657,7 +657,87 @@ fn normalize_tokenrouter_body(body: &mut Value) {
 }
 
 pub const DEEPAI_CODE_LANE: &str = "6";
+/// Measured usable prompt budget for DeepAI Code. Both 0.3.37 and 0.3.61
+/// advertise 320k client-side, but upstream silently empties or front-truncates
+/// threads past ~50k tokens.
+pub const DEEPAI_CODE_CONTEXT_BUDGET: usize = 50_000;
 const DEEPAI_CODE_SYSTEM_FILLER: &str = "You are DeepAI Code.";
+
+fn estimate_deepai_content_tokens(content: &Value) -> usize {
+    match content {
+        Value::Null => 0,
+        Value::String(s) => s.len().div_ceil(4),
+        Value::Array(items) => items
+            .iter()
+            .map(|part| match part {
+                Value::Object(obj) => {
+                    let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
+                    if matches!(kind, "image" | "image_url" | "input_image") {
+                        1200
+                    } else if let Some(text) = obj.get("text").and_then(Value::as_str) {
+                        text.len().div_ceil(4)
+                    } else if let Some(inner) = obj.get("content").and_then(Value::as_str) {
+                        inner.len().div_ceil(4)
+                    } else {
+                        serde_json::to_string(part).map(|s| s.len().div_ceil(4)).unwrap_or(16)
+                    }
+                }
+                _ => 1,
+            })
+            .sum(),
+        Value::Object(_) => serde_json::to_string(content).map(|s| s.len().div_ceil(4)).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Rough prompt token estimate covering messages/input, tool payloads, reasoning
+/// replay fields, tool schemas, and `/responses` instructions.
+pub fn estimate_deepai_code_tokens(body: &Value) -> usize {
+    let Some(map) = body.as_object() else { return 0 };
+    let mut total = 0usize;
+    let list = map
+        .get("messages")
+        .or_else(|| map.get("input"))
+        .and_then(Value::as_array);
+    if let Some(items) = list {
+        for msg in items {
+            let Some(m) = msg.as_object() else { continue };
+            total += 4;
+            if let Some(content) = m.get("content") {
+                total += estimate_deepai_content_tokens(content);
+            }
+            for field in ["tool_calls", "function_call", "tool_use", "tool_result", "reasoning_details"] {
+                if let Some(val) = m.get(field) {
+                    total += estimate_deepai_content_tokens(val);
+                }
+            }
+            if let Some(rc) = m.get("reasoning_content").and_then(Value::as_str) {
+                total += rc.len().div_ceil(4);
+            }
+        }
+    }
+    if let Some(tools) = map.get("tools") {
+        total += estimate_deepai_content_tokens(tools);
+    }
+    if let Some(instructions) = map.get("instructions").and_then(Value::as_str) {
+        total += instructions.len().div_ceil(4);
+    }
+    total
+}
+
+/// Reject oversized DeepAI Code prompts with a clear error instead of letting
+/// upstream silently drop the oldest turns.
+pub fn check_deepai_code_context_fits(body: &Value) -> Result<usize, String> {
+    let estimated = estimate_deepai_code_tokens(body);
+    if estimated <= DEEPAI_CODE_CONTEXT_BUDGET {
+        return Ok(estimated);
+    }
+    Err(format!(
+        "Prompt is ~{estimated} tokens, but DeepAI Code only answers up to {DEEPAI_CODE_CONTEXT_BUDGET} \
+         (the provider advertises more and then silently drops the oldest turns). \
+         Compact the conversation or start a new one."
+    ))
+}
 
 pub fn deepai_code_machine_id() -> &'static str {
     static MACHINE_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -1803,6 +1883,18 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 &upstream.provider_id,
                 &downstream,
             );
+            if upstream.provider_id == "deepai-code"
+                && let Err(message) = check_deepai_code_context_fits(&upstream_body)
+            {
+                return Ok(Response::new(Json(json!({
+                    "error": {
+                        "message": message,
+                        "type": "invalid_request_error",
+                        "code": "context_length_exceeded",
+                    }
+                })))
+                .with_status(400));
+            }
             let prov_upper = target.provider_alias.to_ascii_uppercase();
             let conn_label = upstream
                 .connection

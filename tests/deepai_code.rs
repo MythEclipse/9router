@@ -1,5 +1,6 @@
 use app::services::gateway::chat::{
-    DEEPAI_CODE_LANE, apply_deepai_code_headers, prepare_deepai_code_body,
+    DEEPAI_CODE_CONTEXT_BUDGET, DEEPAI_CODE_LANE, apply_deepai_code_headers,
+    check_deepai_code_context_fits, estimate_deepai_code_tokens, prepare_deepai_code_body,
 };
 use app::services::quota::providers_ext::{fetch_deepai_code_from_url, parse_deepai_code_usage_response};
 use axum::Router;
@@ -160,4 +161,22 @@ async fn deepai_code_usage_fetcher_sends_headers_and_handles_403() {
             .unwrap()
             .contains("no Theos allowance available")
     );
+}
+
+#[test]
+fn deepai_code_context_guard_enforces_50k_budget() {
+    let ok = json!({
+        "model": "glm-5.3-flash",
+        "messages": [{ "role": "user", "content": "a".repeat(1000) }]
+    });
+    assert!(estimate_deepai_code_tokens(&ok) < DEEPAI_CODE_CONTEXT_BUDGET);
+    assert!(check_deepai_code_context_fits(&ok).is_ok());
+
+    let too_big = json!({
+        "model": "glm-5.3-flash",
+        "messages": [{ "role": "user", "content": "a".repeat(210_000) }]
+    });
+    assert!(estimate_deepai_code_tokens(&too_big) > DEEPAI_CODE_CONTEXT_BUDGET);
+    let err = check_deepai_code_context_fits(&too_big).unwrap_err();
+    assert!(err.contains("only answers up to 50000"));
 }

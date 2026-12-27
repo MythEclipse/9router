@@ -1570,6 +1570,27 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 	// measurements behind the three zones.
 	// maxOutput is the per-model maxTokens, which is the cap the lane honours.
 	"deepai-code": {
+		"nemotron-3.5-lightning-free": {
+			vision: false,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 65000,
+		},
+		"beam-contributor": {
+			vision: false,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 131072,
+		},
+		"flint-v1.1": {
+			vision: false,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 196608,
+		},
 		"glm-5.3-flash": {
 			vision: true,
 			reasoning: true,
@@ -1584,26 +1605,12 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			contextWindow: 50000,
 			maxOutput: 131072,
 		},
-		"mimo-2.6-flash": {
+		"qwen-4-35b-a3b": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			contextWindow: 50000,
-			maxOutput: 131072,
-		},
-		"mimo-2.6-pro": {
-			vision: true,
-			reasoning: true,
-			thinkingFormat: "openai",
-			contextWindow: 50000,
-			maxOutput: 131072,
-		},
-		"qwen-3.8-flash": {
-			vision: true,
-			reasoning: true,
-			thinkingFormat: "openai",
-			contextWindow: 50000,
-			maxOutput: 128000,
+			maxOutput: 262144,
 		},
 		"minimax-m3.1-flash": {
 			vision: true,
@@ -1626,22 +1633,64 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			contextWindow: 50000,
 			maxOutput: 128000,
 		},
-		"solar-mini-4": {
-			vision: false,
+		"claude-haiku-5-5": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 64000,
+		},
+		"mimo-2.6-flash": {
+			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			contextWindow: 50000,
 			maxOutput: 131072,
 		},
-		"glyph-cluster": {
-			vision: false,
+		"inkling-2-mini": {
+			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			contextWindow: 50000,
 			maxOutput: 131072,
+		},
+		"mistral-5-nano": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 262144,
+		},
+		"hy4-flash": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 64000,
+		},
+		"subq-savant-1.5": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 131072,
+		},
+		"ling-3.0-flash": {
+			vision: false,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 32000,
 		},
 		"deepai-cyber": {
 			vision: false,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 131072,
+		},
+		"mimo-2.6-pro": {
+			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
 			contextWindow: 50000,
@@ -1653,6 +1702,34 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			thinkingFormat: "openai",
 			contextWindow: 50000,
 			maxOutput: 131000,
+		},
+		"deepseek-v4.1-flash-fast": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 131072,
+		},
+		"ergo-1.0": {
+			vision: false,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 131072,
+		},
+		"gpt-6.2-sol": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 128000,
+		},
+		"gemini-4-neon": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 131072,
 		},
 		"glm-5.3": {
 			vision: false,
@@ -1675,7 +1752,21 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			contextWindow: 50000,
 			maxOutput: 131072,
 		},
-		"gpt-6.1-terra": {
+		"minimax-m4": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 131072,
+		},
+		"step-5": {
+			vision: true,
+			reasoning: true,
+			thinkingFormat: "openai",
+			contextWindow: 50000,
+			maxOutput: 64000,
+		},
+		"glm-5.4": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
@@ -1690,20 +1781,6 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			maxOutput: 131072,
 		},
 		"gemini-4-hydrogen": {
-			vision: true,
-			reasoning: true,
-			thinkingFormat: "openai",
-			contextWindow: 50000,
-			maxOutput: 131072,
-		},
-		"gpt-6.1-sol": {
-			vision: true,
-			reasoning: true,
-			thinkingFormat: "openai",
-			contextWindow: 50000,
-			maxOutput: 128000,
-		},
-		"gemini-4-argon": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",
@@ -1752,7 +1829,7 @@ export const PROVIDER_CAPABILITIES: Record<string, Record<string, Partial<ModelC
 			contextWindow: 50000,
 			maxOutput: 64000,
 		},
-		"gpt-6-astra": {
+		"gpt-6.3-astra": {
 			vision: true,
 			reasoning: true,
 			thinkingFormat: "openai",

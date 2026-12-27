@@ -3,7 +3,9 @@
         "id": "agnes",
         "priority": 120,
         "alias": "agnes",
-        "aliases": ["agnes-ai"],
+        "aliases": [
+            "agnes-ai"
+        ],
         "uiAlias": "agnes",
         "display": {
             "name": "Agnes AI",
@@ -357,7 +359,10 @@
                 "name": "Claude 3.5 Sonnet"
             }
         ],
-        "serviceKinds": ["llm", "imageToText"]
+        "serviceKinds": [
+            "llm",
+            "imageToText"
+        ]
     },
     {
         "id": "antigravity",
@@ -376,9 +381,15 @@
             "deprecationNotice": "RISK_NOTICE"
         },
         "category": "oauth",
-        "serviceKinds": ["llm", "image", "webSearch"],
+        "serviceKinds": [
+            "llm",
+            "image",
+            "webSearch"
+        ],
         "transport": {
-            "baseUrls": ["https://daily-cloudcode-pa.googleapis.com"],
+            "baseUrls": [
+                "https://daily-cloudcode-pa.googleapis.com"
+            ],
             "format": "antigravity",
             "headers": {
                 "User-Agent": "antigravity/hub/2.38.0 darwin/arm64"
@@ -626,7 +637,9 @@
                 "name": "Gemini 3.1 Flash (Image)",
                 "kind": "image",
                 "imageGen": true,
-                "capabilities": ["textToImage"]
+                "capabilities": [
+                    "textToImage"
+                ]
             }
         ],
         "oauth": {
@@ -659,7 +672,9 @@
     {
         "id": "api-airforce",
         "alias": "af",
-        "aliases": ["airforce"],
+        "aliases": [
+            "airforce"
+        ],
         "uiAlias": "af",
         "display": {
             "name": "API.airforce",
@@ -673,7 +688,9 @@
         },
         "category": "freeTier",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "passthroughModels": true,
         "modelsFetcher": {
             "url": "https://api.airforce/v1/models",
@@ -710,7 +727,9 @@
         "id": "assemblyai",
         "priority": 30,
         "alias": "assemblyai",
-        "aliases": ["aai"],
+        "aliases": [
+            "aai"
+        ],
         "uiAlias": "aai",
         "display": {
             "name": "AssemblyAI",
@@ -732,13 +751,17 @@
             {
                 "id": "universal-3-pro",
                 "name": "Universal 3 Pro",
-                "params": ["language"],
+                "params": [
+                    "language"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "universal-2",
                 "name": "Universal 2",
-                "params": ["language"],
+                "params": [
+                    "language"
+                ],
                 "kind": "stt"
             },
             {
@@ -752,7 +775,9 @@
                 "kind": "stt"
             }
         ],
-        "serviceKinds": ["stt"],
+        "serviceKinds": [
+            "stt"
+        ],
         "sttConfig": {
             "baseUrl": "https://api.assemblyai.com/v2/transcript",
             "authType": "apikey",
@@ -764,7 +789,9 @@
         "id": "atria",
         "priority": 120,
         "alias": "atria",
-        "aliases": ["atria-asi"],
+        "aliases": [
+            "atria-asi"
+        ],
         "uiAlias": "atria",
         "display": {
             "name": "Atria Dawn",
@@ -807,7 +834,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "https://polly.{region}.amazonaws.com/v1/speech",
             "authType": "apikey",
@@ -859,7 +888,9 @@
         "id": "bai",
         "priority": 120,
         "alias": "bai",
-        "aliases": ["b-ai"],
+        "aliases": [
+            "b-ai"
+        ],
         "uiAlias": "bai",
         "display": {
             "name": "B.AI",
@@ -887,11 +918,17 @@
     {
         "id": "baidu",
         "alias": "qianfan",
-        "aliases": ["qianfan", "ernie", "baidu-qianfan"],
+        "aliases": [
+            "qianfan",
+            "ernie",
+            "baidu-qianfan"
+        ],
         "uiAlias": "qianfan",
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "display": {
             "name": "Baidu Qianfan",
             "icon": "search",
@@ -947,11 +984,15 @@
     {
         "id": "bazaarlink",
         "alias": "bzl",
-        "aliases": ["bazaar-link"],
+        "aliases": [
+            "bazaar-link"
+        ],
         "uiAlias": "bzl",
         "category": "freeTier",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "display": {
             "name": "Bazaarlink",
             "icon": "storefront",
@@ -1091,7 +1132,9 @@
     {
         "id": "bedrock",
         "alias": "br",
-        "aliases": ["aws-bedrock"],
+        "aliases": [
+            "aws-bedrock"
+        ],
         "uiAlias": "br",
         "category": "apikey",
         "authType": "apikey",
@@ -1168,7 +1211,9 @@
     {
         "id": "bedrock-xai",
         "alias": "brx",
-        "aliases": ["bedrock-grok"],
+        "aliases": [
+            "bedrock-grok"
+        ],
         "uiAlias": "brx",
         "category": "apikey",
         "authType": "apikey",
@@ -1209,7 +1254,9 @@
         "id": "black-forest-labs",
         "priority": 50,
         "alias": "black-forest-labs",
-        "aliases": ["bfl"],
+        "aliases": [
+            "bfl"
+        ],
         "uiAlias": "bfl",
         "display": {
             "name": "Black Forest Labs",
@@ -1228,43 +1275,64 @@
             {
                 "id": "flux-pro-1.1",
                 "name": "FLUX Pro 1.1",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "flux-pro-1.1-ultra",
                 "name": "FLUX Pro 1.1 Ultra",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "flux-pro",
                 "name": "FLUX Pro",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "flux-dev",
                 "name": "FLUX Dev",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "flux-kontext-pro",
                 "name": "FLUX Kontext Pro (Edit)",
-                "params": ["size"],
-                "capabilities": ["edit"],
+                "params": [
+                    "size"
+                ],
+                "capabilities": [
+                    "edit"
+                ],
                 "kind": "image"
             },
             {
                 "id": "flux-kontext-max",
                 "name": "FLUX Kontext Max (Edit)",
-                "params": ["size"],
-                "capabilities": ["edit"],
+                "params": [
+                    "size"
+                ],
+                "capabilities": [
+                    "edit"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "https://api.bfl.ai/v1"
         }
@@ -1273,7 +1341,9 @@
         "id": "blackbox",
         "priority": 50,
         "alias": "blackbox",
-        "aliases": ["bb"],
+        "aliases": [
+            "bb"
+        ],
         "uiAlias": "bb",
         "display": {
             "name": "Blackbox AI",
@@ -1286,9 +1356,18 @@
             }
         },
         "category": "apikey",
-        "serviceKinds": ["llm"],
+        "serviceKinds": [
+            "llm"
+        ],
         "thinkingConfig": {
-            "options": ["auto", "none", "low", "medium", "high", "xhigh"],
+            "options": [
+                "auto",
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+            ],
             "defaultMode": "auto"
         },
         "transport": {
@@ -1351,7 +1430,9 @@
     {
         "id": "bluesminds",
         "alias": "bm",
-        "aliases": ["blue-sminds"],
+        "aliases": [
+            "blue-sminds"
+        ],
         "uiAlias": "bm",
         "hidden": true,
         "display": {
@@ -1366,7 +1447,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.bluesminds.com/v1/chat/completions",
             "validateUrl": "https://api.bluesminds.com/v1/models"
@@ -1459,7 +1542,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://api.search.brave.com/res/v1",
             "method": "GET",
@@ -1467,7 +1552,10 @@
             "authHeader": "x-subscription-token",
             "costPerQuery": 0.005,
             "freeMonthlyQuota": 1000,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 20,
             "timeoutMs": 10000,
@@ -1478,7 +1566,9 @@
         "id": "byteplus",
         "priority": 70,
         "alias": "byteplus",
-        "aliases": ["bpm"],
+        "aliases": [
+            "bpm"
+        ],
         "uiAlias": "bpm",
         "display": {
             "name": "BytePlus ModelArk",
@@ -1526,7 +1616,9 @@
                 "name": "GPT-OSS-120B"
             }
         ],
-        "serviceKinds": ["llm"]
+        "serviceKinds": [
+            "llm"
+        ]
     },
     {
         "id": "cartesia",
@@ -1543,7 +1635,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "https://api.cartesia.ai/tts/bytes",
             "authType": "apikey",
@@ -1615,7 +1709,9 @@
         "id": "chatgpt-web",
         "priority": 220,
         "alias": "chatgpt-web",
-        "aliases": ["cg"],
+        "aliases": [
+            "cg"
+        ],
         "uiAlias": "chatgpt-web",
         "display": {
             "name": "ChatGPT Web",
@@ -1626,7 +1722,9 @@
         },
         "category": "webCookie",
         "authType": "cookie",
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "authHint": "Paste your chatgpt.com cookie header containing __Secure-next-auth.session-token (or a full Playwright storage-state JSON)",
         "transport": {
             "baseUrl": "https://chatgpt.com",
@@ -1674,7 +1772,10 @@
             {
                 "id": "gpt-image-2",
                 "name": "GPT Image 2 (web)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             }
         ]
@@ -1683,7 +1784,9 @@
         "id": "chutes",
         "priority": 70,
         "alias": "chutes",
-        "aliases": ["ch"],
+        "aliases": [
+            "ch"
+        ],
         "uiAlias": "ch",
         "display": {
             "name": "Chutes AI",
@@ -1797,7 +1900,11 @@
             "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
             "authorizeUrl": "https://claude.ai/oauth/authorize",
             "tokenUrl": "https://api.anthropic.com/v1/oauth/token",
-            "scopes": ["org:create_api_key", "user:profile", "user:inference"],
+            "scopes": [
+                "org:create_api_key",
+                "user:profile",
+                "user:inference"
+            ],
             "codeChallengeMethod": "S256",
             "refreshLeadMs": 14400000,
             "refresh": {
@@ -1824,7 +1931,9 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth"],
+        "authModes": [
+            "oauth"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://api.cline.bot/api/v1/chat/completions",
@@ -1841,7 +1950,9 @@
                 "combined": true,
                 "header": "Authorization",
                 "scheme": "bearer",
-                "hooks": ["clineHeaders"]
+                "hooks": [
+                    "clineHeaders"
+                ]
             }
         },
         "models": [
@@ -1902,7 +2013,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["apikey", "oauth"],
+        "authModes": [
+            "apikey",
+            "oauth"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://api.cline.bot/api/v1/chat/completions",
@@ -1920,7 +2034,9 @@
                 "combined": true,
                 "header": "Authorization",
                 "scheme": "bearer",
-                "hooks": ["clineHeaders"]
+                "hooks": [
+                    "clineHeaders"
+                ]
             }
         },
         "models": [
@@ -1973,7 +2089,11 @@
             "refreshUrl": "https://api.cline.bot/api/v1/auth/refresh"
         },
         "thinkingConfig": {
-            "options": ["auto", "on", "off"],
+            "options": [
+                "auto",
+                "on",
+                "off"
+            ],
             "defaultMode": "auto"
         },
         "features": {
@@ -1986,7 +2106,9 @@
         "priority": 60,
         "hasFree": true,
         "alias": "cloudflare-ai",
-        "aliases": ["cf"],
+        "aliases": [
+            "cf"
+        ],
         "uiAlias": "cf",
         "display": {
             "name": "Cloudflare",
@@ -2001,7 +2123,9 @@
         },
         "category": "freeTier",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "hasProviderSpecificData": true,
         "transport": {
             "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1/chat/completions",
@@ -2088,41 +2212,57 @@
             {
                 "id": "@cf/black-forest-labs/flux-2-klein-9b",
                 "name": "FLUX.2 Klein 9B",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "@cf/black-forest-labs/flux-2-klein-4b",
                 "name": "FLUX.2 Klein 4B",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "@cf/black-forest-labs/flux-2-dev",
                 "name": "FLUX.2 Dev",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "@cf/leonardo/lucid-origin",
                 "name": "Lucid Origin",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "@cf/leonardo/phoenix-1.0",
                 "name": "Phoenix 1.0",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "@cf/black-forest-labs/flux-1-schnell",
                 "name": "FLUX.1 Schnell",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["llm", "image", "systemone"],
+        "serviceKinds": [
+            "llm",
+            "image",
+            "systemone"
+        ],
         "systemoneConfig": {
             "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run/{model}",
             "authType": "apikey",
@@ -2148,7 +2288,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://copilot.tencent.com/v2/chat/completions",
@@ -2181,7 +2324,9 @@
                 "combined": true,
                 "header": "Authorization",
                 "scheme": "bearer",
-                "hooks": ["codebuddyHeaders"]
+                "hooks": [
+                    "codebuddyHeaders"
+                ]
             },
             "usage": {
                 "url": "https://copilot.tencent.com/v2/billing/meter/get-user-resource"
@@ -2263,7 +2408,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://www.codebuddy.ai/v2/chat/completions",
@@ -2404,7 +2552,13 @@
         },
         "category": "oauth",
         "thinkingConfig": {
-            "options": ["auto", "none", "low", "medium", "high"],
+            "options": [
+                "auto",
+                "none",
+                "low",
+                "medium",
+                "high"
+            ],
             "defaultMode": "auto"
         },
         "transport": {
@@ -2428,143 +2582,300 @@
                 "id": "gpt-6-luna",
                 "name": "GPT-6-Luna",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ]
             },
             {
                 "id": "gpt-6-luna[1m]",
                 "name": "GPT-6-Luna (extended context)",
                 "upstreamModelId": "gpt-6-luna",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ]
             },
             {
                 "id": "gpt-5.6-terra",
                 "name": "GPT-5.6-Terra",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max", "ultra"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    "ultra"
+                ]
             },
             {
                 "id": "gpt-5.6-terra[1m]",
                 "name": "GPT-5.6-Terra (extended context)",
                 "upstreamModelId": "gpt-5.6-terra",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max", "ultra"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    "ultra"
+                ]
             },
             {
                 "id": "gpt-5.6-terra-review",
                 "name": "GPT-5.6-Terra Review",
                 "upstreamModelId": "gpt-5.6-terra",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    "ultra"
+                ],
                 "quotaFamily": "review"
             },
             {
                 "id": "gpt-5.6-luna",
                 "name": "GPT-5.6-Luna",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ]
             },
             {
                 "id": "gpt-5.6-luna[1m]",
                 "name": "GPT-5.6-Luna (extended context)",
                 "upstreamModelId": "gpt-5.6-luna",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ]
             },
             {
                 "id": "gpt-5.6-luna-review",
                 "name": "GPT-5.6-Luna Review",
                 "upstreamModelId": "gpt-5.6-luna",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"],
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ],
                 "quotaFamily": "review"
             },
             {
                 "id": "gpt-reserve",
                 "name": "GPT-Reserve",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ]
             },
             {
                 "id": "gpt-reserve[1m]",
                 "name": "GPT-Reserve (extended context)",
                 "upstreamModelId": "gpt-reserve",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"]
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ]
             },
             {
                 "id": "codex-auto-review",
                 "name": "Codex Auto Review",
                 "upstreamModelId": "codex-auto-review",
                 "responsesLite": true,
-                "thinkingLevels": ["low", "medium", "high", "xhigh", "max"],
+                "thinkingLevels": [
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                ],
                 "quotaFamily": "review"
             },
             {
                 "id": "gpt-image-2.5",
                 "name": "GPT Image 2.5",
-                "capabilities": ["text2img", "edit", "multiImage"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit",
+                    "multiImage"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.5-flare",
                 "name": "GPT Image 2.5 Flare",
-                "capabilities": ["text2img", "edit", "multiImage"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit",
+                    "multiImage"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.5-sunburst",
                 "name": "GPT Image 2.5 Sunburst",
-                "capabilities": ["text2img", "edit", "multiImage"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit",
+                    "multiImage"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.6-flare",
                 "name": "GPT Image 2.6 Flare",
-                "capabilities": ["text2img", "edit", "multiImage"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit",
+                    "multiImage"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.6-sunburst",
                 "name": "GPT Image 2.6 Sunburst",
-                "capabilities": ["text2img", "edit", "multiImage"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit",
+                    "multiImage"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2",
                 "name": "GPT Image 2",
-                "capabilities": ["text2img", "edit", "multiImage"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit",
+                    "multiImage"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-1.5",
                 "name": "GPT Image 1.5",
-                "capabilities": ["text2img", "edit", "multiImage"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit",
+                    "multiImage"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-6-sol-image",
                 "name": "GPT 6.0 Sol Image",
-                "capabilities": ["text2img", "edit"],
-                "params": ["size", "quality", "background", "image_detail", "output_format"],
+                "capabilities": [
+                    "text2img",
+                    "edit"
+                ],
+                "params": [
+                    "size",
+                    "quality",
+                    "background",
+                    "image_detail",
+                    "output_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "transcribe",
                 "name": "Whisper Transcription",
                 "kind": "stt",
-                "params": ["response_format"],
-                "responseFormats": ["json", "text"]
+                "params": [
+                    "response_format"
+                ],
+                "responseFormats": [
+                    "json",
+                    "text"
+                ]
             }
         ],
-        "serviceKinds": ["llm", "image", "stt"],
+        "serviceKinds": [
+            "llm",
+            "image",
+            "stt"
+        ],
         "imageConfig": {
             "baseUrl": "https://chatgpt.com/backend-api/codex/images/generations"
         },
@@ -2649,17 +2960,25 @@
             {
                 "id": "flux-dev",
                 "name": "FLUX Dev",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "sdxl",
                 "name": "SDXL",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "http://localhost:8188"
         }
@@ -2668,7 +2987,9 @@
         "id": "commandcode",
         "priority": 100,
         "alias": "commandcode",
-        "aliases": ["cmc"],
+        "aliases": [
+            "cmc"
+        ],
         "uiAlias": "cmc",
         "display": {
             "name": "Command Code",
@@ -2817,7 +3138,9 @@
         },
         "category": "freeTier",
         "authType": "none",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "noAuth": true,
         "ttsConfig": {
             "baseUrl": "http://localhost:5002/api/tts",
@@ -2945,7 +3268,9 @@
         "id": "dahl",
         "priority": 120,
         "alias": "dahl",
-        "aliases": ["dahl-inference"],
+        "aliases": [
+            "dahl-inference"
+        ],
         "uiAlias": "dahl",
         "display": {
             "name": "Dahl Inference",
@@ -2988,7 +3313,9 @@
         "id": "deepgram",
         "priority": 20,
         "alias": "deepgram",
-        "aliases": ["dg"],
+        "aliases": [
+            "dg"
+        ],
         "uiAlias": "dg",
         "display": {
             "name": "Deepgram",
@@ -3010,19 +3337,25 @@
             {
                 "id": "nova-3",
                 "name": "Nova 3",
-                "params": ["language"],
+                "params": [
+                    "language"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "nova-2",
                 "name": "Nova 2",
-                "params": ["language"],
+                "params": [
+                    "language"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "whisper-large",
                 "name": "Whisper Large",
-                "params": ["language"],
+                "params": [
+                    "language"
+                ],
                 "kind": "stt"
             },
             {
@@ -3031,7 +3364,9 @@
                 "kind": "stt"
             }
         ],
-        "serviceKinds": ["stt"],
+        "serviceKinds": [
+            "stt"
+        ],
         "sttConfig": {
             "baseUrl": "https://api.deepgram.com/v1/listen",
             "authType": "apikey",
@@ -3043,7 +3378,10 @@
         "id": "deepai-code",
         "priority": 118,
         "alias": "deepai-code",
-        "aliases": ["deepai", "dai"],
+        "aliases": [
+            "deepai",
+            "dai"
+        ],
         "uiAlias": "deepai-code",
         "display": {
             "name": "DeepAI Code",
@@ -3069,7 +3407,9 @@
                 "combined": true,
                 "header": "Api-Key",
                 "scheme": "raw",
-                "hooks": ["deepaiCodeHeaders"]
+                "hooks": [
+                    "deepaiCodeHeaders"
+                ]
             },
             "quirks": {
                 "reasoningAliasFields": true,
@@ -3097,7 +3437,9 @@
                     "combined": true,
                     "header": "Api-Key",
                     "scheme": "raw",
-                    "hooks": ["deepaiCodeHeaders"]
+                    "hooks": [
+                        "deepaiCodeHeaders"
+                    ]
                 }
             },
             {
@@ -3110,86 +3452,108 @@
                     "combined": true,
                     "header": "Api-Key",
                     "scheme": "raw",
-                    "hooks": ["deepaiCodeHeaders"]
+                    "hooks": [
+                        "deepaiCodeHeaders"
+                    ]
                 }
             }
         ],
         "models": [
+            {
+                "id": "nemotron-3.5-lightning-free",
+                "name": "Nemotron 3.5 Lightning Free"
+            },
+            {
+                "id": "beam-contributor",
+                "name": "Beam Contributor"
+            },
+            {
+                "id": "flint-v1.1",
+                "name": "Flint v1.1"
+            },
             {
                 "id": "glm-5.3-flash",
                 "name": "GLM 5.3 Flash"
             },
             {
                 "id": "deepseek-v4.1-flash",
-                "name": "DeepSeek V4.1 Flash"
-            },
-            {
-                "id": "deepseek-v4.1-flash-fast",
-                "name": "DeepSeek V4.1 Flash Fast"
-            },
-            {
-                "id": "deepseek-v4.1-flash-1214",
                 "name": "DeepSeek V4.1 Flash 1214"
             },
             {
-                "id": "mimo-2.6-flash",
-                "name": "MiMo 2.6 Flash"
-            },
-            {
-                "id": "mimo-2.6-pro",
-                "name": "MiMo 2.6 Pro"
-            },
-            {
-                "id": "qwen-3.8-flash",
-                "name": "Qwen 3.8 Flash"
+                "id": "qwen-4-35b-a3b",
+                "name": "Qwen 4 35B A3B"
             },
             {
                 "id": "minimax-m3.1-flash",
                 "name": "MiniMax M3.1 Flash"
             },
             {
-                "id": "minimax-m4",
-                "name": "MiniMax M4"
-            },
-            {
                 "id": "muse-ember",
-                "name": "Muse Ember"
+                "name": "Muse Ember 1.1"
             },
             {
                 "id": "gpt-6-luna",
                 "name": "GPT-6 Luna"
             },
             {
-                "id": "solar-mini-4",
-                "name": "Solar Mini 4"
+                "id": "claude-haiku-5-5",
+                "name": "Claude Haiku 5.5"
             },
             {
-                "id": "glyph-cluster",
-                "name": "Glyph Cluster"
+                "id": "mimo-2.6-flash",
+                "name": "MiMo 2.6 Flash"
+            },
+            {
+                "id": "inkling-2-mini",
+                "name": "Inkling 2 Mini"
+            },
+            {
+                "id": "mistral-5-nano",
+                "name": "Mistral 5 Nano"
+            },
+            {
+                "id": "hy4-flash",
+                "name": "Tencent HY4 Flash"
+            },
+            {
+                "id": "subq-savant-1.5",
+                "name": "SubQ Savant 1.5"
+            },
+            {
+                "id": "ling-3.0-flash",
+                "name": "Ling 3.0 Flash"
             },
             {
                 "id": "deepai-cyber",
                 "name": "DeepAI Cyber"
             },
             {
-                "id": "ergo-1.0",
-                "name": "Ergo 1.0"
-            },
-            {
-                "id": "step-5",
-                "name": "Step 5"
+                "id": "mimo-2.6-pro",
+                "name": "MiMo 2.6 Pro"
             },
             {
                 "id": "minimax-m3",
                 "name": "MiniMax M3"
             },
             {
-                "id": "glm-5.3",
-                "name": "GLM 5.3"
+                "id": "deepseek-v4.1-flash-fast",
+                "name": "DeepSeek V4.1 Flash 1214 Ultrafast"
             },
             {
-                "id": "glm-5.4",
-                "name": "GLM 5.4"
+                "id": "ergo-1.0",
+                "name": "Ergo 1.0"
+            },
+            {
+                "id": "gpt-6.2-sol",
+                "name": "GPT-6.2 Sol"
+            },
+            {
+                "id": "gemini-4-neon",
+                "name": "Gemini 4 Neon"
+            },
+            {
+                "id": "glm-5.3",
+                "name": "GLM 5.3"
             },
             {
                 "id": "kimi-k3",
@@ -3200,8 +3564,16 @@
                 "name": "Kimi K3.1 Pro"
             },
             {
-                "id": "gpt-6.1-terra",
-                "name": "GPT-6.1 Terra"
+                "id": "minimax-m4",
+                "name": "MiniMax M4"
+            },
+            {
+                "id": "step-5",
+                "name": "Step 5"
+            },
+            {
+                "id": "glm-5.4",
+                "name": "GLM 5.4"
             },
             {
                 "id": "muse-spark-1.3",
@@ -3212,28 +3584,16 @@
                 "name": "Gemini 4 Hydrogen"
             },
             {
-                "id": "gpt-6.1-sol",
-                "name": "GPT-6.1 Sol"
-            },
-            {
-                "id": "gemini-4-argon",
-                "name": "Gemini 4 Argon"
-            },
-            {
                 "id": "gemini-4-carbon",
                 "name": "Gemini 4 Carbon"
             },
             {
-                "id": "claude-haiku-5-5",
-                "name": "Claude Haiku 5.5"
-            },
-            {
                 "id": "claude-sonnet-5-5",
-                "name": "Claude Sonnet 5.5"
+                "name": "Claude Sonnet 5.6"
             },
             {
                 "id": "claude-opus-5-5",
-                "name": "Claude Opus 5.5"
+                "name": "Claude Opus 5.6"
             },
             {
                 "id": "muse-wonder",
@@ -3248,10 +3608,12 @@
                 "name": "Claude Fable 5.2"
             },
             {
-                "id": "gpt-6-astra",
-                "name": "GPT-6 Astra",
+                "id": "gpt-6.3-astra",
+                "name": "GPT-6.3 Astra",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             }
         ],
         "features": {
@@ -3263,7 +3625,9 @@
         "id": "deepseek",
         "priority": 110,
         "alias": "deepseek",
-        "aliases": ["ds"],
+        "aliases": [
+            "ds"
+        ],
         "uiAlias": "ds",
         "display": {
             "name": "DeepSeek",
@@ -3283,7 +3647,10 @@
                 "scope": "all"
             },
             "quirks": {
-                "claudeSupportedToolTypes": ["web_search_20250305", "web_search_20260209"]
+                "claudeSupportedToolTypes": [
+                    "web_search_20250305",
+                    "web_search_20260209"
+                ]
             }
         },
         "transports": [
@@ -3356,7 +3723,10 @@
         "id": "deepseek-web",
         "priority": 140,
         "alias": "deepseek-web",
-        "aliases": ["dsw", "deepseek-cookie"],
+        "aliases": [
+            "dsw",
+            "deepseek-cookie"
+        ],
         "uiAlias": "dsw",
         "display": {
             "name": "DeepSeek Web",
@@ -3411,7 +3781,9 @@
     {
         "id": "devin-cli",
         "alias": "dv",
-        "aliases": ["devin"],
+        "aliases": [
+            "devin"
+        ],
         "uiAlias": "dv",
         "hidden": true,
         "display": {
@@ -3428,7 +3800,9 @@
         "category": "free",
         "authType": "none",
         "noAuth": true,
-        "authModes": ["none"],
+        "authModes": [
+            "none"
+        ],
         "transport": {
             "baseUrl": "devin://acp/stdio",
             "format": "openai"
@@ -3611,7 +3985,9 @@
         "id": "dothoosh",
         "priority": 120,
         "alias": "dothoosh",
-        "aliases": ["dh"],
+        "aliases": [
+            "dh"
+        ],
         "uiAlias": "dothoosh",
         "display": {
             "name": "DotHoosh (دات‌هوش)",
@@ -3666,118 +4042,161 @@
                 "name": "Claude Haiku 5.5",
                 "contextLength": 100000,
                 "targetFormat": "claude",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-sonnet-5-5",
                 "name": "Claude Sonnet 5.5",
                 "contextLength": 1000000,
                 "targetFormat": "claude",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-opus-5-5",
                 "name": "Claude Opus 5.5",
                 "contextLength": 1000000,
                 "targetFormat": "claude",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-fable-5-1",
                 "name": "Claude Fable 5.1",
                 "contextLength": 1000000,
                 "targetFormat": "claude",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "gpt-6-luna",
                 "name": "GPT-6 Luna",
                 "contextLength": 272000,
-                "supportedFormats": ["openai", "openai-responses"]
+                "supportedFormats": [
+                    "openai",
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-6.1-sol",
                 "name": "GPT-6.1 Sol",
                 "contextLength": 272000,
-                "supportedFormats": ["openai", "openai-responses"]
+                "supportedFormats": [
+                    "openai",
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-6-astra",
                 "name": "GPT-6 Astra",
                 "contextLength": 272000,
-                "supportedFormats": ["openai", "openai-responses"]
+                "supportedFormats": [
+                    "openai",
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gemini-3.8-flash",
                 "name": "Gemini 3.8 Flash",
                 "contextLength": 200000,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-3.5-flash-lite",
                 "name": "Gemini 3.5 Flash-Lite",
                 "contextLength": 200000,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-4-argon",
                 "name": "Gemini 4 Argon",
                 "contextLength": 1048576,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "deepseek-flash",
                 "name": "DeepSeek V4.1 Flash",
                 "contextLength": 1048576,
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "deepseek-v4-pro",
                 "name": "DeepSeek V4 Pro",
                 "contextLength": 1048576,
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "kimi-k2.7-code",
                 "name": "Kimi K2.7 Code",
                 "contextLength": 262144,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k2.6",
                 "name": "Kimi K2.6",
                 "contextLength": 262144,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k3",
                 "name": "Kimi K3",
                 "contextLength": 1048576,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.3",
                 "name": "GLM-5.3",
                 "contextLength": 1000000,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.3-flash",
                 "name": "GLM-5.3-Flash",
                 "contextLength": 1000000,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.3-flashx",
                 "name": "GLM-5.3-FlashX",
                 "contextLength": 1000000,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.2",
                 "name": "GLM-5.2",
                 "contextLength": 1000000,
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             }
         ],
         "passthroughModels": true
@@ -3793,7 +4212,9 @@
         },
         "category": "freeTier",
         "authType": "none",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "mediaPriority": 5,
         "noAuth": true,
         "ttsConfig": {
@@ -3819,7 +4240,10 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["tts", "stt"],
+        "serviceKinds": [
+            "tts",
+            "stt"
+        ],
         "models": [
             {
                 "id": "scribe_v1",
@@ -3900,7 +4324,10 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch", "webFetch"],
+        "serviceKinds": [
+            "webSearch",
+            "webFetch"
+        ],
         "searchConfig": {
             "baseUrl": "https://api.exa.ai/search",
             "method": "POST",
@@ -3908,7 +4335,10 @@
             "authHeader": "x-api-key",
             "costPerQuery": 0.007,
             "freeMonthlyQuota": 1000,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 100,
             "timeoutMs": 10000,
@@ -3921,7 +4351,10 @@
             "authHeader": "x-api-key",
             "costPerQuery": 0.001,
             "freeMonthlyQuota": 1000,
-            "formats": ["text", "markdown"],
+            "formats": [
+                "text",
+                "markdown"
+            ],
             "maxCharacters": 100000,
             "timeoutMs": 15000
         }
@@ -3931,7 +4364,9 @@
         "priority": 90,
         "hasFree": true,
         "alias": "fal-ai",
-        "aliases": ["fal"],
+        "aliases": [
+            "fal"
+        ],
         "uiAlias": "fal",
         "display": {
             "name": "Fal.ai",
@@ -3950,47 +4385,72 @@
             {
                 "id": "fal-ai/flux/schnell",
                 "name": "FLUX Schnell",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "fal-ai/flux/dev",
                 "name": "FLUX Dev",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "fal-ai/flux-pro/v1.1",
                 "name": "FLUX Pro v1.1",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "fal-ai/flux-pro/v1.1-ultra",
                 "name": "FLUX Pro v1.1 Ultra",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "fal-ai/recraft-v3",
                 "name": "Recraft V3",
-                "params": ["n", "size", "style"],
+                "params": [
+                    "n",
+                    "size",
+                    "style"
+                ],
                 "kind": "image"
             },
             {
                 "id": "fal-ai/ideogram/v2",
                 "name": "Ideogram V2",
-                "params": ["n", "size", "style"],
+                "params": [
+                    "n",
+                    "size",
+                    "style"
+                ],
                 "kind": "image"
             },
             {
                 "id": "fal-ai/stable-diffusion-v35-large",
                 "name": "SD 3.5 Large",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "https://queue.fal.run"
         }
@@ -3999,7 +4459,9 @@
         "id": "featherless",
         "priority": 65,
         "alias": "featherless",
-        "aliases": ["fl"],
+        "aliases": [
+            "fl"
+        ],
         "uiAlias": "fl",
         "display": {
             "name": "Featherless",
@@ -4063,7 +4525,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webFetch"],
+        "serviceKinds": [
+            "webFetch"
+        ],
         "fetchConfig": {
             "baseUrl": "https://api.firecrawl.dev/v1/scrape",
             "method": "POST",
@@ -4071,7 +4535,11 @@
             "authHeader": "bearer",
             "costPerQuery": 0.002,
             "freeMonthlyQuota": 500,
-            "formats": ["markdown", "html", "text"],
+            "formats": [
+                "markdown",
+                "html",
+                "text"
+            ],
             "maxCharacters": 200000,
             "timeoutMs": 30000
         }
@@ -4115,7 +4583,10 @@
                 "kind": "embedding"
             }
         ],
-        "serviceKinds": ["llm", "embedding"],
+        "serviceKinds": [
+            "llm",
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.fireworks.ai/inference/v1/embeddings"
         }
@@ -4135,7 +4606,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "https://api.fish.audio/v1/tts",
             "authType": "apikey",
@@ -4178,7 +4651,9 @@
         },
         "category": "freeTier",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "mediaPriority": 1,
         "transport": {
             "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models",
@@ -4290,31 +4765,49 @@
             {
                 "id": "gemini-2.5-pro",
                 "name": "Gemini 2.5 Pro (Best)",
-                "params": ["language", "prompt"],
+                "params": [
+                    "language",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "gemini-2.5-flash",
                 "name": "Gemini 2.5 Flash",
-                "params": ["language", "prompt"],
+                "params": [
+                    "language",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "gemini-2.5-flash-lite",
                 "name": "Gemini 2.5 Flash Lite (Cheapest)",
-                "params": ["language", "prompt"],
+                "params": [
+                    "language",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "gemini-2.0-flash",
                 "name": "Gemini 2.0 Flash",
-                "params": ["language", "prompt"],
+                "params": [
+                    "language",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "gemini-2.5-flash-native-audio-preview-09-17",
                 "name": "Gemini Live Transcription (Realtime)",
-                "params": ["language", "prompt", "system_instruction", "setup_timeout_ms", "turn_timeout_ms"],
+                "params": [
+                    "language",
+                    "prompt",
+                    "system_instruction",
+                    "setup_timeout_ms",
+                    "turn_timeout_ms"
+                ],
                 "kind": "stt",
                 "transport": "gemini-live"
             },
@@ -4345,7 +4838,16 @@
                 "kind": "systemone"
             }
         ],
-        "serviceKinds": ["llm", "embedding", "image", "imageToText", "webSearch", "tts", "stt", "systemone"],
+        "serviceKinds": [
+            "llm",
+            "embedding",
+            "image",
+            "imageToText",
+            "webSearch",
+            "tts",
+            "stt",
+            "systemone"
+        ],
         "ttsConfig": {
             "baseUrl": "https://generativelanguage.googleapis.com/v1beta/models",
             "authType": "apikey",
@@ -4384,7 +4886,10 @@
         "id": "gemini-web",
         "priority": 141,
         "alias": "gemini-web",
-        "aliases": ["gweb", "gemini-cookie"],
+        "aliases": [
+            "gweb",
+            "gemini-cookie"
+        ],
         "uiAlias": "gweb",
         "display": {
             "name": "Gemini Web",
@@ -4619,7 +5124,10 @@
                 "kind": "embedding"
             }
         ],
-        "serviceKinds": ["llm", "embedding"],
+        "serviceKinds": [
+            "llm",
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.githubcopilot.com/embeddings",
             "authType": "apikey",
@@ -4690,7 +5198,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "oauth": {
             "providerId": "zai",
@@ -4776,14 +5287,19 @@
                 "name": "GLM 4.6V (Vision)"
             }
         ],
-        "serviceKinds": ["llm", "webSearch"],
+        "serviceKinds": [
+            "llm",
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://api.z.ai/api/mcp/web_search_prime/mcp",
             "method": "POST",
             "authType": "apikey",
             "authHeader": "bearer",
             "costPerQuery": 0,
-            "searchTypes": ["web"],
+            "searchTypes": [
+                "web"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 50,
             "timeoutMs": 10000,
@@ -4878,7 +5394,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://www.googleapis.com/customsearch/v1",
             "method": "GET",
@@ -4886,7 +5404,10 @@
             "authHeader": "key",
             "costPerQuery": 0.005,
             "freeMonthlyQuota": 3000,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 10,
             "timeoutMs": 10000,
@@ -4904,7 +5425,9 @@
         },
         "category": "freeTier",
         "authType": "none",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "mediaPriority": 5,
         "noAuth": true,
         "ttsConfig": {
@@ -4919,7 +5442,10 @@
         "id": "grok-cli",
         "priority": 275,
         "alias": "gcli",
-        "aliases": ["grok-build", "gb"],
+        "aliases": [
+            "grok-build",
+            "gb"
+        ],
         "uiAlias": "gcli",
         "display": {
             "name": "Grok CLI (Grok Build)",
@@ -4933,10 +5459,17 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth"],
+        "authModes": [
+            "oauth"
+        ],
         "hasOAuth": true,
         "thinkingConfig": {
-            "options": ["low", "medium", "high", "xhigh"],
+            "options": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+            ],
             "defaultMode": "high"
         },
         "transport": {
@@ -5060,23 +5593,42 @@
             {
                 "id": "whisper-large-v3",
                 "name": "Whisper Large v3",
-                "params": ["language", "response_format", "temperature", "prompt"],
+                "params": [
+                    "language",
+                    "response_format",
+                    "temperature",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "whisper-large-v3-turbo",
                 "name": "Whisper Large v3 Turbo",
-                "params": ["language", "response_format", "temperature", "prompt"],
+                "params": [
+                    "language",
+                    "response_format",
+                    "temperature",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "distil-whisper-large-v3-en",
                 "name": "Distil Whisper Large v3 EN",
-                "params": ["language", "response_format", "temperature", "prompt"],
+                "params": [
+                    "language",
+                    "response_format",
+                    "temperature",
+                    "prompt"
+                ],
                 "kind": "stt"
             }
         ],
-        "serviceKinds": ["llm", "imageToText", "stt"],
+        "serviceKinds": [
+            "llm",
+            "imageToText",
+            "stt"
+        ],
         "sttConfig": {
             "baseUrl": "https://api.groq.com/openai/v1/audio/transcriptions",
             "authType": "apikey",
@@ -5093,7 +5645,9 @@
         "priority": 70,
         "hasFree": true,
         "alias": "huggingface",
-        "aliases": ["hf"],
+        "aliases": [
+            "hf"
+        ],
         "uiAlias": "hf",
         "display": {
             "name": "HuggingFace",
@@ -5108,7 +5662,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "hiddenKinds": ["tts"],
+        "hiddenKinds": [
+            "tts"
+        ],
         "transport": null,
         "models": [
             {
@@ -5134,42 +5690,54 @@
                 "name": "FLUX.1 Kontext",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "black-forest-labs/FLUX.2-dev",
                 "name": "FLUX.2 Dev",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "black-forest-labs/FLUX.2-klein-9B",
                 "name": "FLUX.2 Klein 9B",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "black-forest-labs/FLUX.2-klein-4B",
                 "name": "FLUX.2 Klein 4B",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "black-forest-labs/FLUX.2-klein-base-9B",
                 "name": "FLUX.2 Klein Base 9B",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "black-forest-labs/FLUX.2-klein-base-4B",
                 "name": "FLUX.2 Klein Base 4B",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "stabilityai/stable-diffusion-xl-base-1.0",
@@ -5206,21 +5774,27 @@
                 "name": "Qwen Image Edit",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "Qwen/Qwen-Image-Edit-2509",
                 "name": "Qwen Image Edit 2509",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "Qwen/Qwen-Image-Edit-2511",
                 "name": "Qwen Image Edit 2511",
                 "params": [],
                 "kind": "image",
-                "capabilities": ["edit"]
+                "capabilities": [
+                    "edit"
+                ]
             },
             {
                 "id": "ideogram-ai/ideogram-4-fp8",
@@ -5271,7 +5845,10 @@
                 "kind": "stt"
             }
         ],
-        "serviceKinds": ["image", "stt"],
+        "serviceKinds": [
+            "image",
+            "stt"
+        ],
         "imageConfig": {
             "baseUrl": "https://router.huggingface.co",
             "modelMap": {
@@ -5338,7 +5915,9 @@
         "id": "hyperbolic",
         "priority": 160,
         "alias": "hyperbolic",
-        "aliases": ["hyp"],
+        "aliases": [
+            "hyp"
+        ],
         "uiAlias": "hyp",
         "display": {
             "name": "Hyperbolic",
@@ -5504,7 +6083,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "https://api.inworld.ai/tts/v1/voice",
             "authType": "apikey",
@@ -5538,7 +6119,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["embedding"],
+        "serviceKinds": [
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.jina.ai/v1/embeddings",
             "authType": "apikey",
@@ -5577,7 +6160,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webFetch"],
+        "serviceKinds": [
+            "webFetch"
+        ],
         "fetchConfig": {
             "baseUrl": "https://r.jina.ai",
             "method": "GET",
@@ -5585,7 +6170,11 @@
             "authHeader": "bearer",
             "costPerQuery": 0,
             "freeMonthlyQuota": 1000000,
-            "formats": ["markdown", "text", "html"],
+            "formats": [
+                "markdown",
+                "text",
+                "html"
+            ],
             "maxCharacters": 200000,
             "timeoutMs": 30000
         }
@@ -5593,7 +6182,10 @@
     {
         "id": "kilo-gateway",
         "alias": "kgw",
-        "aliases": ["kilo-gateway", "kilogateway"],
+        "aliases": [
+            "kilo-gateway",
+            "kilogateway"
+        ],
         "uiAlias": "kgw",
         "category": "freeTier",
         "display": {
@@ -5607,7 +6199,9 @@
             }
         },
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.kilo.ai/api/gateway/chat/completions",
             "validateUrl": "https://api.kilo.ai/api/gateway/models"
@@ -5668,7 +6262,9 @@
                 "combined": true,
                 "header": "Authorization",
                 "scheme": "bearer",
-                "hooks": ["kilocodeOrg"]
+                "hooks": [
+                    "kilocodeOrg"
+                ]
             }
         },
         "models": [
@@ -5732,7 +6328,10 @@
             }
         },
         "category": "freeTier",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://llm.kimchi.dev/openai/v1/chat/completions",
@@ -5780,7 +6379,10 @@
                 "name": "Claude Sonnet 4.6"
             }
         ],
-        "serviceKinds": ["llm", "imageToText"],
+        "serviceKinds": [
+            "llm",
+            "imageToText"
+        ],
         "oauth": {
             "webAppUrl": "https://app.kimchi.dev",
             "validationUrl": "https://api.cast.ai/v1/llm/openai/supported-providers",
@@ -5793,7 +6395,10 @@
         "id": "kimi",
         "priority": 170,
         "alias": "kimi",
-        "aliases": ["kimi-coding", "kmc"],
+        "aliases": [
+            "kimi-coding",
+            "kmc"
+        ],
         "display": {
             "name": "Kimi",
             "icon": "psychology",
@@ -5806,7 +6411,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://api.kimi.com/coding/v1/messages",
@@ -5823,7 +6431,9 @@
                 "combined": true,
                 "header": "x-api-key",
                 "scheme": "raw",
-                "hooks": ["kimiHeaders"]
+                "hooks": [
+                    "kimiHeaders"
+                ]
             }
         },
         "transports": [
@@ -5834,7 +6444,9 @@
                     "combined": true,
                     "header": "Authorization",
                     "scheme": "bearer",
-                    "hooks": ["kimiHeaders"]
+                    "hooks": [
+                        "kimiHeaders"
+                    ]
                 }
             },
             {
@@ -5849,7 +6461,9 @@
                     "combined": true,
                     "header": "x-api-key",
                     "scheme": "raw",
-                    "hooks": ["kimiHeaders"]
+                    "hooks": [
+                        "kimiHeaders"
+                    ]
                 }
             },
             {
@@ -5859,7 +6473,9 @@
                     "combined": true,
                     "header": "Authorization",
                     "scheme": "bearer",
-                    "hooks": ["kimiHeaders"]
+                    "hooks": [
+                        "kimiHeaders"
+                    ]
                 }
             }
         ],
@@ -5913,7 +6529,10 @@
                 "name": "Kimi Latest"
             }
         ],
-        "serviceKinds": ["llm", "webSearch"],
+        "serviceKinds": [
+            "llm",
+            "webSearch"
+        ],
         "searchViaChat": {
             "defaultModel": "kimi-k3",
             "endpoint": "https://api.moonshot.cn/v1/chat/completions",
@@ -5936,7 +6555,10 @@
         "id": "kimi-web",
         "priority": 142,
         "alias": "kimi-web",
-        "aliases": ["kweb", "kimi-cookie"],
+        "aliases": [
+            "kweb",
+            "kimi-cookie"
+        ],
         "uiAlias": "kweb",
         "display": {
             "name": "Kimi Web",
@@ -6056,12 +6678,18 @@
             {
                 "id": "deepseek-3.2",
                 "name": "DeepSeek 3.2",
-                "strip": ["image", "audio"]
+                "strip": [
+                    "image",
+                    "audio"
+                ]
             },
             {
                 "id": "qwen3-coder-next",
                 "name": "Qwen3 Coder Next",
-                "strip": ["image", "audio"]
+                "strip": [
+                    "image",
+                    "audio"
+                ]
             },
             {
                 "id": "glm-5",
@@ -6104,14 +6732,27 @@
             "startUrl": "https://view.awsapps.com/start",
             "clientName": "kiro-oauth-client",
             "clientType": "public",
-            "scopes": ["codewhisperer:completions", "codewhisperer:analysis", "codewhisperer:conversations"],
-            "grantTypes": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
+            "scopes": [
+                "codewhisperer:completions",
+                "codewhisperer:analysis",
+                "codewhisperer:conversations"
+            ],
+            "grantTypes": [
+                "urn:ietf:params:oauth:grant-type:device_code",
+                "refresh_token"
+            ],
             "issuerUrl": "https://identitycenter.amazonaws.com/ssoins-722374e8c3c8e6c6",
             "socialAuthEndpoint": "https://prod.us-east-1.auth.desktop.kiro.dev",
             "socialLoginUrl": "https://prod.us-east-1.auth.desktop.kiro.dev/login",
             "socialTokenUrl": "https://prod.us-east-1.auth.desktop.kiro.dev/oauth/token",
             "socialRefreshUrl": "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken",
-            "authMethods": ["builder-id", "idc", "google", "github", "import"]
+            "authMethods": [
+                "builder-id",
+                "idc",
+                "google",
+                "github",
+                "import"
+            ]
         },
         "features": {
             "usage": true,
@@ -6133,7 +6774,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://api.linkup.so/v1/search",
             "method": "POST",
@@ -6141,7 +6784,9 @@
             "authHeader": "bearer",
             "costPerQuery": 0.005,
             "freeMonthlyQuota": 1000,
-            "searchTypes": ["web"],
+            "searchTypes": [
+                "web"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 50,
             "timeoutMs": 10000,
@@ -6151,7 +6796,9 @@
     {
         "id": "llm7",
         "alias": "llm7",
-        "aliases": ["llm-7"],
+        "aliases": [
+            "llm-7"
+        ],
         "uiAlias": "llm7",
         "display": {
             "name": "LLM7",
@@ -6165,7 +6812,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.llm7.io/v1/chat/completions",
             "validateUrl": "https://api.llm7.io/v1/models"
@@ -6210,7 +6859,9 @@
         },
         "category": "freeTier",
         "authType": "none",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "mediaPriority": 5,
         "noAuth": true,
         "ttsConfig": {
@@ -6309,7 +6960,11 @@
             {
                 "id": "minimax-image-01",
                 "name": "MiniMax Image 01",
-                "params": ["n", "size", "response_format"],
+                "params": [
+                    "n",
+                    "size",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
@@ -6353,7 +7008,13 @@
                 "kind": "tts"
             }
         ],
-        "serviceKinds": ["llm", "image", "imageToText", "webSearch", "tts"],
+        "serviceKinds": [
+            "llm",
+            "image",
+            "imageToText",
+            "webSearch",
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "https://api.minimax.io/v1/t2a_v2",
             "authType": "apikey",
@@ -6499,7 +7160,10 @@
                 "kind": "tts"
             }
         ],
-        "serviceKinds": ["llm", "tts"],
+        "serviceKinds": [
+            "llm",
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "https://api.minimaxi.com/v1/t2a_v2",
             "authType": "apikey",
@@ -6523,7 +7187,9 @@
             "website": "https://agent.minimax.cn"
         },
         "category": "oauth",
-        "authModes": ["oauth"],
+        "authModes": [
+            "oauth"
+        ],
         "hasOAuth": true,
         "features": {
             "usage": true
@@ -6545,7 +7211,9 @@
                 "header": "Authorization",
                 "scheme": "bearer",
                 "anthropicVersion": true,
-                "hooks": ["minimaxHeaders"]
+                "hooks": [
+                    "minimaxHeaders"
+                ]
             }
         },
         "oauth": {
@@ -6587,7 +7255,9 @@
             "website": "https://agent.minimax.io"
         },
         "category": "oauth",
-        "authModes": ["oauth"],
+        "authModes": [
+            "oauth"
+        ],
         "hasOAuth": true,
         "features": {
             "usage": true
@@ -6609,7 +7279,9 @@
                 "header": "Authorization",
                 "scheme": "bearer",
                 "anthropicVersion": true,
-                "hooks": ["minimaxHeaders"]
+                "hooks": [
+                    "minimaxHeaders"
+                ]
             }
         },
         "oauth": {
@@ -6680,7 +7352,11 @@
                 "kind": "embedding"
             }
         ],
-        "serviceKinds": ["llm", "imageToText", "embedding"],
+        "serviceKinds": [
+            "llm",
+            "imageToText",
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.mistral.ai/v1/embeddings",
             "authType": "apikey",
@@ -6690,7 +7366,9 @@
     {
         "id": "morph",
         "alias": "morph",
-        "aliases": ["morphllm"],
+        "aliases": [
+            "morphllm"
+        ],
         "uiAlias": "morph",
         "display": {
             "name": "Morph",
@@ -6704,7 +7382,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.morphllm.com/v1/chat/completions",
             "validateUrl": "https://api.morphllm.com/v1/models"
@@ -6744,7 +7424,12 @@
         "id": "muse",
         "priority": 120,
         "alias": "muse",
-        "aliases": ["muse-ai", "meta-model-api", "muse-code", "muse-subscription"],
+        "aliases": [
+            "muse-ai",
+            "meta-model-api",
+            "muse-code",
+            "muse-subscription"
+        ],
         "uiAlias": "muse",
         "display": {
             "name": "Muse (Meta Model API)",
@@ -6759,7 +7444,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://api.meta.ai/v1/chat/completions",
@@ -6769,7 +7457,9 @@
                 "combined": true,
                 "header": "Authorization",
                 "scheme": "bearer",
-                "hooks": ["museHeaders"]
+                "hooks": [
+                    "museHeaders"
+                ]
             }
         },
         "transports": [
@@ -6780,7 +7470,9 @@
                     "combined": true,
                     "header": "Authorization",
                     "scheme": "bearer",
-                    "hooks": ["museHeaders"]
+                    "hooks": [
+                        "museHeaders"
+                    ]
                 }
             },
             {
@@ -6790,7 +7482,9 @@
                     "combined": true,
                     "header": "Authorization",
                     "scheme": "bearer",
-                    "hooks": ["museHeaders"]
+                    "hooks": [
+                        "museHeaders"
+                    ]
                 }
             }
         ],
@@ -6799,31 +7493,41 @@
                 "id": "muse-spark-1.3",
                 "name": "Muse Spark 1.3",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.2",
                 "name": "Muse Spark 1.2",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.1",
                 "name": "Muse Spark 1.1",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.3-contributor",
                 "name": "Muse Spark 1.3 Contributor",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.2-contributor",
                 "name": "Muse Spark 1.2 Contributor",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             }
         ],
         "passthroughModels": true,
@@ -6837,7 +7541,9 @@
         "id": "muse-web",
         "priority": 220,
         "alias": "muse-web",
-        "aliases": ["mu"],
+        "aliases": [
+            "mu"
+        ],
         "uiAlias": "muse-web",
         "display": {
             "name": "Muse Web",
@@ -6848,7 +7554,10 @@
         },
         "category": "webCookie",
         "authType": "cookie",
-        "serviceKinds": ["image", "video"],
+        "serviceKinds": [
+            "image",
+            "video"
+        ],
         "videoConfig": {
             "executorDriven": true
         },
@@ -6866,13 +7575,20 @@
             {
                 "id": "muse-image",
                 "name": "Muse Image",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "muse-video",
                 "name": "Muse Video",
-                "params": ["size", "seconds", "image"],
+                "params": [
+                    "size",
+                    "seconds",
+                    "image"
+                ],
                 "kind": "video"
             }
         ]
@@ -6882,7 +7598,9 @@
         "priority": 80,
         "hasFree": true,
         "alias": "nanobanana",
-        "aliases": ["nb"],
+        "aliases": [
+            "nb"
+        ],
         "uiAlias": "nb",
         "display": {
             "name": "NanoBanana API",
@@ -6904,17 +7622,25 @@
             {
                 "id": "nanobanana-flash",
                 "name": "NanoBanana Flash",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "nanobanana-pro",
                 "name": "NanoBanana Pro",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "https://api.nanobananaapi.ai/api/v1/nanobanana/generate",
             "pollUrl": "https://api.nanobananaapi.ai/api/v1/nanobanana/record-info"
@@ -6951,7 +7677,10 @@
                 "kind": "embedding"
             }
         ],
-        "serviceKinds": ["llm", "embedding"],
+        "serviceKinds": [
+            "llm",
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.tokenfactory.nebius.com/v1/embeddings"
         }
@@ -6961,7 +7690,11 @@
         "priority": 65,
         "hasFree": true,
         "alias": "nous",
-        "aliases": ["nous-portal", "nous-research", "ns"],
+        "aliases": [
+            "nous-portal",
+            "nous-research",
+            "ns"
+        ],
         "uiAlias": "nous",
         "display": {
             "name": "Nous Research",
@@ -6977,7 +7710,10 @@
         },
         "category": "freeTier",
         "authType": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://inference-api.nousresearch.com/v1/chat/completions",
@@ -7046,7 +7782,10 @@
                 "maxOutputTokens": 131072
             }
         ],
-        "serviceKinds": ["llm", "imageToText"],
+        "serviceKinds": [
+            "llm",
+            "imageToText"
+        ],
         "modelsFetcher": {
             "url": "https://inference-api.nousresearch.com/v1/models",
             "type": "nous-free"
@@ -7071,7 +7810,9 @@
         },
         "category": "freeTier",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://integrate.api.nvidia.com/v1/chat/completions",
             "validateUrl": "https://integrate.api.nvidia.com/v1/models",
@@ -7197,7 +7938,9 @@
             {
                 "id": "nvidia/parakeet-ctc-1.1b-asr",
                 "name": "Parakeet CTC 1.1B",
-                "params": ["language"],
+                "params": [
+                    "language"
+                ],
                 "kind": "stt"
             },
             {
@@ -7211,7 +7954,11 @@
                 "kind": "tts"
             }
         ],
-        "serviceKinds": ["llm", "tts", "embedding"],
+        "serviceKinds": [
+            "llm",
+            "tts",
+            "embedding"
+        ],
         "ttsConfig": {
             "baseUrl": "https://integrate.api.nvidia.com/v1/audio/speech",
             "authType": "apikey",
@@ -7242,7 +7989,9 @@
         },
         "category": "freeTier",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://ollama.com/api/chat",
             "validateUrl": "https://ollama.com/api/tags",
@@ -7297,7 +8046,11 @@
                 "kind": "systemone"
             }
         ],
-        "serviceKinds": ["llm", "webFetch", "systemone"],
+        "serviceKinds": [
+            "llm",
+            "webFetch",
+            "systemone"
+        ],
         "systemoneConfig": {
             "baseUrl": "https://ollama.com/v1/systemone",
             "authType": "apikey",
@@ -7308,7 +8061,9 @@
             "method": "POST",
             "authType": "apikey",
             "authHeader": "bearer",
-            "formats": ["markdown"],
+            "formats": [
+                "markdown"
+            ],
             "maxCharacters": 200000,
             "timeoutMs": 30000
         },
@@ -7349,91 +8104,136 @@
                 "id": "phonon:latest",
                 "name": "Phonon (Latest)",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon",
                 "name": "Phonon",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:multilingual",
                 "name": "Phonon Multilingual",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:40m-multilingual",
                 "name": "Phonon 40M Multilingual",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:en",
                 "name": "Phonon English",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:31m-en",
                 "name": "Phonon 31M English",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:40m-en",
                 "name": "Phonon 40M English",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:de",
                 "name": "Phonon German",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:40m-de",
                 "name": "Phonon 40M German",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:es",
                 "name": "Phonon Spanish",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:40m-es",
                 "name": "Phonon 40M Spanish",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:fr",
                 "name": "Phonon French",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:40m-fr",
                 "name": "Phonon 40M French",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:pt",
                 "name": "Phonon Portuguese",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "phonon:40m-pt",
                 "name": "Phonon 40M Portuguese",
                 "kind": "tts",
-                "params": ["voice", "response_format"]
+                "params": [
+                    "voice",
+                    "response_format"
+                ]
             },
             {
                 "id": "nomic-embed-text",
@@ -7502,7 +8302,12 @@
                 "dimensions": 768
             }
         ],
-        "serviceKinds": ["llm", "systemone", "tts", "embedding"],
+        "serviceKinds": [
+            "llm",
+            "systemone",
+            "tts",
+            "embedding"
+        ],
         "systemoneConfig": {
             "baseUrl": "http://localhost:11434/v1/systemone",
             "path": "/v1/systemone"
@@ -7535,8 +8340,12 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
-        "serviceKinds": ["webSearch"],
+        "authModes": [
+            "apikey"
+        ],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "credentialFallback": "ollama",
         "searchConfig": {
             "baseUrl": "https://ollama.com/api/web_search",
@@ -7545,7 +8354,9 @@
             "authHeader": "bearer",
             "costPerQuery": 0,
             "freeMonthlyQuota": 1000,
-            "searchTypes": ["web"],
+            "searchTypes": [
+                "web"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 10,
             "timeoutMs": 10000,
@@ -7568,7 +8379,13 @@
         },
         "category": "apikey",
         "thinkingConfig": {
-            "options": ["auto", "none", "low", "medium", "high"],
+            "options": [
+                "auto",
+                "none",
+                "low",
+                "medium",
+                "high"
+            ],
             "defaultMode": "auto"
         },
         "transport": {
@@ -7693,59 +8510,111 @@
             {
                 "id": "whisper-1",
                 "name": "Whisper 1",
-                "params": ["language", "response_format", "temperature", "prompt"],
+                "params": [
+                    "language",
+                    "response_format",
+                    "temperature",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "gpt-4o-transcribe",
                 "name": "GPT-4o Transcribe",
-                "params": ["language", "response_format", "temperature", "prompt"],
+                "params": [
+                    "language",
+                    "response_format",
+                    "temperature",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "gpt-4o-mini-transcribe",
                 "name": "GPT-4o Mini Transcribe",
-                "params": ["language", "response_format", "temperature", "prompt"],
+                "params": [
+                    "language",
+                    "response_format",
+                    "temperature",
+                    "prompt"
+                ],
                 "kind": "stt"
             },
             {
                 "id": "gpt-image-2.5",
                 "name": "GPT Image 2.5",
-                "params": ["n", "size", "quality", "response_format"],
+                "params": [
+                    "n",
+                    "size",
+                    "quality",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.5-flare",
                 "name": "GPT Image 2.5 Flare",
-                "params": ["n", "size", "quality", "response_format"],
+                "params": [
+                    "n",
+                    "size",
+                    "quality",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.5-sunburst",
                 "name": "GPT Image 2.5 Sunburst",
-                "params": ["n", "size", "quality", "response_format"],
+                "params": [
+                    "n",
+                    "size",
+                    "quality",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-1",
                 "name": "GPT Image 1",
-                "params": ["n", "size", "quality", "response_format"],
+                "params": [
+                    "n",
+                    "size",
+                    "quality",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "dall-e-3",
                 "name": "DALL-E 3",
-                "params": ["size", "quality", "style", "response_format"],
+                "params": [
+                    "size",
+                    "quality",
+                    "style",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "dall-e-2",
                 "name": "DALL-E 2",
-                "params": ["n", "size", "response_format"],
+                "params": [
+                    "n",
+                    "size",
+                    "response_format"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"],
+        "serviceKinds": [
+            "llm",
+            "embedding",
+            "tts",
+            "stt",
+            "image",
+            "imageToText",
+            "webSearch"
+        ],
         "ttsConfig": {
             "baseUrl": "https://api.openai.com/v1/audio/speech",
             "authType": "apikey",
@@ -7778,7 +8647,9 @@
         "hasFree": true,
         "alias": "oc",
         "uiAlias": "oc",
-        "aliases": ["oc1"],
+        "aliases": [
+            "oc1"
+        ],
         "display": {
             "name": "OpenCode Free",
             "icon": "terminal",
@@ -7887,7 +8758,10 @@
                 "isFree": true
             }
         ],
-        "serviceKinds": ["llm", "systemone"],
+        "serviceKinds": [
+            "llm",
+            "systemone"
+        ],
         "systemoneConfig": {
             "baseUrl": "https://opencode.ai/inference/systemone/v1",
             "headers": {
@@ -7905,7 +8779,9 @@
         "id": "opencode-go",
         "priority": 210,
         "alias": "opencode-go",
-        "aliases": ["ocg"],
+        "aliases": [
+            "ocg"
+        ],
         "uiAlias": "ocg",
         "display": {
             "name": "OpenCode Go",
@@ -7971,230 +8847,336 @@
             {
                 "id": "deepseek-flash",
                 "name": "DeepSeek Flash",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.3-flash",
                 "name": "GLM 5.3 Flash (Vision)",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.3",
                 "name": "GLM 5.3",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.2",
                 "name": "GLM 5.2",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.1",
                 "name": "GLM 5.1",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5",
                 "name": "GLM 5",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k2.7-code",
                 "name": "Kimi K2.7 Code",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k2.6",
                 "name": "Kimi K2.6",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k2.5",
                 "name": "Kimi K2.5",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k3",
                 "name": "Kimi K3",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k3.1-pro",
                 "name": "Kimi K3.1 Pro",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "deepseek-v4-pro",
                 "name": "DeepSeek V4 Pro",
-                "supportedFormats": ["openai", "claude", "openai-responses"]
+                "supportedFormats": [
+                    "openai",
+                    "claude",
+                    "openai-responses"
+                ]
             },
             {
                 "id": "deepseek-v4-flash",
                 "name": "DeepSeek V4 Flash",
-                "supportedFormats": ["openai", "claude", "openai-responses"]
+                "supportedFormats": [
+                    "openai",
+                    "claude",
+                    "openai-responses"
+                ]
             },
             {
                 "id": "deepseek-v4-flash-vision-exp",
                 "name": "DeepSeek V4 Flash Vision (Exp)",
-                "supportedFormats": ["openai", "claude", "openai-responses"]
+                "supportedFormats": [
+                    "openai",
+                    "claude",
+                    "openai-responses"
+                ]
             },
             {
                 "id": "deepseek-v4.1-flash",
                 "name": "DeepSeek V4.1 Flash",
-                "supportedFormats": ["openai", "claude", "openai-responses"]
+                "supportedFormats": [
+                    "openai",
+                    "claude",
+                    "openai-responses"
+                ]
             },
             {
                 "id": "longcat-2.0",
                 "name": "LongCat 2.0",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.6-flash",
                 "name": "MiMo V2.6 Flash",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.6-pro",
                 "name": "MiMo V2.6 Pro",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.5",
                 "name": "MiMo V2.5",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.5-pro",
                 "name": "MiMo V2.5 Pro",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2-pro",
                 "name": "MiMo V2 Pro",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2-omni",
                 "name": "MiMo V2 Omni",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "minimax-m3",
                 "name": "MiniMax M3",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "minimax-m2.7",
                 "name": "MiniMax M2.7",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "minimax-m2.5",
                 "name": "MiniMax M2.5",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "space-bunny-free",
                 "name": "Space Bunny Free",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.8-max",
                 "name": "Qwen 3.8 Max",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.8-flash",
                 "name": "Qwen 3.8 Flash",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.7-max",
                 "name": "Qwen 3.7 Max",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.7-plus",
                 "name": "Qwen 3.7 Plus",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.6-plus",
                 "name": "Qwen 3.6 Plus",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.5-plus",
                 "name": "Qwen 3.5 Plus",
-                "supportedFormats": ["openai", "claude"]
+                "supportedFormats": [
+                    "openai",
+                    "claude"
+                ]
             },
             {
                 "id": "hy4-preview",
                 "name": "Hy4 Preview",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "hy3",
                 "name": "Hy3",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "hy3-preview",
                 "name": "Hy3 Preview",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "omen-alpha",
                 "name": "Omen Alpha",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "grok-4.7",
                 "name": "Grok 4.7",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "grok-4.6",
                 "name": "Grok 4.6",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "grok-4.5",
                 "name": "Grok 4.5",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.6-luna",
                 "name": "GPT 5.6 Luna",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-6-luna",
                 "name": "GPT 6 Luna",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.2-contributor",
                 "name": "Muse Spark 1.2 Contributor",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.3-contributor",
                 "name": "Muse Spark 1.3 Contributor",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "claude-haiku-5-5",
                 "name": "Claude Haiku 5.5",
                 "targetFormat": "claude",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             }
         ],
         "modelsFetcher": {
@@ -8211,7 +9193,9 @@
         "id": "opencode-zen",
         "priority": 205,
         "alias": "ocz",
-        "aliases": ["opencode-zen"],
+        "aliases": [
+            "opencode-zen"
+        ],
         "uiAlias": "ocz",
         "display": {
             "name": "OpenCode Zen",
@@ -8266,438 +9250,602 @@
             {
                 "id": "claude-fable-5",
                 "name": "Claude Fable 5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-opus-5",
                 "name": "Claude Opus 5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-opus-4-8",
                 "name": "Claude Opus 4.8",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-opus-4-7",
                 "name": "Claude Opus 4.7",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-opus-4-6",
                 "name": "Claude Opus 4.6",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-opus-4-5",
                 "name": "Claude Opus 4.5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-sonnet-5",
                 "name": "Claude Sonnet 5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-sonnet-4-6",
                 "name": "Claude Sonnet 4.6",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-sonnet-4-5",
                 "name": "Claude Sonnet 4.5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-haiku-4-5",
                 "name": "Claude Haiku 4.5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "gemini-3.6-flash",
                 "name": "Gemini 3.6 Flash",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-3.8-flash",
                 "name": "Gemini 3.8 Flash",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-3.7-flash",
                 "name": "Gemini 3.7 Flash",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-3.5-flash-lite",
                 "name": "Gemini 3.5 Flash Lite",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-3.5-flash",
                 "name": "Gemini 3.5 Flash",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gpt-6-astra",
                 "name": "GPT 6 Astra",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.6-sol",
                 "name": "GPT 5.6 Sol",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.6-terra",
                 "name": "GPT 5.6 Terra",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.6-luna",
                 "name": "GPT 5.6 Luna",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.5",
                 "name": "GPT 5.5",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.5-pro",
                 "name": "GPT 5.5 Pro",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.4",
                 "name": "GPT 5.4",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.4-pro",
                 "name": "GPT 5.4 Pro",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.4-mini",
                 "name": "GPT 5.4 Mini",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.4-nano",
                 "name": "GPT 5.4 Nano",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.3-codex-spark",
                 "name": "GPT 5.3 Codex Spark",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.3-codex",
                 "name": "GPT 5.3 Codex",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.2",
                 "name": "GPT 5.2",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.2-codex",
                 "name": "GPT 5.2 Codex",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.1",
                 "name": "GPT 5.1",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.1-codex-max",
                 "name": "GPT 5.1 Codex Max",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.1-codex",
                 "name": "GPT 5.1 Codex",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5.1-codex-mini",
                 "name": "GPT 5.1 Codex Mini",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5",
                 "name": "GPT 5",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5-codex",
                 "name": "GPT 5 Codex",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-5-nano",
                 "name": "GPT 5 Nano",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "grok-build-0.1",
                 "name": "Grok Build 0.1",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "grok-4.6",
                 "name": "Grok 4.6",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "grok-4.5",
                 "name": "Grok 4.5",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.3",
                 "name": "Muse Spark 1.3",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-spark-1.2",
                 "name": "Muse Spark 1.2",
                 "targetFormat": "openai-responses",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "qwen3.6-plus",
                 "name": "Qwen 3.6 Plus",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.5-plus",
                 "name": "Qwen 3.5 Plus",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "deepseek-v4-pro",
                 "name": "DeepSeek V4 Pro",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.3-flash",
                 "name": "GLM 5.3 Flash (Vision)",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "glm-5.3",
                 "name": "GLM 5.3",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "minimax-m3",
                 "name": "MiniMax M3",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "minimax-m2.7",
                 "name": "MiniMax M2.7",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "minimax-m2.5",
                 "name": "MiniMax M2.5",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k3",
                 "name": "Kimi K3",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "beam-free",
                 "name": "Beam Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "big-pickle",
                 "name": "Big Pickle",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "claude-fable-5-1",
                 "name": "Claude Fable 5.1",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-fable-5-2",
                 "name": "Claude Fable 5.2",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-haiku-5-5",
                 "name": "Claude Haiku 5.5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-opus-5-5",
                 "name": "Claude Opus 5.5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "claude-sonnet-5-5",
                 "name": "Claude Sonnet 5.5",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "deepseek-v4.1-flash",
                 "name": "DeepSeek V4.1 Flash 1017",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "deepseek-v4.1-flash-free",
                 "name": "DeepSeek V4.1 Flash 1214 Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "flint-40b-free",
                 "name": "Flint 40B Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-4-argon",
                 "name": "Gemini 4 Argon",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-4-carbon",
                 "name": "Gemini 4 Carbon",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-4-hydrogen",
                 "name": "Gemini 4 Hydrogen",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gemini-4-neon",
                 "name": "Gemini 4 Neon",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "gpt-6-luna",
                 "name": "GPT-6 Luna",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-6-sol",
                 "name": "GPT-6 Sol",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-6.1-sol",
                 "name": "GPT-6.1 Sol",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-6.2-astra",
                 "name": "GPT-6.2 Astra",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "gpt-6.2-sol",
                 "name": "GPT-6.2 Sol",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "grok-4.7",
                 "name": "Grok 4.7",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "hy4-flash-free",
                 "name": "Hy4 flash Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "iceman-free",
                 "name": "Iceman Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "kimi-k3.1-pro",
                 "name": "Kimi K3.1 Pro",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mistral-large-4",
                 "name": "Mistral Large 4",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "muse-ember-1.0",
                 "name": "Muse Ember 1.0",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "muse-wonder-1.0",
                 "name": "Muse Wonder",
-                "supportedFormats": ["openai-responses"]
+                "supportedFormats": [
+                    "openai-responses"
+                ]
             },
             {
                 "id": "nemotron-3.5-super-vl-free",
                 "name": "Nemotron 3.5 Super VL Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "qwen3.8-flash",
                 "name": "Qwen3.8 Flash",
-                "supportedFormats": ["claude"]
+                "supportedFormats": [
+                    "claude"
+                ]
             },
             {
                 "id": "qwen3.8-max",
                 "name": "Qwen3.8 Max",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "seaglass-alpha-free",
                 "name": "Seaglass Alpha Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.6-flash-free",
                 "name": "MiMo V2.6 Flash Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "nemotron-3.5-lightning-free",
                 "name": "Nemotron 3.5 Lightning Free",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "jev-1.13",
@@ -8710,7 +9858,10 @@
                 "kind": "systemone"
             }
         ],
-        "serviceKinds": ["llm", "systemone"],
+        "serviceKinds": [
+            "llm",
+            "systemone"
+        ],
         "systemoneConfig": {
             "baseUrl": "https://opencode.ai/zen/v1/systemone",
             "headers": {
@@ -8746,7 +9897,9 @@
         },
         "category": "freeTier",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://openrouter.ai/api/v1/chat/completions",
             "thinkingFormat": "openai",
@@ -8809,43 +9962,71 @@
             {
                 "id": "openai/dall-e-3",
                 "name": "DALL-E 3 (via OpenRouter)",
-                "params": ["size", "quality", "style", "response_format"],
+                "params": [
+                    "size",
+                    "quality",
+                    "style",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "openai/gpt-image-1",
                 "name": "GPT Image 1 (via OpenRouter)",
-                "params": ["n", "size", "quality", "response_format"],
+                "params": [
+                    "n",
+                    "size",
+                    "quality",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "google/imagen-3.0-generate-002",
                 "name": "Imagen 3 (via OpenRouter)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "black-forest-labs/FLUX.1-schnell",
                 "name": "FLUX.1 Schnell (via OpenRouter)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "google/veo-3.1",
                 "name": "Veo 3.1 (via OpenRouter)",
-                "params": ["duration", "aspect_ratio", "resolution"],
+                "params": [
+                    "duration",
+                    "aspect_ratio",
+                    "resolution"
+                ],
                 "kind": "video"
             },
             {
                 "id": "openai/sora-2-pro",
                 "name": "Sora 2 Pro (via OpenRouter)",
-                "params": ["duration", "aspect_ratio", "resolution"],
+                "params": [
+                    "duration",
+                    "aspect_ratio",
+                    "resolution"
+                ],
                 "kind": "video"
             },
             {
                 "id": "bytedance/seedance-2.0",
                 "name": "Seedance 2.0 (via OpenRouter)",
-                "params": ["duration", "aspect_ratio", "resolution"],
+                "params": [
+                    "duration",
+                    "aspect_ratio",
+                    "resolution"
+                ],
                 "kind": "video"
             },
             {
@@ -8854,7 +10035,14 @@
                 "kind": "systemone"
             }
         ],
-        "serviceKinds": ["llm", "embedding", "tts", "imageToText", "video", "systemone"],
+        "serviceKinds": [
+            "llm",
+            "embedding",
+            "tts",
+            "imageToText",
+            "video",
+            "systemone"
+        ],
         "systemoneConfig": {
             "baseUrl": "https://openrouter.ai/api/v1/systemone",
             "headers": {
@@ -8903,7 +10091,9 @@
         "id": "perplexity",
         "priority": 180,
         "alias": "perplexity",
-        "aliases": ["pplx"],
+        "aliases": [
+            "pplx"
+        ],
         "uiAlias": "pplx",
         "display": {
             "name": "Perplexity",
@@ -8931,7 +10121,10 @@
                 "name": "Sonar"
             }
         ],
-        "serviceKinds": ["llm", "webSearch"],
+        "serviceKinds": [
+            "llm",
+            "webSearch"
+        ],
         "searchViaChat": {
             "defaultModel": "sonar",
             "endpoint": "https://api.perplexity.ai/chat/completions",
@@ -8942,7 +10135,10 @@
         "id": "perplexity-agent",
         "priority": 181,
         "alias": "perplexity-agent",
-        "aliases": ["pplx-agent", "pplx-responses"],
+        "aliases": [
+            "pplx-agent",
+            "pplx-responses"
+        ],
         "uiAlias": "pa",
         "display": {
             "name": "Perplexity Agent",
@@ -9008,7 +10204,10 @@
                 "name": "Nemotron 3 Super 120B"
             }
         ],
-        "serviceKinds": ["llm", "webSearch"],
+        "serviceKinds": [
+            "llm",
+            "webSearch"
+        ],
         "searchViaChat": {
             "defaultModel": "perplexity/sonar",
             "endpoint": "https://api.perplexity.ai/v1/responses",
@@ -9035,7 +10234,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "https://api.play.ht/api/v2/tts/stream",
             "authType": "apikey",
@@ -9069,7 +10270,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "authHint": "Personal Access Token (pt-...) from https://qoder.com/account/integrations",
         "transport": {
@@ -9185,7 +10389,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "authHint": "Personal Access Token (pt-...) from https://qoder.com.cn/account/integrations",
         "transport": {
@@ -9299,17 +10506,27 @@
             {
                 "id": "recraftv3",
                 "name": "Recraft V3",
-                "params": ["n", "size", "style"],
+                "params": [
+                    "n",
+                    "size",
+                    "style"
+                ],
                 "kind": "image"
             },
             {
                 "id": "recraftv2",
                 "name": "Recraft V2",
-                "params": ["n", "size", "style"],
+                "params": [
+                    "n",
+                    "size",
+                    "style"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "https://external.api.recraft.ai/v1/images/generations"
         }
@@ -9318,7 +10535,9 @@
         "id": "runwayml",
         "priority": 80,
         "alias": "runwayml",
-        "aliases": ["runway"],
+        "aliases": [
+            "runway"
+        ],
         "uiAlias": "runway",
         "display": {
             "name": "Runway ML",
@@ -9337,13 +10556,17 @@
             {
                 "id": "gen4_image",
                 "name": "Gen-4 Image",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gen4_image_turbo",
                 "name": "Gen-4 Image Turbo",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
@@ -9359,7 +10582,9 @@
                 "kind": "video"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "https://api.dev.runwayml.com/v1"
         }
@@ -9367,7 +10592,9 @@
     {
         "id": "sambanova",
         "alias": "samba",
-        "aliases": ["sambanova-ai"],
+        "aliases": [
+            "sambanova-ai"
+        ],
         "uiAlias": "samba",
         "hidden": true,
         "display": {
@@ -9382,7 +10609,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.sambanova.ai/v1/chat/completions",
             "validateUrl": "https://api.sambanova.ai/v1/models"
@@ -9412,17 +10641,25 @@
             {
                 "id": "stable-diffusion-v1-5",
                 "name": "Stable Diffusion v1.5",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "sdxl-base-1.0",
                 "name": "SDXL Base 1.0",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "http://localhost:7860/sdapi/v1/txt2img"
         }
@@ -9442,7 +10679,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://www.searchapi.io/api/v1/search",
             "method": "GET",
@@ -9450,7 +10689,10 @@
             "authHeader": "api_key",
             "costPerQuery": 0.004,
             "freeMonthlyQuota": 100,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 100,
             "timeoutMs": 10000,
@@ -9469,7 +10711,9 @@
         },
         "category": "freeTier",
         "authType": "none",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "noAuth": true,
         "searchConfig": {
             "baseUrl": "http://localhost:8888/search",
@@ -9478,7 +10722,10 @@
             "authHeader": "none",
             "costPerQuery": 0,
             "freeMonthlyQuota": 999999,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 50,
             "timeoutMs": 10000,
@@ -9510,7 +10757,9 @@
                 "kind": "embedding"
             }
         ],
-        "serviceKinds": ["embedding"],
+        "serviceKinds": [
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "http://localhost:8080/v1/embeddings",
             "authType": "apikey",
@@ -9539,11 +10788,18 @@
             {
                 "id": "whisper-1",
                 "name": "Whisper (self-hosted)",
-                "params": ["language", "response_format", "temperature", "prompt"],
+                "params": [
+                    "language",
+                    "response_format",
+                    "temperature",
+                    "prompt"
+                ],
                 "kind": "stt"
             }
         ],
-        "serviceKinds": ["stt"],
+        "serviceKinds": [
+            "stt"
+        ],
         "sttConfig": {
             "baseUrl": "http://localhost:8080/v1/audio/transcriptions",
             "authType": "apikey",
@@ -9573,11 +10829,17 @@
             {
                 "id": "kokoro",
                 "name": "Kokoro (self-hosted)",
-                "params": ["voice", "response_format", "speed"],
+                "params": [
+                    "voice",
+                    "response_format",
+                    "speed"
+                ],
                 "kind": "tts"
             }
         ],
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "ttsConfig": {
             "baseUrl": "http://localhost:8880",
             "defaultModel": "kokoro",
@@ -9601,7 +10863,13 @@
         },
         "category": "apikey",
         "thinkingConfig": {
-            "options": ["none", "low", "medium", "high", "max"],
+            "options": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "max"
+            ],
             "defaultMode": "high"
         },
         "transport": {
@@ -9624,15 +10892,34 @@
                 "id": "sensenova-u1.5-lite",
                 "name": "SenseNova U1.5 Lite",
                 "kind": "image",
-                "capabilities": ["text2img", "edit"],
-                "params": ["n", "size", "output_format", "response_format", "watermark", "prompt_extend"]
+                "capabilities": [
+                    "text2img",
+                    "edit"
+                ],
+                "params": [
+                    "n",
+                    "size",
+                    "output_format",
+                    "response_format",
+                    "watermark",
+                    "prompt_extend"
+                ]
             },
             {
                 "id": "sensenova-u1.5-fast",
                 "name": "SenseNova U1.5 Fast",
                 "kind": "image",
-                "capabilities": ["text2img"],
-                "params": ["n", "size", "output_format", "response_format", "watermark", "prompt_extend"]
+                "capabilities": [
+                    "text2img"
+                ],
+                "params": [
+                    "n",
+                    "size",
+                    "output_format",
+                    "response_format",
+                    "watermark",
+                    "prompt_extend"
+                ]
             },
             {
                 "id": "deepseek-flash",
@@ -9655,7 +10942,11 @@
                 "name": "Kimi K3"
             }
         ],
-        "serviceKinds": ["llm", "image", "imageToText"],
+        "serviceKinds": [
+            "llm",
+            "image",
+            "imageToText"
+        ],
         "imageConfig": {
             "baseUrl": "https://token.sensenova.cn/v1/images/generations",
             "bodyFields": [
@@ -9685,7 +10976,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://google.serper.dev",
             "method": "POST",
@@ -9693,7 +10986,10 @@
             "authHeader": "x-api-key",
             "costPerQuery": 0.001,
             "freeMonthlyQuota": 2500,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 100,
             "timeoutMs": 10000,
@@ -9791,7 +11087,9 @@
         "id": "stability-ai",
         "priority": 60,
         "alias": "stability-ai",
-        "aliases": ["stability"],
+        "aliases": [
+            "stability"
+        ],
         "uiAlias": "stability",
         "display": {
             "name": "Stability AI",
@@ -9810,35 +11108,48 @@
             {
                 "id": "stable-image-ultra",
                 "name": "Stable Image Ultra",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "stable-image-core",
                 "name": "Stable Image Core",
-                "params": ["size", "style"],
+                "params": [
+                    "size",
+                    "style"
+                ],
                 "kind": "image"
             },
             {
                 "id": "sd3.5-large",
                 "name": "Stable Diffusion 3.5 Large",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "sd3.5-large-turbo",
                 "name": "Stable Diffusion 3.5 Large Turbo",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "sd3.5-medium",
                 "name": "Stable Diffusion 3.5 Medium",
-                "params": ["size"],
+                "params": [
+                    "size"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["image"],
+        "serviceKinds": [
+            "image"
+        ],
         "imageConfig": {
             "baseUrl": "https://api.stability.ai/v2beta/stable-image/generate"
         }
@@ -9858,7 +11169,10 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch", "webFetch"],
+        "serviceKinds": [
+            "webSearch",
+            "webFetch"
+        ],
         "searchConfig": {
             "baseUrl": "https://api.tavily.com/search",
             "method": "POST",
@@ -9866,7 +11180,10 @@
             "authHeader": "bearer",
             "costPerQuery": 0.008,
             "freeMonthlyQuota": 1000,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 20,
             "timeoutMs": 10000,
@@ -9879,7 +11196,10 @@
             "authHeader": "bearer",
             "costPerQuery": 0.008,
             "freeMonthlyQuota": 1000,
-            "formats": ["markdown", "text"],
+            "formats": [
+                "markdown",
+                "text"
+            ],
             "maxCharacters": 100000,
             "timeoutMs": 15000
         }
@@ -9887,7 +11207,10 @@
     {
         "id": "tencent",
         "alias": "hunyuan",
-        "aliases": ["hunyuan", "tencent-hunyuan"],
+        "aliases": [
+            "hunyuan",
+            "tencent-hunyuan"
+        ],
         "uiAlias": "hunyuan",
         "display": {
             "name": "Tencent Hunyuan",
@@ -9901,7 +11224,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
             "validateUrl": "https://api.hunyuan.cloud.tencent.com/v1/models"
@@ -9933,7 +11258,10 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch", "webFetch"],
+        "serviceKinds": [
+            "webSearch",
+            "webFetch"
+        ],
         "searchConfig": {
             "baseUrl": "https://api.search.tinyfish.ai",
             "validateUrl": "https://api.search.tinyfish.ai/usage?limit=1",
@@ -9941,7 +11269,11 @@
             "authType": "apikey",
             "authHeader": "x-api-key",
             "costPerQuery": 0,
-            "searchTypes": ["web", "news", "research_paper"],
+            "searchTypes": [
+                "web",
+                "news",
+                "research_paper"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 10,
             "timeoutMs": 10000
@@ -9952,7 +11284,10 @@
             "authType": "apikey",
             "authHeader": "x-api-key",
             "costPerQuery": 0,
-            "formats": ["markdown", "html"],
+            "formats": [
+                "markdown",
+                "html"
+            ],
             "maxCharacters": 100000,
             "timeoutMs": 150000
         }
@@ -10005,7 +11340,10 @@
                 "kind": "embedding"
             }
         ],
-        "serviceKinds": ["llm", "embedding"],
+        "serviceKinds": [
+            "llm",
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.together.xyz/v1/embeddings"
         }
@@ -10014,7 +11352,10 @@
         "id": "tokenharbor",
         "priority": 120,
         "alias": "tokenharbor",
-        "aliases": ["th", "thh"],
+        "aliases": [
+            "th",
+            "thh"
+        ],
         "uiAlias": "tokenharbor",
         "display": {
             "name": "Token Harbor",
@@ -10071,7 +11412,9 @@
     {
         "id": "tokenrouter",
         "alias": "tokenrouter",
-        "aliases": ["tr"],
+        "aliases": [
+            "tr"
+        ],
         "uiAlias": "tokenrouter",
         "display": {
             "name": "TokenRouter",
@@ -10086,7 +11429,13 @@
         },
         "category": "apikey",
         "thinkingConfig": {
-            "options": ["low", "medium", "high", "xhigh", "max"],
+            "options": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+            ],
             "defaultMode": "high"
         },
         "transport": {
@@ -10184,7 +11533,11 @@
                 "name": "Grok 4.5"
             }
         ],
-        "serviceKinds": ["llm", "embedding", "image"],
+        "serviceKinds": [
+            "llm",
+            "embedding",
+            "image"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.tokenrouter.com/v1/embeddings",
             "authType": "apikey",
@@ -10214,7 +11567,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["image"]
+        "serviceKinds": [
+            "image"
+        ]
     },
     {
         "id": "tortoise",
@@ -10228,7 +11583,9 @@
         },
         "category": "freeTier",
         "authType": "none",
-        "serviceKinds": ["tts"],
+        "serviceKinds": [
+            "tts"
+        ],
         "noAuth": true,
         "ttsConfig": {
             "baseUrl": "http://localhost:5000/api/tts",
@@ -10248,11 +11605,15 @@
         "id": "trae",
         "alias": "tr",
         "uiAlias": "tr",
-        "aliases": ["marscode"],
+        "aliases": [
+            "marscode"
+        ],
         "category": "oauth",
         "authType": "oauth",
         "hasOAuth": true,
-        "authModes": ["oauth"],
+        "authModes": [
+            "oauth"
+        ],
         "display": {
             "name": "Trae",
             "icon": "bolt",
@@ -10355,7 +11716,10 @@
         },
         "category": "webCookie",
         "authType": "cookie",
-        "serviceKinds": ["image", "video"],
+        "serviceKinds": [
+            "image",
+            "video"
+        ],
         "videoConfig": {
             "executorDriven": true
         },
@@ -10369,319 +11733,514 @@
             {
                 "id": "seedream-v4.5",
                 "name": "Seedream v4.5 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "seedream-v5",
                 "name": "Seedream v5 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "seedream-v5-flash",
                 "name": "Seedream v5 Flash (UC)",
-                "params": ["n", "size", "resolution"],
+                "params": [
+                    "n",
+                    "size",
+                    "resolution"
+                ],
                 "kind": "image"
             },
             {
                 "id": "nano-banana-pro-ultra",
                 "name": "Nano Banana Pro Ultra (UC)",
-                "params": ["n", "size", "resolution"],
+                "params": [
+                    "n",
+                    "size",
+                    "resolution"
+                ],
                 "kind": "image"
             },
             {
                 "id": "nano-banana-pro",
                 "name": "Nano Banana Pro (UC)",
-                "params": ["n", "size", "resolution"],
+                "params": [
+                    "n",
+                    "size",
+                    "resolution"
+                ],
                 "kind": "image"
             },
             {
                 "id": "nano-banana",
                 "name": "Nano Banana (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "nano-banana-2",
                 "name": "Nano Banana 2 (UC)",
-                "params": ["n", "size", "resolution"],
+                "params": [
+                    "n",
+                    "size",
+                    "resolution"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image",
                 "name": "GPT Image 1.5 (UC)",
-                "params": ["n", "size", "quality"],
+                "params": [
+                    "n",
+                    "size",
+                    "quality"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2",
                 "name": "GPT Image 2 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.5-flare",
                 "name": "GPT Image 2.5 Flare (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2.5-sunburst",
                 "name": "GPT Image 2.5 Sunburst (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "wan-2.6-image",
                 "name": "Wan 2.6 Image (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "wan-2.7-text-to-image",
                 "name": "Wan 2.7 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "wan-2.7-text-to-image-pro",
                 "name": "Wan 2.7 Pro (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "prefect-pony-xl",
                 "name": "Prefect Pony XL (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "1.0",
                 "name": "Flux.1 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "1.1",
                 "name": "Flux.1.1 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "2.0",
                 "name": "Flux.2 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "flux-2-max",
                 "name": "Flux 2 Max (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "SDXL",
                 "name": "SDXL Uncensored (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "realism",
                 "name": "Realism (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "realism-2",
                 "name": "Realism 2 (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "z-image-turbo",
                 "name": "Z-Image Turbo (UC)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "default",
                 "name": "Video Standard (UC)",
-                "params": ["seconds", "size", "resolution", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "resolution",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "turbo",
                 "name": "Video Turbo (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.2-uncensored",
                 "name": "Wan Ultra Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.2-uncensored-v2",
                 "name": "Wan Ultra Uncensored v2 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.6",
                 "name": "Wan 2.6 Video (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.6-ultra",
                 "name": "Wan 2.6 Ultra Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.7",
                 "name": "Wan 2.7 Video (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.7-pro",
                 "name": "Wan 2.7 Pro Video (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.7-uncensored",
                 "name": "Wan 2.7 Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-2.7-uncensored-v2",
                 "name": "Wan 2.7 Uncensored v2 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-3.0",
                 "name": "Wan 3.0 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-3.0-uncensored",
                 "name": "Wan 3.0 Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "wan-3.0-uncensored-pro",
                 "name": "Wan 3.0 Uncensored Pro (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "sora-2",
                 "name": "Sora 2 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "sora-2-pro",
                 "name": "Sora 2 Pro (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "grok-imagine-video",
                 "name": "Grok Imagine Video (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "bytedance-seedance-2.0",
                 "name": "Seedance 2.0 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-2.0-fast",
                 "name": "Seedance 2.0 Fast (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-2.0-uncensored",
                 "name": "Seedance 2.0 Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-2.0-fast-uncensored",
                 "name": "Seedance 2.0 Fast Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-2.0-mini-uncensored",
                 "name": "Seedance 2.0 Mini Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-2.0-mini-turbo",
                 "name": "Seedance 2.0 Mini Turbo Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-v1.5-pro-uncensored",
                 "name": "Seedance v1.5 Pro Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-2.5-uncensored",
                 "name": "Seedance 2.5 Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance-2.5",
                 "name": "Seedance 2.5 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "vidu-q3-uncensored",
                 "name": "Vidu Q3 Uncensored (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "av-gen-v2",
                 "name": "AV-Gen v2 with audio (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "cosmos-predict",
                 "name": "Cosmos Predict 2.5 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "minimax-h3",
                 "name": "MiniMax H3 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             },
             {
                 "id": "happyhorse-1.0",
                 "name": "Happy Horse 1.0 (UC)",
-                "params": ["seconds", "size", "image"],
+                "params": [
+                    "seconds",
+                    "size",
+                    "image"
+                ],
                 "kind": "video"
             }
         ],
@@ -10691,7 +12250,10 @@
         "id": "v1m",
         "priority": 45,
         "alias": "v1m",
-        "aliases": ["systemone", "jev"],
+        "aliases": [
+            "systemone",
+            "jev"
+        ],
         "uiAlias": "v1m",
         "display": {
             "name": "v1m (System One)",
@@ -10719,7 +12281,9 @@
                 "kind": "systemone"
             }
         ],
-        "serviceKinds": ["systemone"],
+        "serviceKinds": [
+            "systemone"
+        ],
         "systemoneConfig": {
             "baseUrl": "https://v1m.ir/v1/systemone",
             "authType": "apikey",
@@ -10730,7 +12294,9 @@
         "id": "venice",
         "priority": 115,
         "alias": "venice",
-        "aliases": ["vn"],
+        "aliases": [
+            "vn"
+        ],
         "uiAlias": "venice",
         "display": {
             "name": "Venice AI",
@@ -10804,23 +12370,37 @@
             {
                 "id": "venice-sd35",
                 "name": "Venice SD3.5",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "flux-2-pro",
                 "name": "FLUX.2 Pro",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             },
             {
                 "id": "gpt-image-2",
                 "name": "GPT Image 2 (via Venice)",
-                "params": ["n", "size", "quality"],
+                "params": [
+                    "n",
+                    "size",
+                    "quality"
+                ],
                 "kind": "image"
             }
         ],
-        "serviceKinds": ["llm", "embedding", "image"],
+        "serviceKinds": [
+            "llm",
+            "embedding",
+            "image"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.venice.ai/api/v1/embeddings",
             "authType": "apikey",
@@ -10850,7 +12430,10 @@
         "authType": "none",
         "authHint": "No credentials needed — veoaifree.com free tier (about 6 requests/hour per IP)",
         "transport": null,
-        "serviceKinds": ["image", "video"],
+        "serviceKinds": [
+            "image",
+            "video"
+        ],
         "videoConfig": {
             "executorDriven": true
         },
@@ -10858,19 +12441,28 @@
             {
                 "id": "veo",
                 "name": "VEO 3.1 (Free)",
-                "params": ["seconds", "size"],
+                "params": [
+                    "seconds",
+                    "size"
+                ],
                 "kind": "video"
             },
             {
                 "id": "seedance",
                 "name": "Seedance (Free)",
-                "params": ["seconds", "size"],
+                "params": [
+                    "seconds",
+                    "size"
+                ],
                 "kind": "video"
             },
             {
                 "id": "nano-banana",
                 "name": "Nano Banana (Free)",
-                "params": ["n", "size"],
+                "params": [
+                    "n",
+                    "size"
+                ],
                 "kind": "image"
             }
         ]
@@ -10879,7 +12471,9 @@
         "id": "vercel-ai-gateway",
         "priority": 160,
         "alias": "vercel-ai-gateway",
-        "aliases": ["vercel"],
+        "aliases": [
+            "vercel"
+        ],
         "uiAlias": "vercel",
         "display": {
             "name": "Vercel AI Gateway",
@@ -10903,7 +12497,13 @@
                 "url": "https://ai-gateway.vercel.sh/v1/credits"
             }
         },
-        "serviceKinds": ["llm", "embedding", "image", "imageToText", "webSearch"],
+        "serviceKinds": [
+            "llm",
+            "embedding",
+            "image",
+            "imageToText",
+            "webSearch"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://ai-gateway.vercel.sh/v1/embeddings"
         },
@@ -10928,7 +12528,9 @@
         "id": "vertex",
         "priority": 40,
         "alias": "vertex",
-        "aliases": ["vx"],
+        "aliases": [
+            "vx"
+        ],
         "uiAlias": "vx",
         "display": {
             "name": "Vertex AI",
@@ -11013,11 +12615,21 @@
             {
                 "id": "veo-2.0-generate-001",
                 "name": "Veo 2",
-                "params": ["duration", "aspect_ratio", "negative_prompt", "seed", "storage_uri"],
+                "params": [
+                    "duration",
+                    "aspect_ratio",
+                    "negative_prompt",
+                    "seed",
+                    "storage_uri"
+                ],
                 "kind": "video"
             }
         ],
-        "serviceKinds": ["llm", "imageToText", "video"],
+        "serviceKinds": [
+            "llm",
+            "imageToText",
+            "video"
+        ],
         "videoConfig": {
             "baseUrl": "https://aiplatform.googleapis.com"
         }
@@ -11026,7 +12638,9 @@
         "id": "vertex-partner",
         "priority": 260,
         "alias": "vertex-partner",
-        "aliases": ["vxp"],
+        "aliases": [
+            "vxp"
+        ],
         "uiAlias": "vxp",
         "display": {
             "name": "Vertex Partner",
@@ -11065,7 +12679,9 @@
         "id": "volcengine-ark",
         "priority": 270,
         "alias": "volcengine-ark",
-        "aliases": ["ark"],
+        "aliases": [
+            "ark"
+        ],
         "uiAlias": "ark",
         "display": {
             "name": "Volcengine Ark",
@@ -11176,7 +12792,9 @@
                 "kind": "embedding"
             }
         ],
-        "serviceKinds": ["embedding"],
+        "serviceKinds": [
+            "embedding"
+        ],
         "embeddingConfig": {
             "baseUrl": "https://api.voyageai.com/v1/embeddings"
         }
@@ -11197,7 +12815,10 @@
         "category": "oauth",
         "authType": "oauth",
         "hasOAuth": true,
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://server.codeium.com/exa.language_server_pb.LanguageServerService/GetChatMessage",
             "format": "openai",
@@ -11540,7 +13161,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "transport": {
             "baseUrl": "https://api.x.ai/v1/chat/completions",
@@ -11582,20 +13206,38 @@
             {
                 "id": "grok-2-image-1212",
                 "name": "Grok 2 Image",
-                "params": ["n", "response_format"],
+                "params": [
+                    "n",
+                    "response_format"
+                ],
                 "kind": "image"
             },
             {
                 "id": "grok-imagine-video",
                 "name": "Grok Imagine Video",
-                "params": ["duration", "aspect_ratio", "resolution"],
+                "params": [
+                    "duration",
+                    "aspect_ratio",
+                    "resolution"
+                ],
                 "kind": "video"
             }
         ],
-        "serviceKinds": ["llm", "imageToText", "webSearch", "image", "video"],
+        "serviceKinds": [
+            "llm",
+            "imageToText",
+            "webSearch",
+            "image",
+            "video"
+        ],
         "imageConfig": {
             "baseUrl": "https://api.x.ai/v1/images/generations",
-            "bodyFields": ["model", "prompt", "n", "response_format"]
+            "bodyFields": [
+                "model",
+                "prompt",
+                "n",
+                "response_format"
+            ]
         },
         "videoConfig": {
             "baseUrl": "https://api.x.ai/v1/videos"
@@ -11610,7 +13252,11 @@
         "id": "xiaomi-mimo",
         "priority": 290,
         "alias": "xiaomi-mimo",
-        "aliases": ["mimo", "mimo-desktop", "xmd"],
+        "aliases": [
+            "mimo",
+            "mimo-desktop",
+            "xmd"
+        ],
         "uiAlias": "mimo",
         "display": {
             "name": "Xiaomi MiMo",
@@ -11624,7 +13270,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "regions": [
             {
@@ -11649,7 +13298,10 @@
             }
         ],
         "defaultRegion": "sgp",
-        "serviceKinds": ["llm", "tts"],
+        "serviceKinds": [
+            "llm",
+            "tts"
+        ],
         "transport": {
             "baseUrl": "https://api.xiaomimimo.com/v1/chat/completions",
             "validateUrl": "https://api.xiaomimimo.com/v1/models"
@@ -11683,19 +13335,25 @@
                 "id": "mimo-v2.6-pro",
                 "name": "MiMo V2.6 Pro",
                 "upstreamModelId": "xiaomi/mimo-v2.6-pro",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.6-flash",
                 "name": "MiMo V2.6 Flash",
                 "upstreamModelId": "xiaomi/mimo-v2.6-flash",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.6-pro-ultraspeed",
                 "name": "MiMo V2.6 Pro UltraSpeed",
                 "upstreamModelId": "xiaomi/mimo-v2.6-pro-ultraspeed",
-                "supportedFormats": ["openai"]
+                "supportedFormats": [
+                    "openai"
+                ]
             },
             {
                 "id": "mimo-v2.5-pro",
@@ -11740,7 +13398,9 @@
         "id": "xiaomi-tokenplan",
         "priority": 300,
         "alias": "xiaomi-tokenplan",
-        "aliases": ["xmtp"],
+        "aliases": [
+            "xmtp"
+        ],
         "uiAlias": "xmtp",
         "display": {
             "name": "Xiaomi MiMo (Token Plan)",
@@ -11813,7 +13473,9 @@
             {
                 "id": "mimo-v2.5-asr",
                 "name": "MiMo V2.5 ASR",
-                "params": ["language"],
+                "params": [
+                    "language"
+                ],
                 "kind": "stt"
             },
             {
@@ -11849,14 +13511,18 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://xquik.com/api/v1/x/tweets/search",
             "validateUrl": "https://xquik.com/api/v1/credits",
             "method": "GET",
             "authType": "apikey",
             "authHeader": "x-api-key",
-            "searchTypes": ["x"],
+            "searchTypes": [
+                "x"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 100,
             "timeoutMs": 10000,
@@ -11879,7 +13545,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "serviceKinds": ["webSearch"],
+        "serviceKinds": [
+            "webSearch"
+        ],
         "searchConfig": {
             "baseUrl": "https://ydc-index.io/v1/search",
             "method": "GET",
@@ -11887,7 +13555,10 @@
             "authHeader": "x-api-key",
             "costPerQuery": 0.005,
             "freeMonthlyQuota": 0,
-            "searchTypes": ["web", "news"],
+            "searchTypes": [
+                "web",
+                "news"
+            ],
             "defaultMaxResults": 5,
             "maxMaxResults": 100,
             "timeoutMs": 10000,
@@ -11954,7 +13625,10 @@
             }
         },
         "category": "oauth",
-        "authModes": ["oauth", "apikey"],
+        "authModes": [
+            "oauth",
+            "apikey"
+        ],
         "hasOAuth": true,
         "authHint": "Sign in with OAuth, use an access token, or import a Perch CLI session.",
         "transport": {
@@ -12150,7 +13824,9 @@
         "id": "runcrate",
         "priority": 65,
         "alias": "runcrate",
-        "aliases": ["rc"],
+        "aliases": [
+            "rc"
+        ],
         "uiAlias": "rc",
         "display": {
             "name": "Runcrate",
@@ -12199,7 +13875,9 @@
         "id": "nace",
         "priority": 48,
         "alias": "nace",
-        "aliases": ["drex"],
+        "aliases": [
+            "drex"
+        ],
         "uiAlias": "nace",
         "display": {
             "name": "Nace Drex",
@@ -12226,7 +13904,9 @@
                 "kind": "systemone"
             }
         ],
-        "serviceKinds": ["systemone"],
+        "serviceKinds": [
+            "systemone"
+        ],
         "systemoneConfig": {
             "baseUrl": "https://console.nace.ai/v1/systemone",
             "path": "/v1/systemone",
@@ -12250,7 +13930,13 @@
         },
         "category": "apikey",
         "thinkingConfig": {
-            "options": ["none", "low", "medium", "high", "max"],
+            "options": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "max"
+            ],
             "defaultMode": "high"
         },
         "transport": {
@@ -12277,18 +13963,41 @@
                 "id": "sensenova-u1.5-lite",
                 "name": "SenseNova U1.5 Lite",
                 "kind": "image",
-                "capabilities": ["text2img", "edit"],
-                "params": ["n", "size", "output_format", "response_format", "watermark", "prompt_extend"]
+                "capabilities": [
+                    "text2img",
+                    "edit"
+                ],
+                "params": [
+                    "n",
+                    "size",
+                    "output_format",
+                    "response_format",
+                    "watermark",
+                    "prompt_extend"
+                ]
             },
             {
                 "id": "sensenova-u1-fast",
                 "name": "SenseNova U1 Fast",
                 "kind": "image",
-                "capabilities": ["text2img"],
-                "params": ["n", "size", "output_format", "response_format", "watermark", "prompt_extend"]
+                "capabilities": [
+                    "text2img"
+                ],
+                "params": [
+                    "n",
+                    "size",
+                    "output_format",
+                    "response_format",
+                    "watermark",
+                    "prompt_extend"
+                ]
             }
         ],
-        "serviceKinds": ["llm", "image", "imageToText"],
+        "serviceKinds": [
+            "llm",
+            "image",
+            "imageToText"
+        ],
         "imageConfig": {
             "baseUrl": "https://token.sensenova.ai/v1/images/generations",
             "bodyFields": [
@@ -12307,7 +14016,10 @@
         "id": "synthetic",
         "priority": 118,
         "alias": "synthetic",
-        "aliases": ["syn", "synthetic-new"],
+        "aliases": [
+            "syn",
+            "synthetic-new"
+        ],
         "uiAlias": "syn",
         "display": {
             "name": "Synthetic",
@@ -12321,7 +14033,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.synthetic.new/openai/v1/chat/completions",
             "validateUrl": "https://api.synthetic.new/v2/quotas",
@@ -12377,7 +14091,10 @@
         "id": "opendesign-go",
         "priority": 118,
         "alias": "opendesign-go",
-        "aliases": ["odg", "opendesign"],
+        "aliases": [
+            "odg",
+            "opendesign"
+        ],
         "uiAlias": "odg",
         "display": {
             "name": "OpenDesign Go",
@@ -12392,7 +14109,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "hasProviderSpecificData": true,
         "transport": {
             "baseUrl": "https://amr-link.open-design.ai/v1/chat/completions",
@@ -12587,7 +14306,10 @@
         "id": "deeprelay",
         "priority": 124,
         "alias": "deeprelay",
-        "aliases": ["dr", "relay"],
+        "aliases": [
+            "dr",
+            "relay"
+        ],
         "uiAlias": "dr",
         "display": {
             "name": "DeepRelay",
@@ -12602,7 +14324,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://api.deeprelay.ai/v1/chat/completions",
             "validateUrl": "https://api.deeprelay.ai/v1/models",
@@ -12725,7 +14449,11 @@
         "id": "qwencloud",
         "priority": 118,
         "alias": "qwencloud",
-        "aliases": ["qc", "qctp", "qwen-cloud"],
+        "aliases": [
+            "qc",
+            "qctp",
+            "qwen-cloud"
+        ],
         "uiAlias": "qc",
         "display": {
             "name": "QwenCloud",
@@ -12740,7 +14468,9 @@
         },
         "category": "apikey",
         "authType": "apikey",
-        "authModes": ["apikey"],
+        "authModes": [
+            "apikey"
+        ],
         "transport": {
             "baseUrl": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/chat/completions",
             "validateUrl": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/models",
