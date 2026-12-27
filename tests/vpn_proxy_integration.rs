@@ -120,6 +120,42 @@ fn should_rotate_proxy_matches_upstream_rules() {
     assert!(!should_rotate_proxy(422, "unprocessable"));
 }
 
+#[test]
+fn account_scoped_errors_skip_shared_vpn_rotation() {
+    use app::services::gateway::vpn_rotation::is_account_scoped_error;
+
+    assert!(is_account_scoped_error(
+        "codebuddy-intl",
+        429,
+        r#"{"code":6004,"msg":"usage exceeds frequency limit, will reset at 2026-12-27 14:00:00"}"#
+    ));
+    assert!(is_account_scoped_error(
+        "codebuddy-intl",
+        403,
+        r#"{"code":11140,"msg":"request illegal","displayMsg":{"en":"Your account has been restricted due to unusual activity"}}"#
+    ));
+    assert!(is_account_scoped_error(
+        "kiro",
+        402,
+        r#"{"message":"You have reached the limit.","reason":"MONTHLY_REQUEST_COUNT"}"#
+    ));
+    assert!(is_account_scoped_error(
+        "kiro",
+        403,
+        r#"{"message":"Your User ID is temporarily suspended."}"#
+    ));
+    assert!(is_account_scoped_error(
+        "kiro",
+        429,
+        r#"{"message":"Too many requests","reason":"USER_REQUEST_RATE_LIMIT"}"#
+    ));
+    assert!(!is_account_scoped_error(
+        "opencode",
+        429,
+        r#"{"type":"error","error":{"type":"FreeUsageLimitError"}}"#
+    ));
+}
+
 #[tokio::test]
 async fn vpn_rotation_dedupes_inflight_applies_cooldown_and_fails_open() {
     use app::services::gateway::vpn_rotation::{reset_vpn_rotation, rotate_vpn_exit_with_cooldown};

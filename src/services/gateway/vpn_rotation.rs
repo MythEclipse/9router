@@ -86,6 +86,34 @@ pub fn should_rotate_proxy(status: u16, error_text: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+/// Errors scoped to an account, license, or API quota rather than the egress IP.
+/// Rotating a shared VPN exit for these wastes profiles and drops active tunnels.
+pub fn is_account_scoped_error(provider_id: &str, status: u16, error_text: &str) -> bool {
+    let lower = error_text.to_ascii_lowercase();
+    if super::account_rotation::is_codebuddy_provider(provider_id) {
+        if super::account_rotation::parse_codebuddy_error(error_text).is_some_and(|e| e.is_frequency_limit) {
+            return true;
+        }
+        if status == 403
+            && (lower.contains("\"code\":11140")
+                || lower.contains("request illegal")
+                || lower.contains("account has been restricted"))
+        {
+            return true;
+        }
+    }
+    if status == 402 && lower.contains("monthly_request_count") {
+        return true;
+    }
+    if status == 403 && lower.contains("temporarily suspended") {
+        return true;
+    }
+    if status == 429 && lower.contains("user_request_rate_limit") {
+        return true;
+    }
+    false
+}
+
 fn preferred_regions(pool: &Value) -> Vec<String> {
     if let Some(arr) = pool.get("vpnPreferredRegions").and_then(Value::as_array) {
         let list: Vec<String> = arr

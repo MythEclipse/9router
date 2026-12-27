@@ -1656,12 +1656,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 .and_then(|c| c.get("name").or_else(|| c.get("id")).and_then(Value::as_str))
                 .unwrap_or("no-auth")
                 .to_string();
-            let mut proxy_label = upstream
+            let proxy_label = upstream
                 .proxy
                 .as_ref()
                 .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
-            let mut proxy_redacted = upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
-            let mut proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
+            let proxy_redacted = upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
+            let proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
             if let Some(ref p) = upstream.proxy {
                 crate::services::console_log::push(format!(
                     "[INFO] [PROXY] {prov_upper} | {} | pool={} ({}) | conn={conn_label}",
@@ -1692,7 +1692,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         },
                     }))
                     .await;
-                    if upstream.proxy.as_ref().is_some_and(|p| p.strict_proxy) {
+                    if upstream.proxy.as_ref().is_some_and(|p| p.strict_proxy) || upstream.use_bun_transport {
                         last_error = Some(err);
                         continue;
                     }
@@ -1706,7 +1706,6 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let mut last_transport_error: Option<String>;
             let mut vpn_rotated_any = false;
             let mut vpn_rotated_this_attempt = false;
-            let mut tried_direct_fallback = false;
             let mut overload_attempt = 0u8;
 
             'vpn_retry: loop {
@@ -1878,7 +1877,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 target.model_id
                             ));
                         }
-                        if let Some(ref pid) = p.pool_id {
+                        if let Some(ref pid) = p.pool_id
+                            && !p.strict_proxy
+                            && !upstream.use_bun_transport
+                        {
                             if !excluded_pool_ids.contains(pid) {
                                 excluded_pool_ids.push(pid.clone());
                             }
@@ -1948,7 +1950,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     }))
                     .await;
 
-                    if super::vpn_rotation::should_rotate_proxy(code, &text)
+                    let skip_vpn_rotate =
+                        super::vpn_rotation::is_account_scoped_error(&upstream.provider_id, code, &text);
+
+                    if !skip_vpn_rotate
+                        && super::vpn_rotation::should_rotate_proxy(code, &text)
                         && let Some(ref p) = upstream.proxy
                     {
                         if let Some(ref pool) = p.pool
@@ -1988,61 +1994,32 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 continue 'vpn_retry;
                             }
                             let reason = rot.error.as_deref().unwrap_or("unavailable");
-                            crate::services::console_log::push(format!(
-                                "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → VPN rotation unavailable ({reason}), excluding pool",
-                                target.model_id
-                            ));
-                            if let Some(ref pid) = p.pool_id {
-                                if !excluded_pool_ids.contains(pid) {
-                                    excluded_pool_ids.push(pid.clone());
+                            if p.strict_proxy || upstream.use_bun_transport {
+                                crate::services::console_log::push(format!(
+                                    "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → VPN rotation unavailable ({reason}), keeping proxy (no direct fallback)",
+                                    target.model_id
+                                ));
+                            } else {
+                                crate::services::console_log::push(format!(
+                                    "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → VPN rotation unavailable ({reason}), excluding pool",
+                                    target.model_id
+                                ));
+                                if let Some(ref pid) = p.pool_id {
+                                    if !excluded_pool_ids.contains(pid) {
+                                        excluded_pool_ids.push(pid.clone());
+                                    }
+                                    super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
                                 }
-                                super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
                             }
-                        } else if let Some(ref pid) = p.pool_id {
+                        } else if !p.strict_proxy
+                            && !upstream.use_bun_transport
+                            && let Some(ref pid) = p.pool_id
+                        {
                             if !excluded_pool_ids.contains(pid) {
                                 excluded_pool_ids.push(pid.clone());
                             }
                             super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
                         }
-                    }
-
-                    // Free-lane OpenCode 429 (FreeUsageLimitError) is IP/session-scoped: if the
-                    // proxy still returns 429 after rotation (or rotation is unavailable) and the
-                    // pool is non-strict, retry once via direct egress with a fresh session.
-                    if upstream.use_bun_transport
-                        && code == 429
-                        && opencode::is_session_rejection(code, &text)
-                        && !tried_direct_fallback
-                        && upstream.proxy.as_ref().is_some_and(|p| !p.strict_proxy)
-                    {
-                        let failed_proxy = proxy_label.take().unwrap_or_else(|| "proxy".to_string());
-                        proxy_redacted = None;
-                        proxy_pool_id = None;
-                        tried_direct_fallback = true;
-                        upstream.proxy = None;
-                        if upstream.opencode_session.is_some() {
-                            let fresh_ses = opencode::generate_session_id();
-                            let secret = upstream
-                                .connection
-                                .as_ref()
-                                .and_then(connection_secret)
-                                .unwrap_or_default();
-                            opencode::apply_headers(
-                                &mut upstream.headers,
-                                &upstream.provider_id,
-                                &target.upstream_model,
-                                &secret,
-                                &upstream.url,
-                                &fresh_ses,
-                                &downstream,
-                            );
-                            upstream.opencode_session = Some(fresh_ses);
-                        }
-                        crate::services::console_log::push(format!(
-                            "[WARN] [FALLBACK] {prov_upper} | {} | proxy={failed_proxy} returned {code} → retrying direct with fresh session",
-                            target.model_id
-                        ));
-                        continue 'vpn_retry;
                     }
 
                     if upstream.use_bun_transport && opencode::is_session_rejection(code, &text) {
