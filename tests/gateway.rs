@@ -341,6 +341,11 @@ async fn embeddings_passthrough_uses_provider_connection(app: Application) {
 
 #[laravel::test]
 async fn models_endpoint_lists_registry_and_combos(app: Application) {
+    app::services::gateway::model_catalog::put_provider_cache(
+        "openai",
+        vec![json!({ "id": "gpt-4o-mini", "name": "GPT-4o mini" })],
+    )
+    .await;
     app::services::storage::combos::create(&json!({ "name": "my-combo", "models": [] }))
         .await
         .unwrap();

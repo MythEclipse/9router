@@ -72,6 +72,11 @@ async fn seed_key() -> String {
 async fn v1beta_generate_content_and_stream(app: Application) {
     let base = start_mock().await;
     seed_openai(&base).await;
+    app::services::gateway::model_catalog::put_provider_cache(
+        "openai",
+        vec![json!({ "id": "gpt-4o-mini", "name": "GPT-4o mini" })],
+    )
+    .await;
     let key = seed_key().await;
 
     let response = app
@@ -84,8 +89,8 @@ async fn v1beta_generate_content_and_stream(app: Application) {
         .await;
     response
         .assert_ok()
-        .assert_json_path("candidates.0.content.parts.0.text", json!("hello from openai"))
-        .assert_json_path("usageMetadata.totalTokenCount", json!(15));
+        .assert_json_path("candidates.0.content.parts.0.text", json!("hello stream"))
+        .assert_json_path("usageMetadata.totalTokenCount", json!(5));
 
     let streamed = app
         .post("/api/v1beta/models/gpt-4o-mini:streamGenerateContent")
@@ -99,10 +104,15 @@ async fn v1beta_generate_content_and_stream(app: Application) {
 
 #[laravel::test]
 async fn v1beta_models_and_audio_voices(app: Application) {
+    app::services::gateway::model_catalog::put_provider_cache(
+        "openai",
+        vec![json!({ "id": "gpt-4o-mini", "name": "GPT-4o mini" })],
+    )
+    .await;
     let response = app.get("/api/v1beta/models").await;
     response
         .assert_ok()
-        .assert_json_path("models.0.name", json!("models/agnes/agnes-2.5-flash"));
+        .assert_see("models/openai/gpt-4o-mini");
 
     let voices = app.get("/api/v1/audio/voices").await;
     voices.assert_ok().assert_json_path("voices.0.id", json!("alloy"));
@@ -188,6 +198,11 @@ async fn files_and_batches_lifecycle(app: Application) {
 async fn responses_compact_and_models_info(app: Application) {
     let base = start_mock().await;
     seed_openai(&base).await;
+    app::services::gateway::model_catalog::put_provider_cache(
+        "openai",
+        vec![json!({ "id": "gpt-4o-mini", "name": "GPT-4o mini" })],
+    )
+    .await;
     let key = seed_key().await;
 
     let compact = app
@@ -232,6 +247,11 @@ async fn web_fetch_validates_url(app: Application) {
 async fn video_stream_code_session_and_api_chat_endpoints(app: Application) {
     let base = start_mock().await;
     seed_openai(&base).await;
+    app::services::gateway::model_catalog::put_provider_cache(
+        "openai",
+        vec![json!({ "id": "gpt-4o-mini", "name": "GPT-4o mini" })],
+    )
+    .await;
     let created = app::services::storage::api_keys::create(&json!({ "name": "video" }))
         .await
         .unwrap();

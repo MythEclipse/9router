@@ -136,7 +136,7 @@ export default function ComboDetailPage() {
 			const c = await comboRes.json()
 			if (keysRes.ok) {
 				const k = await keysRes.json()
-				setApiKey(selectCompatibleApiKey(k.keys || [], EXAMPLE_PATHS[c.kind]))
+				setApiKey(selectCompatibleApiKey(k.keys || [], EXAMPLE_PATHS[c.kind], c.name))
 			}
 			setCombo(c)
 			setName(c.name)

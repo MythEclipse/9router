@@ -119,7 +119,6 @@ export function TtsExampleCard({ providerId }) {
 
 	// `localEndpoint` is the client origin, fixed at first paint.
 	useEffect(() => {
-		void fetchFirstActiveApiKey("/v1/audio/speech").then(setApiKey)
 		fetch("/api/providers", { cache: "no-store" })
 			.then((r) => r.json())
 			.then((d) => {
@@ -223,6 +222,10 @@ export function TtsExampleCard({ providerId }) {
 		: languages
 
 	const endpoint = useTunnel ? tunnelEndpoint : localEndpoint
+
+	useEffect(() => {
+		void fetchFirstActiveApiKey("/v1/audio/speech", modelFull || undefined).then(setApiKey)
+	}, [modelFull])
 	// For ElevenLabs/config-driven: prefer manual voiceId (if any), else fall back to selectedVoice
 	const activeVoiceId = config.hasVoiceIdInput ? voiceId || shownSelectedVoice : shownSelectedVoice
 	const modelFull = (() => {

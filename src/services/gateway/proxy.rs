@@ -1099,3 +1099,205 @@ pub async fn probe_proxy(
         egress_changed,
     }
 }
+
+/// Returns true when a proxy pool is a serverless HTTP relay (`netlify`, `vercel`, `cloudflare`).
+pub fn is_serverless_relay_type(kind: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "netlify" | "vercel" | "cloudflare" | "cf" | "worker"
+    )
+}
+
+/// Returns true when a URL points at a known serverless relay endpoint.
+pub fn is_serverless_relay_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.contains("/.netlify/functions/relay")
+        || lower.contains(".netlify.app/")
+        || (lower.contains(".vercel.app/") && lower.contains("relay"))
+        || lower.contains(".workers.dev")
+}
+
+/// Returns true when a proxy pool should be probed/called as a serverless HTTP relay
+/// rather than an HTTP CONNECT / SOCKS5 proxy.
+pub fn is_serverless_relay(pool: &Value, proxy_url: &str) -> bool {
+    if let Some(kind) = pool.get("type").and_then(Value::as_str)
+        && is_serverless_relay_type(kind)
+    {
+        return true;
+    }
+    is_serverless_relay_url(proxy_url)
+}
+
+fn split_relay_target(target_url: &str) -> Option<(String, String)> {
+    let parsed = reqwest::Url::parse(target_url).ok()?;
+    let host = parsed.host_str()?;
+    let origin = match parsed.port() {
+        Some(port) => format!("{}://{}:{}", parsed.scheme(), host, port),
+        None => format!("{}://{}", parsed.scheme(), host),
+    };
+    let mut path = parsed.path().to_string();
+    if path.is_empty() {
+        path = "/".to_string();
+    }
+    if let Some(q) = parsed.query() {
+        path.push('?');
+        path.push_str(q);
+    }
+    Some((origin, path))
+}
+
+async fn relay_get(
+    client: &reqwest::Client,
+    relay_url: &str,
+    target_url: &str,
+    relay_secret: Option<&str>,
+) -> Result<reqwest::Response, String> {
+    let (origin, path) = split_relay_target(target_url).ok_or_else(|| format!("Invalid target URL: {target_url}"))?;
+    let mut req = client
+        .get(relay_url)
+        .header("x-relay-target", origin)
+        .header("x-relay-path", path);
+    if let Some(secret) = relay_secret.filter(|s| !s.is_empty()) {
+        req = req.header("x-relay-secret", secret);
+    }
+    req.send().await.map_err(|err| {
+        if err.is_timeout() {
+            "Relay test timed out".to_string()
+        } else {
+            err.to_string()
+        }
+    })
+}
+
+async fn lookup_relay_egress_ip(
+    client: &reqwest::Client,
+    relay_url: &str,
+    relay_secret: Option<&str>,
+    urls: &[String],
+) -> (Option<String>, Option<String>) {
+    let mut attempts = Vec::new();
+    for url in urls {
+        match relay_get(client, relay_url, url, relay_secret).await {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(text) = resp.text().await
+                    && let Some(ip) = egress_ip_from(&text)
+                {
+                    return (Some(ip), None);
+                }
+                attempts.push(format!("{url}: invalid ip response"));
+            }
+            Ok(resp) => attempts.push(format!("{url}: HTTP {}", resp.status().as_u16())),
+            Err(err) => attempts.push(format!("{url}: {err}")),
+        }
+    }
+    (None, Some(attempts.join("; ")))
+}
+
+/// Probe a proxy pool, automatically using direct `x-relay-target` / `x-relay-path` /
+/// `x-relay-secret` requests for serverless HTTP relays (Netlify, Vercel, Cloudflare)
+/// and normal proxy tunneling for HTTP/HTTPS/SOCKS5 proxies.
+pub async fn probe_relay_pool(
+    pool: &Value,
+    proxy_url: &str,
+    target_url: &str,
+    host_ip_hint: Option<&str>,
+    egress_urls: Option<&[String]>,
+) -> ProxyProbeOutcome {
+    if !is_serverless_relay(pool, proxy_url) {
+        return probe_proxy(proxy_url, target_url, host_ip_hint, egress_urls).await;
+    }
+
+    let test_timeout = env_u64("PROXY_TEST_TIMEOUT_SECS", DEFAULT_TEST_TIMEOUT_SECS);
+    let client = match build_http_client(None, Some(Duration::from_secs(test_timeout))) {
+        Ok(c) => c,
+        Err(error) => {
+            return ProxyProbeOutcome {
+                ok: false,
+                status: None,
+                status_text: None,
+                elapsed_ms: 0,
+                error: Some(error),
+                egress_ip: None,
+                egress_ip_error: None,
+                host_ip: None,
+                egress_changed: None,
+            };
+        }
+    };
+
+    let relay_secret = pool.get("relaySecret").and_then(Value::as_str);
+    let started = Instant::now();
+    let resp = match relay_get(&client, proxy_url, target_url, relay_secret).await {
+        Ok(r) => r,
+        Err(error) => {
+            return ProxyProbeOutcome {
+                ok: false,
+                status: None,
+                status_text: None,
+                elapsed_ms: started.elapsed().as_millis() as i64,
+                error: Some(error),
+                egress_ip: None,
+                egress_ip_error: None,
+                host_ip: None,
+                egress_changed: None,
+            };
+        }
+    };
+
+    let elapsed_ms = started.elapsed().as_millis() as i64;
+    let status = resp.status();
+    let status_code = status.as_u16();
+    let status_text = status.canonical_reason().map(str::to_string);
+    // 401/403 from the relay itself may indicate a bad/missing x-relay-secret.
+    let body_preview = if matches!(status_code, 401 | 403 | 502) {
+        resp.text().await.unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let relay_auth_err = matches!(status_code, 401 | 403)
+        && body_preview.to_ascii_lowercase().contains("unauthorized relay");
+    let ok = !relay_auth_err && (status.is_success() || status.is_client_error());
+
+    let (egress_ip, egress_ip_error, host_ip, egress_changed) = if ok {
+        let default_urls = default_egress_urls();
+        let urls = egress_urls.unwrap_or(&default_urls);
+        let egress_timeout = env_u64("EGRESS_TIMEOUT_SECS", EGRESS_TIMEOUT_SECS);
+        let egress_client =
+            build_http_client(None, Some(Duration::from_secs(egress_timeout))).unwrap_or(client);
+        let (eip, eerr) = lookup_relay_egress_ip(&egress_client, proxy_url, relay_secret, urls).await;
+
+        let hip = if let Some(hint) = host_ip_hint.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(hint.to_string())
+        } else {
+            lookup_egress_ip(&egress_client, urls).await.0
+        };
+
+        let changed = match (&eip, &hip) {
+            (Some(e), Some(h)) => Some(e != h),
+            _ => None,
+        };
+        (eip, eerr, hip, changed)
+    } else {
+        (None, None, None, None)
+    };
+
+    ProxyProbeOutcome {
+        ok,
+        status: Some(status_code),
+        status_text,
+        elapsed_ms,
+        error: if ok {
+            None
+        } else if relay_auth_err {
+            Some("Relay rejected x-relay-secret (401 Unauthorized)".to_string())
+        } else if !body_preview.is_empty() {
+            Some(format!("Relay test failed ({status_code}): {body_preview}"))
+        } else {
+            Some(format!("Relay test failed with status {status_code}"))
+        },
+        egress_ip,
+        egress_ip_error,
+        host_ip,
+        egress_changed,
+    }
+}

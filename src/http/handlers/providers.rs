@@ -290,13 +290,46 @@ pub async fn client(request: Request) -> laravel::Result<Json<Value>> {
     })))
 }
 
-/// `GET /api/providers/suggested-models` — flat list of known model ids.
-pub async fn suggested_models() -> Json<Value> {
-    let models: Vec<Value> = registry::model_ids(None)
-        .into_iter()
-        .map(|(provider, model)| json!({ "id": format!("{provider}/{model}"), "provider": provider, "model": model }))
-        .collect();
-    Json(json!({ "models": models }))
+/// `GET /api/providers/suggested-models` — fetch & cache a provider's live catalog URL, or list cached models.
+pub async fn suggested_models(request: Request) -> Json<Value> {
+    let query: std::collections::HashMap<String, String> = request
+        .uri()
+        .query()
+        .map(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(target_url) = query.get("url").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let kind = query.get("type").map(String::as_str).unwrap_or("openai");
+        let force = matches!(query.get("refresh").map(String::as_str), Some("1" | "true"));
+        let res = crate::services::gateway::model_catalog::fetch_suggested_url(target_url, kind, force).await;
+        return Json(json!({
+            "data": res.models,
+            "models": res.models,
+            "source": res.source,
+            "cached": res.cached,
+            "stale": res.stale,
+            "fetchedAt": res.fetched_at,
+            "error": res.error,
+        }));
+    }
+
+    let mut models = Vec::new();
+    for entry in registry::all() {
+        let provider = registry::alias_of(entry);
+        for model in crate::services::gateway::model_catalog::models_or_seed(entry).await {
+            if let Some(model_id) = model.get("id").and_then(Value::as_str) {
+                models.push(json!({
+                    "id": format!("{provider}/{model_id}"),
+                    "provider": provider,
+                    "model": model_id,
+                }));
+            }
+        }
+    }
+    Json(json!({ "models": models, "data": models }))
 }
 
 /// `POST /api/providers/validate` — validate a provider payload against the registry.
@@ -380,16 +413,23 @@ pub async fn test(request: Request) -> laravel::Result<Json<Value>> {
     })))
 }
 
-/// `GET /api/providers/{id}/models` — models available for a connection.
-pub async fn models(Params(id): Params<String>) -> laravel::Result<Response> {
+/// `GET /api/providers/{id}/models` — live cached models available for a connection.
+pub async fn models(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let Some(connection) = providers::get(&id).await? else {
         return Ok(Response::new(Json(json!({ "error": "Provider connection not found" }))).with_status(404));
     };
-    let provider = connection.get("provider").and_then(Value::as_str).unwrap_or("");
-    let models = registry::find(provider)
-        .map(|entry| registry::models(entry).to_vec())
-        .unwrap_or_default();
-    Ok(Response::new(Json(json!({ "models": models }))))
+    let force = request.uri().query().is_some_and(|q| {
+        url::form_urlencoded::parse(q.as_bytes()).any(|(k, v)| k == "refresh" && matches!(v.as_ref(), "1" | "true"))
+    });
+    let res = crate::services::gateway::model_catalog::get_models_for_connection(&connection, force).await;
+    Ok(Response::new(Json(json!({
+        "models": res.models,
+        "source": res.source,
+        "cached": res.cached,
+        "stale": res.stale,
+        "fetchedAt": res.fetched_at,
+        "error": res.error,
+    }))))
 }
 
 /// `POST /api/providers/{id}/test` — probe a stored connection using the real upstream client payload.

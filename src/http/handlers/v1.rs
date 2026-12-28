@@ -13,7 +13,7 @@ pub struct ModelListQuery {
 
 pub async fn models(Query(query): Query<ModelListQuery>) -> laravel::Result<Json<Value>> {
     let kind = query.kind.filter(|value| !value.is_empty() && value != "all");
-    let mut data = providers::openai_model_list(kind.as_deref());
+    let mut data = crate::services::gateway::model_catalog::openai_model_list(kind.as_deref()).await;
     for combo in combos::list().await? {
         if let Some(name) = combo.get("name").and_then(Value::as_str) {
             data.push(json!({
@@ -88,8 +88,9 @@ pub async fn catalog() -> Json<Value> {
     let mut providers_out = Vec::new();
     for entry in providers::all() {
         let alias = providers::alias_of(entry);
-        let models: Vec<Value> = providers::models(entry)
-            .iter()
+        let models: Vec<Value> = crate::services::gateway::model_catalog::models_or_seed(entry)
+            .await
+            .into_iter()
             .filter_map(|model| {
                 let id = model.get("id").and_then(Value::as_str)?;
                 Some(json!({

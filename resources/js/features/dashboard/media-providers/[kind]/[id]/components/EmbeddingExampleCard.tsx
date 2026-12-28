@@ -49,7 +49,6 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
 	// `localEndpoint` is the client origin, fixed at first paint - no effect
 	// needed to keep it in sync with anything React owns.
 	useEffect(() => {
-		void fetchFirstActiveApiKey("/v1/embeddings").then(setApiKey)
 		void fetchTunnelPublicUrl().then((url) => {
 			if (url) setTunnelEndpoint(url)
 		})
@@ -57,6 +56,10 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
 
 	const endpoint = useTunnel ? tunnelEndpoint : localEndpoint
 	const modelFull = selectedModel ? `${providerAlias}/${selectedModel}` : ""
+
+	useEffect(() => {
+		void fetchFirstActiveApiKey("/v1/embeddings", modelFull || undefined).then(setApiKey)
+	}, [modelFull])
 	const selectedEntry = embeddingModels.find((m) => m.id === selectedModel)
 	const supportsInputType = Boolean(selectedEntry?.inputType)
 	const defaultInputType = supportsInputType ? String(selectedEntry.inputType) : ""
@@ -204,13 +207,13 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
 
 				{/* API Key */}
 				<Row label="API Key">
-					<input
-						type="password"
-						value={apiKey}
-						onChange={(e) => setApiKey(e.target.value)}
-						placeholder="sk-..."
-						className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
-					/>
+					<span className="px-3 py-1.5 text-sm font-mono text-text-main bg-sidebar rounded-lg truncate block">
+						{apiKey ? (
+							`${apiKey.slice(0, 8)}${"\u2022".repeat(Math.min(20, Math.max(0, apiKey.length - 8)))}`
+						) : (
+							<span className="text-text-muted italic">No key configured</span>
+						)}
+					</span>
 				</Row>
 
 				{/* Input */}

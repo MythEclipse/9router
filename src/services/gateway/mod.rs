@@ -2,6 +2,7 @@ pub mod account_rotation;
 pub mod chat;
 pub mod kiro;
 pub mod media;
+pub mod model_catalog;
 pub mod oauth_refresh;
 pub mod opencode;
 pub mod providers;

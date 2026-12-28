@@ -7,13 +7,10 @@ use crate::services::gateway::providers;
 use crate::services::gateway::translator;
 use crate::services::storage::{combos, kv, now_iso};
 
-fn openai_model_list() -> Vec<Value> {
-    providers::openai_model_list(None)
-}
-
 /// `GET /api/v1beta/models` — Gemini-compatible model listing.
 pub async fn v1beta_models() -> Json<Value> {
-    let models = translator::openai_models_to_gemini(&openai_model_list());
+    let models =
+        translator::openai_models_to_gemini(&crate::services::gateway::model_catalog::openai_model_list(None).await);
     Json(json!({ "models": models }))
 }
 
@@ -98,7 +95,7 @@ pub async fn models_info() -> laravel::Result<Json<Value>> {
     let mut out = Vec::new();
     for entry in providers::all() {
         let alias = providers::alias_of(entry);
-        for model in providers::models(entry) {
+        for model in crate::services::gateway::model_catalog::models_or_seed(entry).await {
             let Some(id) = model.get("id").and_then(Value::as_str) else {
                 continue;
             };

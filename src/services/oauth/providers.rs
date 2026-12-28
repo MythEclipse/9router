@@ -1033,13 +1033,39 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
             };
             let data: Value = resp.json().await.unwrap_or_else(|_| json!({}));
             if let Some(tok) = data.get("access_token").and_then(Value::as_str) {
+                let mut tokens = json!({
+                    "accessToken": tok,
+                    "refreshToken": data.get("refresh_token"),
+                    "expiresIn": data.get("expires_in"),
+                });
+                if canon == "nous" {
+                    let agent_key_url = registry_str("nous", "agentKeyUrl")
+                        .unwrap_or_else(|| "https://portal.nousresearch.com/api/oauth/agent-key".to_string());
+                    let mut agent_key: Option<String> = None;
+                    if let Ok(key_resp) = client
+                        .post(&agent_key_url)
+                        .header(CONTENT_TYPE, "application/json")
+                        .header(ACCEPT, "application/json")
+                        .bearer_auth(tok)
+                        .json(&json!({ "min_ttl_seconds": 7200 }))
+                        .send()
+                        .await
+                        && key_resp.status().is_success()
+                        && let Ok(key_json) = key_resp.json::<Value>().await
+                    {
+                        agent_key = key_json.get("api_key").and_then(Value::as_str).map(str::to_string);
+                    }
+                    if let Some(map) = tokens.as_object_mut() {
+                        map.insert("apiKey".into(), json!(agent_key.as_deref().unwrap_or(tok)));
+                        map.insert(
+                            "providerSpecificData".into(),
+                            json!({ "inferenceBaseUrl": "https://inference-api.nousresearch.com/v1" }),
+                        );
+                    }
+                }
                 return json!({
                     "success": true,
-                    "tokens": {
-                        "accessToken": tok,
-                        "refreshToken": data.get("refresh_token"),
-                        "expiresIn": data.get("expires_in"),
-                    }
+                    "tokens": tokens,
                 });
             }
             let err = data

@@ -243,7 +243,7 @@ pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Resu
         return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400));
     }
 
-    let outcome = proxy::probe_proxy(&url, &target, host_ip_hint, None).await;
+    let outcome = proxy::probe_relay_pool(&pool, &url, &target, host_ip_hint, None).await;
     let tested_at = now_iso();
     let patch = json!({
         "testStatus": if outcome.ok { "active" } else { "error" },

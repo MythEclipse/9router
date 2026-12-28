@@ -12,7 +12,7 @@ export const NOUS_OAUTH_SCOPE = "inference:invoke inference:mint_agent_key"
 // validating a Portal key or OAuth token never consumes paid credits. Only
 // successful inference proves the Bearer credential was accepted; Nous can
 // return 4xx responses before authentication (e.g. 402 when Authorization is absent).
-export const NOUS_VALIDATION_MODEL = "poolside/laguna-xs-2.1:free"
+export const NOUS_VALIDATION_MODEL = "upstage/solar-mini-4-5:free"
 
 const asPositiveInteger = (value) => {
 	const parsed = Number(value)

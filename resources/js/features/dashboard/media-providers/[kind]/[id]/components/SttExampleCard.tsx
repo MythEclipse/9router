@@ -52,7 +52,6 @@ export function SttExampleCard({ providerId }) {
 
 	// `localEndpoint` is the client origin, fixed at first paint.
 	useEffect(() => {
-		void fetchFirstActiveApiKey("/v1/audio/transcriptions").then(setApiKey)
 		void fetchTunnelPublicUrl().then((url) => {
 			if (url) setTunnelEndpoint(url)
 		})
@@ -78,6 +77,10 @@ export function SttExampleCard({ providerId }) {
 
 	const endpoint = useTunnel ? tunnelEndpoint : localEndpoint
 	const modelFull = selectedModel ? `${providerAlias}/${selectedModel}` : ""
+
+	useEffect(() => {
+		void fetchFirstActiveApiKey("/v1/audio/transcriptions", modelFull || undefined).then(setApiKey)
+	}, [modelFull])
 
 	const curlSnippet = `curl -X POST ${endpoint}/v1/audio/transcriptions \\
   -H "Authorization: Bearer ${apiKey || "YOUR_KEY"}" \\

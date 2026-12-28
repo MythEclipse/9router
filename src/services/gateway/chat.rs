@@ -224,10 +224,11 @@ async fn resolve_single(model: &str) -> Vec<Target> {
         }];
     }
 
-    // Bare model id: find a registry provider that lists it.
+    // Bare model id: find a provider (from cached live catalog or registry seed) that lists it.
     for entry in providers::all() {
         let alias = providers::alias_of(entry);
-        if providers::models(entry)
+        if super::model_catalog::models_or_seed(entry)
+            .await
             .iter()
             .any(|m| m.get("id").and_then(Value::as_str) == Some(model))
         {

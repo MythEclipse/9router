@@ -3,34 +3,91 @@ import {
 	isApiKeyEndpointAllowed,
 } from "@/packages/db/src/shared/keyEndpoints"
 
-export function selectCompatibleApiKey(keys: any[], endpointPath?: string): string {
-	const active = (keys || []).filter((k) => k.isActive !== false && k.key)
-	if (!endpointPath) return active[0]?.key || ""
-	const targetKind = classifyApiKeyEndpoint(endpointPath)
-	const match = active.find((k) => {
-		const allowed = k.allowedEndpoints
-		if (!Array.isArray(allowed) || allowed.length === 0) return true
-		if (allowed.includes("*") || allowed.includes("all")) return true
-		if (isApiKeyEndpointAllowed(allowed, targetKind)) return true
-		return allowed.some(
-			(e) =>
-				typeof e === "string" &&
-				e.startsWith("/") &&
-				(endpointPath === e || endpointPath.startsWith(`${e}/`)),
-		)
+function keyIsUsable(key: any): boolean {
+	if (key?.isActive === false || !key?.key) return false
+	if (typeof key?.expiresAt === "string" && key.expiresAt.trim()) {
+		const exp = Date.parse(key.expiresAt.trim())
+		if (!Number.isNaN(exp) && exp <= Date.now()) return false
+	}
+	const tokenLimit = Number(key?.tokenLimit) || 0
+	const usedTokens = Number(key?.usedTokens) || 0
+	if (tokenLimit > 0 && usedTokens >= tokenLimit) return false
+	const requestLimit = Number(key?.requestLimit) || 0
+	const usedRequests = Number(key?.usedRequests) || 0
+	if (requestLimit > 0 && usedRequests >= requestLimit) return false
+	return true
+}
+
+function keyIsWildcardModel(key: any): boolean {
+	const raw = typeof key?.allowedModels === "string" ? key.allowedModels.trim() : ""
+	if (!raw || raw === "*") return true
+	return raw
+		.split(",")
+		.map((p: string) => p.trim())
+		.filter(Boolean)
+		.includes("*")
+}
+
+function keyAllowsModel(key: any, modelId?: string): boolean {
+	if (keyIsWildcardModel(key)) return true
+	if (!modelId) return false
+	const raw = typeof key?.allowedModels === "string" ? key.allowedModels.trim() : ""
+	const patterns = raw
+		.split(",")
+		.map((p: string) => p.trim().toLowerCase())
+		.filter(Boolean)
+	const value = modelId.trim().toLowerCase()
+	const bare = value.includes("/") ? value.split("/").pop() || value : value
+	return patterns.some((pattern: string) => {
+		if (pattern.endsWith("*")) return value.startsWith(pattern.slice(0, -1))
+		if (pattern.startsWith("*")) return value.endsWith(pattern.slice(1))
+		return value === pattern || bare === pattern
 	})
-	return match?.key || ""
+}
+
+function keyAllowsEndpoint(key: any, endpointPath?: string): boolean {
+	if (!endpointPath) return true
+	const targetKind = classifyApiKeyEndpoint(endpointPath)
+	const allowed = key?.allowedEndpoints
+	if (!Array.isArray(allowed) || allowed.length === 0) return true
+	if (allowed.includes("*") || allowed.includes("all")) return true
+	if (isApiKeyEndpointAllowed(allowed, targetKind)) return true
+	return allowed.some(
+		(e: any) =>
+			typeof e === "string" &&
+			e.startsWith("/") &&
+			(endpointPath === e || endpointPath.startsWith(`${e}/`)),
+	)
+}
+
+export function selectCompatibleApiKey(keys: any[], endpointPath?: string, modelId?: string): string {
+	const active = (keys || []).filter((k) => k.isActive !== false && k.key)
+	const endpointMatches = active.filter((k) => keyAllowsEndpoint(k, endpointPath))
+	const usable = endpointMatches.filter(keyIsUsable)
+
+	const pick = (pool: any[]) => {
+		if (modelId) {
+			const exactRestricted = pool.find((k) => !keyIsWildcardModel(k) && keyAllowsModel(k, modelId))
+			if (exactRestricted) return exactRestricted.key
+		}
+		const wildcard = pool.find(keyIsWildcardModel)
+		if (wildcard) return wildcard.key
+		return ""
+	}
+
+	return pick(usable) || pick(endpointMatches) || ""
 }
 
 /**
- * The first active API key compatible with `endpointPath`, or "" when none exists.
- * Example cards all offer "use my key" and share this lookup.
+ * The first active API key compatible with `endpointPath` (and optionally `modelId`),
+ * preferring unrestricted (`allowedModels: "*"`) keys so restricted chat keys don't
+ * fail media examples with "Model is not allowed for this API key."
  */
-export async function fetchFirstActiveApiKey(endpointPath?: string) {
+export async function fetchFirstActiveApiKey(endpointPath?: string, modelId?: string) {
 	try {
 		const res = await fetch("/api/keys")
 		const data = await res.json()
-		return selectCompatibleApiKey(data.keys || [], endpointPath)
+		return selectCompatibleApiKey(data.keys || [], endpointPath, modelId)
 	} catch {
 		return ""
 	}

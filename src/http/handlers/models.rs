@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::services::gateway::providers;
-use crate::services::storage::{combos, kv, now_iso, providers as provider_store, settings};
+use crate::services::storage::{combos, providers as provider_store, settings};
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
     match value {
@@ -281,19 +281,15 @@ pub async fn test_model(request: Request) -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "ok": false, "valid": false, "error": "Model not found" })))
 }
 
-/// `POST /api/models/catalog-sync` — refresh the catalogue metadata from the registry.
-pub async fn catalog_sync() -> laravel::Result<Json<Value>> {
-    let entries = providers::all();
-    let model_count: usize = entries.iter().map(|entry| providers::models(entry).len()).sum();
-    let snapshot = json!({
-        "providers": entries.len(),
-        "models": model_count,
-        "syncedAt": now_iso(),
-    });
-    kv::put("meta", "catalog_sync", &snapshot).await?;
-    Ok(Json(
-        json!({ "ok": true, "providers": entries.len(), "models": model_count, "syncedAt": snapshot["syncedAt"] }),
-    ))
+/// `POST /api/models/catalog-sync` — fetch & cache live catalogs from public and connected providers.
+pub async fn catalog_sync(request: Request) -> laravel::Result<Json<Value>> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let force = body.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let mut snapshot = crate::services::gateway::model_catalog::sync_all(force).await;
+    if let Some(obj) = snapshot.as_object_mut() {
+        obj.insert("ok".into(), json!(true));
+    }
+    Ok(Json(snapshot))
 }
 
 /// `GET /api/pricing` — per-model pricing from the registry.
@@ -301,7 +297,7 @@ pub async fn pricing() -> laravel::Result<Json<Value>> {
     let mut models = Map::new();
     for entry in providers::all() {
         let alias = providers::alias_of(entry);
-        for model in providers::models(entry) {
+        for model in crate::services::gateway::model_catalog::models_or_seed(entry).await {
             let Some(id) = model.get("id").and_then(Value::as_str) else {
                 continue;
             };
