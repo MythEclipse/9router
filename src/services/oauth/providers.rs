@@ -450,10 +450,18 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
     Ok(out)
 }
 
+fn oauth_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 /// Request a device authorization code for device-code OAuth providers.
 pub async fn request_device_code(provider: &str, options: &Value) -> Result<Value, String> {
     let canon = canonical_oauth_id(provider);
-    let client = reqwest::Client::new();
+    let client = oauth_http_client();
 
     match canon {
         "github" => {
@@ -729,20 +737,43 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
                 .and_then(Value::as_u64)
                 .unwrap_or(5000);
             let url = registry_str(canon, "stateUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
-            let resp = client
-                .post(format!("{url}?platform={}", urlencode(&platform)))
-                .header(CONTENT_TYPE, "application/json")
-                .header(ACCEPT, "application/json")
-                .header(USER_AGENT, &user_agent)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("X-Domain", domain)
-                .header("X-No-Authorization", "true")
-                .header("X-No-User-Id", "true")
-                .header("X-Product", "SaaS")
-                .body("{}")
-                .send()
-                .await
-                .map_err(|e| format!("CodeBuddy state request failed: {e}"))?;
+            let state_url = format!("{url}?platform={}", urlencode(&platform));
+            let mut last_err = None;
+            let mut resp_opt = None;
+            for attempt in 0..2 {
+                match client
+                    .post(&state_url)
+                    .header(CONTENT_TYPE, "application/json")
+                    .header(ACCEPT, "application/json")
+                    .header(USER_AGENT, &user_agent)
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .header("X-Domain", domain)
+                    .header("X-No-Authorization", "true")
+                    .header("X-No-User-Id", "true")
+                    .header("X-Product", "SaaS")
+                    .body("{}")
+                    .send()
+                    .await
+                {
+                    Ok(r) => {
+                        resp_opt = Some(r);
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = Some(e);
+                        if attempt == 0 && last_err.as_ref().is_some_and(|err| err.is_connect() || err.is_timeout()) {
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+            let Some(resp) = resp_opt else {
+                let err = last_err
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "unknown error".to_string());
+                return Err(format!("CodeBuddy state request failed: {err}"));
+            };
             if !resp.status().is_success() {
                 return Err(format!("CodeBuddy state error ({})", resp.status()));
             }
@@ -807,7 +838,7 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
 /// Poll for a device-code token.
 pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier: Option<&str>, extra: &Value) -> Value {
     let canon = canonical_oauth_id(provider);
-    let client = reqwest::Client::new();
+    let client = oauth_http_client();
 
     match canon {
         "github" => {
@@ -1147,7 +1178,7 @@ pub async fn exchange_tokens(
     meta: &Value,
 ) -> Result<Value, String> {
     let canon = canonical_oauth_id(provider);
-    let client = reqwest::Client::new();
+    let client = oauth_http_client();
     let default_cb = std::env::var("APP_URL")
         .ok()
         .map(|s| format!("{}/callback", s.trim_end_matches('/')))

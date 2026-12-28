@@ -272,7 +272,7 @@ pub async fn start_proxy(
                 if !code.is_empty() || !st.is_empty() {
                     let prov = provider_owned.clone();
                     let query_params = params.clone();
-                    tokio::spawn(async move {
+                    laravel::task::spawn(async move {
                         handle_callback(&prov, &st, &code, &query_params).await;
                     });
                 }
@@ -283,7 +283,7 @@ pub async fn start_proxy(
 
     let router = Router::new().route(&cb_path, get(handler));
 
-    tokio::spawn(async move {
+    laravel::task::spawn(async move {
         let _ = axum::serve(listener, router)
             .with_graceful_shutdown(async move {
                 let _ = rx.await;

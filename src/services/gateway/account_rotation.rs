@@ -1176,7 +1176,7 @@ pub async fn mark_account_unavailable(
         invalidate_quota_observation(conn_id);
         patch.insert(MODEL_LOCK_CODEBUDDY_PAID.into(), json!(lock_until));
         let cid = conn_id.to_string();
-        tokio::spawn(async move {
+        laravel::task::spawn(async move {
             crate::services::quota::observe_connection_quota(&cid).await;
         });
     } else {
