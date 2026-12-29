@@ -76,13 +76,26 @@ const dashboardTaskId = (kind) => `dashboard-job-${kind}`
  * an operator who closes the browser here still gets the work; the reattach
  * path below simply runs this again after a reload.
  */
-const followDashboardJob = async (kind, jobId, { title, pollMs = 1000, onFinal }) => {
+const formatElapsed = (startedAt?: unknown, nowMs = Date.now()) => {
+	const start = typeof startedAt === "number" ? startedAt : nowMs
+	const totalSec = Math.max(0, Math.floor((nowMs - start) / 1000))
+	const mins = Math.floor(totalSec / 60)
+	const secs = totalSec % 60
+	return `${mins}:${String(secs).padStart(2, "0")}`
+}
+
+const followDashboardJob = async (
+	kind,
+	jobId,
+	{ title, pollMs = 1000, onFinal, onProgress = null }: { title: string; pollMs?: number; onFinal?: (job: any) => void | Promise<void>; onProgress?: ((job: any) => void) | null },
+) => {
 	const taskId = dashboardTaskId(kind)
 	useTaskStore.getState().start({
 		id: taskId,
 		title,
-		message: "Starting",
-		progress: 0,
+		message: "Starting...",
+		progress: 10,
+		startedAt: Date.now(),
 		href: "/dashboard/proxy-pools",
 		onCancel: () => cancelDashboardJob(jobId),
 	})
@@ -90,6 +103,7 @@ const followDashboardJob = async (kind, jobId, { title, pollMs = 1000, onFinal }
 		const final = await pollDashboardJob(
 			jobId,
 			(job) => {
+				onProgress?.(job)
 				useTaskStore.getState().update(taskId, {
 					message: job.message || "",
 					progress: typeof job.progress === "number" ? job.progress : 0,
@@ -134,7 +148,12 @@ export default function ProxyPoolsPage() {
 	)
 	const importAbortRef = useRef(null)
 	const [deploying, setDeploying] = useState(false)
-	const [_deployLabel, setDeployLabel] = useState(null)
+	const [deployLabel, setDeployLabel] = useState<string | null>(null)
+	const [deployKind, setDeployKind] = useState<
+		"deploy-relay" | "redeploy-relay" | "redeploy-outdated" | null
+	>(null)
+	const [redeployingId, setRedeployingId] = useState<string | null>(null)
+	const [togglingId, setTogglingId] = useState<string | null>(null)
 	const [testingId, setTestingId] = useState(null)
 	const [rotatingId, setRotatingId] = useState(null)
 	const [selectedIds, setSelectedIds] = useState([])
@@ -148,7 +167,25 @@ export default function ProxyPoolsPage() {
 	const [healthChecking, setHealthChecking] = useState(false)
 	const [healthProgress, setHealthProgress] = useState({ current: 0, total: 0 })
 	const [bulkBusy, setBulkBusy] = useState(false)
+	const [bulkAction, setBulkAction] = useState<"activate" | "deactivate" | "delete" | null>(null)
 	const [confirmState, setConfirmState] = useState(null)
+	const allTasks = useTaskStore((state) => state.tasks)
+	const activeTasks = useMemo(
+		() =>
+			allTasks.filter(
+				(t) =>
+					t.state !== "done" &&
+					(t.id === PROXY_IMPORT_TASK || t.id.startsWith("dashboard-job-")),
+			),
+		[allTasks],
+	)
+	const [nowMs, setNowMs] = useState(() => Date.now())
+	const hasLiveActivity = activeTasks.length > 0 || deploying || healthChecking || importing
+	useEffect(() => {
+		if (!hasLiveActivity) return
+		const timer = setInterval(() => setNowMs(Date.now()), 1000)
+		return () => clearInterval(timer)
+	}, [hasLiveActivity])
 	const relayMenuRef = useRef(null)
 	const notify = useNotificationStore()
 	// The actions are stable store functions but the store object itself is not,
@@ -314,6 +351,8 @@ export default function ProxyPoolsPage() {
 			return
 		}
 		setDeployLabel(`Redeploying ${pool.name}`)
+		setDeployKind("redeploy-relay")
+		setRedeployingId(pool.id)
 		setDeploying(true)
 		try {
 			const { jobId, pollMs } = await startDashboardJob(
@@ -340,12 +379,15 @@ export default function ProxyPoolsPage() {
 		} finally {
 			clearStoredDashboardJob("redeploy-relay")
 			setDeploying(false)
+			setDeployKind(null)
+			setRedeployingId(null)
 			setDeployLabel(null)
 		}
 	}
 
 	const runRedeployOutdated = async () => {
 		setDeployLabel("Redeploying outdated relays")
+		setDeployKind("redeploy-outdated")
 		setDeploying(true)
 		try {
 			const { jobId, pollMs } = await startDashboardJob(
@@ -372,6 +414,7 @@ export default function ProxyPoolsPage() {
 		} finally {
 			clearStoredDashboardJob("redeploy-outdated")
 			setDeploying(false)
+			setDeployKind(null)
 			setDeployLabel(null)
 		}
 	}
@@ -543,6 +586,7 @@ export default function ProxyPoolsPage() {
 
 	const handleToggleActive = async (pool) => {
 		const next = !pool.isActive
+		setTogglingId(pool.id)
 		setProxyPools((prev) => prev.map((p) => (p.id === pool.id ? { ...p, isActive: next } : p)))
 		try {
 			const res = await fetch(`/api/proxy-pools/${pool.id}`, {
@@ -561,6 +605,8 @@ export default function ProxyPoolsPage() {
 			setProxyPools((prev) =>
 				prev.map((p) => (p.id === pool.id ? { ...p, isActive: pool.isActive } : p)),
 			)
+		} finally {
+			setTogglingId(null)
 		}
 	}
 
@@ -790,6 +836,12 @@ export default function ProxyPoolsPage() {
 			await followDashboardJob("health-check", jobId, {
 				title: "Health check",
 				pollMs,
+				onProgress: (job) => {
+					const m = /(\d+)\s*\/\s*(\d+)/.exec(String(job.message || ""))
+					if (m) {
+						setHealthProgress({ current: Number(m[1]), total: Number(m[2]) })
+					}
+				},
 				onFinal: (job) => {
 					if (job.status === "cancelled") {
 						notify.info(job.message || "Health check stopped")
@@ -916,6 +968,7 @@ export default function ProxyPoolsPage() {
 					return
 				}
 				setDeploying(true)
+				setDeployKind(kind)
 				setDeployLabel(job.title || title)
 				await followDashboardJob(kind, stored.jobId, {
 					title: job.title || title,
@@ -934,6 +987,7 @@ export default function ProxyPoolsPage() {
 				})
 				if (alive) {
 					setDeploying(false)
+					setDeployKind(null)
 					setDeployLabel(null)
 				}
 			})()
@@ -1036,6 +1090,7 @@ export default function ProxyPoolsPage() {
 	// no longer loses it: the banner follows it here, and a reload reattaches.
 	const runRelayDeploy = async (provider, form, { label, onDone }) => {
 		setDeployLabel(label)
+		setDeployKind("deploy-relay")
 		setDeploying(true)
 		try {
 			const { jobId, pollMs } = await startDashboardJob("deploy-relay", { provider, form }, label)
@@ -1059,6 +1114,7 @@ export default function ProxyPoolsPage() {
 		} finally {
 			clearStoredDashboardJob("deploy-relay")
 			setDeploying(false)
+			setDeployKind(null)
 			setDeployLabel(null)
 		}
 	}
@@ -1203,10 +1259,14 @@ export default function ProxyPoolsPage() {
 							size="sm"
 							variant="secondary"
 							icon="rocket_launch"
+							loading={deploying && deployKind === "deploy-relay"}
+							disabled={deploying && deployKind === "deploy-relay"}
 							onClick={() => setShowRelayMenu(!showRelayMenu)}
 						>
-							Deploy Relay
-							<Icon name={showRelayMenu ? "expand_less" : "expand_more"} size={18} className="ml-1" />
+							{deploying && deployKind === "deploy-relay" ? deployLabel || "Deploying..." : "Deploy Relay"}
+							{!(deploying && deployKind === "deploy-relay") && (
+								<Icon name={showRelayMenu ? "expand_less" : "expand_more"} size={18} className="ml-1" />
+							)}
 						</Button>
 
 						{showRelayMenu && (
@@ -1245,8 +1305,14 @@ export default function ProxyPoolsPage() {
 						)}
 					</div>
 
-					<Button size="sm" variant="secondary" icon="upload" onClick={openBatchImportModal}>
-						Batch Import
+					<Button
+						size="sm"
+						variant="secondary"
+						icon="upload"
+						loading={importing}
+						onClick={openBatchImportModal}
+					>
+						{importing ? "Importing..." : "Batch Import"}
 					</Button>
 					<Button size="sm" variant="secondary" icon="layers" onClick={openCreateComboModal}>
 						Create Combo
@@ -1256,6 +1322,64 @@ export default function ProxyPoolsPage() {
 					</Button>
 				</div>
 			</div>
+
+			{activeTasks.length > 0 && (
+				<div className="flex flex-col gap-2">
+					{activeTasks.map((task) => {
+						const pct =
+							typeof task.progress === "number" && Number.isFinite(task.progress)
+								? Math.min(100, Math.max(0, Math.round(task.progress)))
+								: 0
+						return (
+							<div
+								key={task.id}
+								className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 shadow-sm"
+							>
+								<div className="flex items-center gap-3">
+									<Icon
+										name="progress_activity"
+										size={20}
+										className="animate-spin text-primary shrink-0"
+									/>
+									<div className="min-w-0 flex-1">
+										<p className="text-sm font-semibold text-text-main truncate">
+											{task.title || "Working..."}
+										</p>
+										<p className="text-xs text-text-muted truncate">
+											{task.message || "In progress..."}
+										</p>
+									</div>
+									<div className="flex items-center gap-2 shrink-0">
+										<span className="text-xs tabular-nums text-text-muted">
+											{formatElapsed(task.startedAt, nowMs)}
+										</span>
+										{pct > 0 && (
+											<Badge variant="info" size="sm">
+												{pct}%
+											</Badge>
+										)}
+										{typeof task.onCancel === "function" && (
+											<Button
+												size="xs"
+												variant="ghost"
+												onClick={() => useTaskStore.getState().cancel(task.id)}
+											>
+												Cancel
+											</Button>
+										)}
+									</div>
+								</div>
+								<div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-primary/15">
+									<div
+										className="h-full rounded-full bg-primary transition-all duration-300 animate-pulse"
+										style={{ width: pct > 0 ? `${Math.max(8, pct)}%` : "33%" }}
+									/>
+								</div>
+							</div>
+						)
+					})}
+				</div>
+			)}
 
 			<Card>
 				<div className="mb-4 flex flex-wrap items-center gap-2">
@@ -1278,10 +1402,13 @@ export default function ProxyPoolsPage() {
 							size="sm"
 							variant="secondary"
 							icon="rocket_launch"
+							loading={deploying && deployKind === "redeploy-outdated"}
 							onClick={runRedeployOutdated}
 							disabled={deploying || bulkBusy || healthChecking}
 						>
-							Redeploy Outdated ({outdatedRedeployableCount})
+							{deploying && deployKind === "redeploy-outdated"
+								? "Redeploying..."
+								: `Redeploy Outdated (${outdatedRedeployableCount})`}
 						</Button>
 					)}
 					{proxyPools.length > 0 && (
@@ -1308,7 +1435,8 @@ export default function ProxyPoolsPage() {
 						<div className="ml-auto flex flex-wrap items-center gap-2">
 							<Button
 								size="sm"
-								icon={healthChecking ? "progress_activity" : "health_and_safety"}
+								icon="health_and_safety"
+								loading={healthChecking}
 								onClick={handleHealthCheck}
 								disabled={healthChecking || bulkBusy || proxyPools.length === 0}
 							>
@@ -1428,11 +1556,18 @@ export default function ProxyPoolsPage() {
 					</div>
 				) : (
 					<div className="flex flex-col divide-y divide-border-subtle">
-						{visiblePools.map((pool) => (
-							<div
-								key={pool.id}
-								className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
-							>
+						{visiblePools.map((pool) => {
+							const isRowRedeploying =
+								redeployingId === pool.id ||
+								(deploying &&
+									deployKind === "redeploy-outdated" &&
+									pool.relayUpdateAvailable &&
+									pool.canRedeploy)
+							return (
+								<div
+									key={pool.id}
+									className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+								>
 								<div className="flex items-start gap-3 min-w-0 flex-1">
 									<input
 										type="checkbox"
@@ -1511,6 +1646,30 @@ export default function ProxyPoolsPage() {
 											<Badge variant="default" size="sm">
 												{pool.boundConnectionCount || 0} bound
 											</Badge>
+											{isRowRedeploying && (
+												<Badge variant="info" size="sm">
+													<span className="inline-flex items-center gap-1">
+														<Icon name="progress_activity" size={12} className="animate-spin" />
+														Redeploying...
+													</span>
+												</Badge>
+											)}
+											{testingId === pool.id && (
+												<Badge variant="info" size="sm">
+													<span className="inline-flex items-center gap-1">
+														<Icon name="progress_activity" size={12} className="animate-spin" />
+														Testing...
+													</span>
+												</Badge>
+											)}
+											{rotatingId === pool.id && (
+												<Badge variant="info" size="sm">
+													<span className="inline-flex items-center gap-1">
+														<Icon name="progress_activity" size={12} className="animate-spin" />
+														Rotating VPN...
+													</span>
+												</Badge>
+											)}
 										</div>
 										{isComboPool(pool) ? (
 											<div className="flex flex-wrap items-center gap-1.5 mt-1">
@@ -1559,6 +1718,7 @@ export default function ProxyPoolsPage() {
 									<Toggle
 										size="sm"
 										checked={pool.isActive === true}
+										disabled={togglingId === pool.id}
 										onChange={() => handleToggleActive(pool)}
 									/>
 									{!isComboPool(pool) && pool.vpnRotateUrl && (
@@ -1580,11 +1740,21 @@ export default function ProxyPoolsPage() {
 									{!isComboPool(pool) && isRelayPool(pool) && (
 										<button
 											onClick={() => runRelayRedeploy(pool)}
-											className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
-											title={pool.canRedeploy ? "Redeploy relay" : "Save API key to enable redeploy"}
+											className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary disabled:opacity-60"
+											title={
+												isRowRedeploying
+													? "Redeploying relay..."
+													: pool.canRedeploy
+														? "Redeploy relay"
+														: "Save API key to enable redeploy"
+											}
 											disabled={deploying}
 										>
-											<Icon name="rocket_launch" size={18} />
+											<Icon
+												name={isRowRedeploying ? "progress_activity" : "rocket_launch"}
+												size={18}
+												className={isRowRedeploying ? "animate-spin text-primary" : undefined}
+											/>
 										</button>
 									)}
 									<button
@@ -1615,7 +1785,8 @@ export default function ProxyPoolsPage() {
 									</button>
 								</div>
 							</div>
-						))}
+							)
+						})}
 					</div>
 				)}
 

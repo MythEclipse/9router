@@ -113,11 +113,15 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 						limits.
 					</p>
 				</div>
-				{savedFlash && (
+				{saving ? (
+					<Badge variant="info" size="sm">
+						Saving...
+					</Badge>
+				) : savedFlash ? (
 					<Badge variant="success" size="sm">
 						Saved
 					</Badge>
-				)}
+				) : null}
 			</div>
 
 			<Select

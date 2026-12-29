@@ -554,6 +554,20 @@ async fn run_dashboard_job(id: String, kind: String, payload: Value) {
     match kind.as_str() {
         "deploy-relay" => {
             let provider = payload.get("provider").and_then(Value::as_str).unwrap_or("").trim();
+            let provider_label = match provider {
+                "vercel" => "Vercel",
+                "cloudflare" => "Cloudflare Worker",
+                "netlify" => "Netlify",
+                other => other,
+            };
+            update_dashboard_job(
+                &id,
+                json!({
+                    "progress": 20,
+                    "message": format!("Deploying {provider_label} relay..."),
+                }),
+            )
+            .await;
             let form = payload.get("form").cloned().unwrap_or_else(|| json!({}));
             let res = match provider {
                 "vercel" => {
@@ -611,6 +625,20 @@ async fn run_dashboard_job(id: String, kind: String, payload: Value) {
         }
         "redeploy-relay" => {
             let pool_id = payload.get("poolId").and_then(Value::as_str).unwrap_or("").trim();
+            let pool_name = crate::services::storage::proxy_pools::get(pool_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|p| p.get("name").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| pool_id.to_string());
+            update_dashboard_job(
+                &id,
+                json!({
+                    "progress": 25,
+                    "message": format!("Redeploying {pool_name}..."),
+                }),
+            )
+            .await;
             let overrides = payload.get("overrides");
             match crate::services::relay_deploy::redeploy_pool(pool_id, overrides).await {
                 Ok(deployed) => {
@@ -641,6 +669,14 @@ async fn run_dashboard_job(id: String, kind: String, payload: Value) {
             }
         }
         "redeploy-outdated" => {
+            update_dashboard_job(
+                &id,
+                json!({
+                    "progress": 20,
+                    "message": "Redeploying outdated relays...",
+                }),
+            )
+            .await;
             let summary = crate::services::relay_deploy::redeploy_outdated_pools().await;
             let attempted = summary.get("attempted").and_then(Value::as_u64).unwrap_or(0);
             let succeeded = summary.get("succeeded").and_then(Value::as_u64).unwrap_or(0);
