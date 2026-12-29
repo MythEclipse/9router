@@ -113,6 +113,9 @@ pub async fn index(request: Request) -> laravel::Result<Json<Value>> {
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     if let Some(map) = body.as_object_mut() {
+        map.remove("relaySecret");
+        map.remove("relayDeployConfig");
+        map.remove("deployToken");
         let missing_type = map
             .get("type")
             .and_then(Value::as_str)
@@ -225,6 +228,39 @@ pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Re
     Ok(Response::new(Json(redact_pool(updated))))
 }
 
+async fn clear_dangling_strategy_refs(deleted_ids: &[String]) {
+    if deleted_ids.is_empty() {
+        return;
+    }
+    let Ok(mut current) = crate::services::storage::settings::read().await else {
+        return;
+    };
+    let mut changed = false;
+    if let Some(strategies) = current.get_mut("providerStrategies").and_then(Value::as_object_mut) {
+        let mut empty_keys = Vec::new();
+        for (prov, entry) in strategies.iter_mut() {
+            if let Some(obj) = entry.as_object_mut()
+                && obj
+                    .get("proxyPoolId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|pid| deleted_ids.iter().any(|d| d == pid))
+            {
+                obj.remove("proxyPoolId");
+                changed = true;
+                if obj.is_empty() {
+                    empty_keys.push(prov.clone());
+                }
+            }
+        }
+        for key in empty_keys {
+            strategies.remove(&key);
+        }
+    }
+    if changed {
+        let _ = crate::services::storage::settings::write(&current).await;
+    }
+}
+
 pub async fn destroy(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let force = request
         .uri()
@@ -242,6 +278,7 @@ pub async fn destroy(Params(id): Params<String>, request: Request) -> laravel::R
         }
     }
     if store::delete(&id).await? {
+        clear_dangling_strategy_refs(std::slice::from_ref(&id)).await;
         Ok(Response::new(Json(json!({ "ok": true }))))
     } else {
         Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404))
@@ -300,7 +337,7 @@ pub async fn bulk_destroy(request: Request) -> laravel::Result<Response> {
         return Ok(Response::new(Json(json!({ "error": "No proxy pools selected" }))).with_status(400));
     }
     let connections = provider_store::list().await.unwrap_or_default();
-    let mut deleted_count = 0usize;
+    let mut deleted_ids = Vec::new();
     let mut skipped_bound_count = 0usize;
     let mut bound_connections = 0usize;
     for id in ids {
@@ -311,9 +348,11 @@ pub async fn bulk_destroy(request: Request) -> laravel::Result<Response> {
             continue;
         }
         if store::delete(&id).await? {
-            deleted_count += 1;
+            deleted_ids.push(id);
         }
     }
+    let deleted_count = deleted_ids.len();
+    clear_dangling_strategy_refs(&deleted_ids).await;
     if !is_all && deleted_count == 0 && skipped_bound_count > 0 {
         return Ok(Response::new(Json(json!({
             "error": "Selected proxy pools are still bound to connections",

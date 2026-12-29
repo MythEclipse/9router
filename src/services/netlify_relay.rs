@@ -254,7 +254,7 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
         "relayProjectName": name,
         "relaySiteId": deployed.site_id,
         "type": "netlify",
-        "noProxy": "",
+        "noProxy": crate::services::gateway::proxy::DEFAULT_NO_PROXY,
         "isActive": true,
         "strictProxy": false,
         "relayCodeVersion": crate::services::relay_deploy::RELAY_CODE_VERSION,

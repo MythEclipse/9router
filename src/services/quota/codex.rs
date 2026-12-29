@@ -109,7 +109,16 @@ pub async fn reset_credits(connection: &Value, redeem: bool) -> (u16, Value) {
     if token.is_empty() {
         return (401, json!({ "error": "Missing Codex access token" }));
     }
-    let client = reqwest::Client::new();
+    let proxy = crate::services::gateway::proxy::resolve_proxy_for_request(
+        "codex",
+        Some(connection),
+        Some(RESET_CREDITS_URL),
+        &[],
+    )
+    .await;
+    let client =
+        crate::services::gateway::proxy::RelayClient::new(proxy.as_ref(), Some(std::time::Duration::from_secs(25)))
+            .unwrap_or_default();
     let req = if redeem {
         client.post(RESET_CREDITS_URL).bearer_auth(token).json(&json!({}))
     } else {

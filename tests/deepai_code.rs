@@ -142,7 +142,7 @@ async fn deepai_code_usage_fetcher_sends_headers_and_handles_403() {
         let _ = axum::serve(listener, app).await;
     });
 
-    let client = reqwest::Client::new();
+    let client = app::services::gateway::proxy::RelayClient::default();
     let conn = json!({ "apiKey": "uuid-test-key" });
 
     let (status, body) = fetch_deepai_code_from_url(&client, &format!("http://{addr}/theos"), &conn)

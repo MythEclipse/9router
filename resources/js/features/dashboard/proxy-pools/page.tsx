@@ -233,6 +233,7 @@ export default function ProxyPoolsPage() {
 		} catch (error) {
 			notify.error(error?.message || "Redeploy failed")
 		} finally {
+			clearStoredDashboardJob("redeploy-relay")
 			setDeploying(false)
 			setDeployLabel(null)
 		}
@@ -264,6 +265,7 @@ export default function ProxyPoolsPage() {
 		} catch (error) {
 			notify.error(error?.message || "Redeploy failed")
 		} finally {
+			clearStoredDashboardJob("redeploy-outdated")
 			setDeploying(false)
 			setDeployLabel(null)
 		}
@@ -931,6 +933,7 @@ export default function ProxyPoolsPage() {
 		} catch (error) {
 			notify.error(error?.message || "Deploy failed")
 		} finally {
+			clearStoredDashboardJob("deploy-relay")
 			setDeploying(false)
 			setDeployLabel(null)
 		}

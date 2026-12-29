@@ -32,14 +32,25 @@ pub async fn update(request: Request) -> laravel::Result<Json<Value>> {
             map.remove(*key);
         }
     }
+    let previous = settings::read().await.ok();
     let merged = settings::merge(&patch).await?;
 
     // For noAuth providers (e.g. OpenCode), the UI edits settings.providerStrategies rather
-    // than connection rows. Clear any stale connection-level proxyPoolId so the two stay aligned.
+    // than connection rows. Clear any stale connection-level proxyPoolId across both previous
+    // and newly supplied strategy keys (including when a key is removed to reset to Default).
     if let Some(strategies) = patch.get("providerStrategies").and_then(Value::as_object) {
-        let no_auth_ids: Vec<&str> = strategies
-            .keys()
-            .map(String::as_str)
+        let mut candidate_ids: std::collections::BTreeSet<&str> = strategies.keys().map(String::as_str).collect();
+        if let Some(prev_strats) = previous
+            .as_ref()
+            .and_then(|s| s.get("providerStrategies"))
+            .and_then(Value::as_object)
+        {
+            for k in prev_strats.keys() {
+                candidate_ids.insert(k.as_str());
+            }
+        }
+        let no_auth_ids: Vec<&str> = candidate_ids
+            .into_iter()
             .filter(|id| {
                 crate::services::gateway::providers::find(id)
                     .is_some_and(crate::services::gateway::providers::no_auth)

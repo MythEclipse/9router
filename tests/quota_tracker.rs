@@ -262,7 +262,7 @@ async fn codebuddy_quota_parses_refill_and_bonus_packs_in_order() {
     use app::services::quota::providers_ext::{fetch_codebuddy_from_url, parse_codebuddy_usage_response};
 
     let base = start_codebuddy_mock().await;
-    let client = reqwest::Client::new();
+    let client = app::services::gateway::proxy::RelayClient::default();
     let conn = json!({ "accessToken": "cb-test-token" });
 
     for (provider, path) in [

@@ -264,7 +264,11 @@ async function sendViaWreq(url, method, headers, body) {{
   const plain = {{}};
   for (const [key, value] of headers) plain[key] = value;
   const init = {{ method, headers: plain, emulation: {{ tlsOptions: {{ cipherList: CIPHERS }} }} }};
-  if (body !== null) init.body = await new Response(body).text();
+  if (body !== null) {{
+    const ct = String(headers.get("content-type") || "").toLowerCase();
+    const isText = /^(text\/|[^;]*json|[^;]*xml|[^;]*urlencoded|[^;]*javascript)/i.test(ct) || !ct;
+    init.body = isText ? await new Response(body).text() : Buffer.from(await new Response(body).arrayBuffer());
+  }}
   const upstream = await wreq.fetch(url, init);
   const out = new Headers();
   if (upstream.headers && typeof upstream.headers.forEach === "function") {{
@@ -432,7 +436,8 @@ async fn upsert_relay_pool(
     existing_pool_id: Option<&str>,
     provider: &str,
     project_name: &str,
-    account_id: Option<&str>,
+    provider_resource_id: Option<&str>,
+    deploy_url: &str,
     record: Value,
 ) -> Result<Value, DeployError> {
     if let Some(id) = existing_pool_id {
@@ -442,6 +447,7 @@ async fn upsert_relay_pool(
             .ok_or_else(|| DeployError::new(404, "Proxy pool not found"));
     }
 
+    let normalized_url = deploy_url.trim().trim_end_matches('/');
     let pools = proxy_pools::list()
         .await
         .map_err(|e| DeployError::new(500, e.to_string()))?;
@@ -449,23 +455,48 @@ async fn upsert_relay_pool(
         if pool_relay_type(&p) != Some(provider) {
             return None;
         }
-        let existing_name = p
-            .get("relayProjectName")
-            .or_else(|| p.get("relayDeployConfig").and_then(|c| c.get("projectName")))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if existing_name != project_name {
-            return None;
-        }
-        if provider == "cloudflare" {
-            let existing_acc = p
-                .get("relayAccountId")
-                .or_else(|| p.get("relayDeployConfig").and_then(|c| c.get("accountId")))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if Some(existing_acc) != account_id {
-                return None;
+        let existing_url = proxy::pool_proxy_url(&p)
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .unwrap_or_default();
+        match provider {
+            "vercel" => {
+                let existing_pid = p
+                    .get("relayProjectId")
+                    .or_else(|| p.get("relayDeployConfig").and_then(|c| c.get("projectId")))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let pid_match = provider_resource_id.is_some_and(|rid| !rid.is_empty() && existing_pid == rid);
+                if !pid_match && existing_url != normalized_url {
+                    return None;
+                }
             }
+            "netlify" => {
+                let existing_sid = p
+                    .get("relaySiteId")
+                    .or_else(|| p.get("relayDeployConfig").and_then(|c| c.get("siteId")))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let sid_match = provider_resource_id.is_some_and(|rid| !rid.is_empty() && existing_sid == rid);
+                if !sid_match && existing_url != normalized_url {
+                    return None;
+                }
+            }
+            "cloudflare" => {
+                let existing_name = p
+                    .get("relayProjectName")
+                    .or_else(|| p.get("relayDeployConfig").and_then(|c| c.get("projectName")))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let existing_acc = p
+                    .get("relayAccountId")
+                    .or_else(|| p.get("relayDeployConfig").and_then(|c| c.get("accountId")))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if existing_name != project_name || Some(existing_acc) != provider_resource_id {
+                    return None;
+                }
+            }
+            _ => return None,
         }
         p.get("id").and_then(Value::as_str).map(str::to_string)
     });
@@ -480,7 +511,7 @@ async fn upsert_relay_pool(
     let mut create_doc = record;
     if let Some(map) = create_doc.as_object_mut() {
         map.entry("name").or_insert_with(|| json!(project_name));
-        map.entry("noProxy").or_insert_with(|| json!(""));
+        map.entry("noProxy").or_insert_with(|| json!(proxy::DEFAULT_NO_PROXY));
         map.entry("strictProxy").or_insert_with(|| json!(false));
         map.entry("isActive").or_insert_with(|| json!(true));
     }
@@ -628,7 +659,15 @@ pub async fn deploy_vercel(
             "transport": transport,
         },
     });
-    let proxy_pool = upsert_relay_pool(existing_pool_id, "vercel", &project_name, None, record).await?;
+    let proxy_pool = upsert_relay_pool(
+        existing_pool_id,
+        "vercel",
+        &project_name,
+        Some(&project_id),
+        &deploy_url,
+        record,
+    )
+    .await?;
     Ok(DeployResult { proxy_pool, deploy_url })
 }
 
@@ -738,7 +777,15 @@ pub async fn deploy_cloudflare(
             "projectName": project_name,
         },
     });
-    let proxy_pool = upsert_relay_pool(existing_pool_id, "cloudflare", &project_name, Some(account_id), record).await?;
+    let proxy_pool = upsert_relay_pool(
+        existing_pool_id,
+        "cloudflare",
+        &project_name,
+        Some(account_id),
+        &deploy_url,
+        record,
+    )
+    .await?;
     Ok(DeployResult { proxy_pool, deploy_url })
 }
 
@@ -774,7 +821,15 @@ pub async fn deploy_netlify(
             "siteId": deployed.site_id,
         },
     });
-    let proxy_pool = upsert_relay_pool(existing_pool_id, "netlify", &project_name, None, record).await?;
+    let proxy_pool = upsert_relay_pool(
+        existing_pool_id,
+        "netlify",
+        &project_name,
+        Some(&deployed.site_id),
+        &deployed.deploy_url,
+        record,
+    )
+    .await?;
     Ok(DeployResult {
         proxy_pool,
         deploy_url: deployed.deploy_url,

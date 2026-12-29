@@ -1998,12 +1998,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 .and_then(|c| c.get("name").or_else(|| c.get("id")).and_then(Value::as_str))
                 .unwrap_or("no-auth")
                 .to_string();
-            let proxy_label = upstream
+            let mut proxy_label = upstream
                 .proxy
                 .as_ref()
                 .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
-            let proxy_redacted = upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
-            let proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
+            let mut proxy_redacted = upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
+            let mut proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
             if let Some(ref p) = upstream.proxy {
                 crate::services::console_log::push(format!(
                     "[INFO] [PROXY] {prov_upper} | {} | pool={} ({}) | conn={conn_label}",
@@ -2136,6 +2136,20 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     .await
                                 {
                                     upstream = rebuilt;
+                                    proxy_label = upstream
+                                        .proxy
+                                        .as_ref()
+                                        .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
+                                    proxy_redacted = upstream
+                                        .proxy
+                                        .as_ref()
+                                        .map(|p| super::proxy::redact_proxy_url(&p.url));
+                                    proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
+                                    if let Ok(fresh) =
+                                        super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
+                                    {
+                                        client_http = fresh;
+                                    }
                                     req_headers = upstream.headers.clone();
                                     let (new_body, new_renamed) = build_upstream_body(
                                         upstream.format,
@@ -2300,6 +2314,15 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         .clone()
                                         .unwrap_or_else(|| next_proxy.source.to_string());
                                     upstream.proxy = Some(next_proxy);
+                                    proxy_label = upstream
+                                        .proxy
+                                        .as_ref()
+                                        .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
+                                    proxy_redacted = upstream
+                                        .proxy
+                                        .as_ref()
+                                        .map(|p| super::proxy::redact_proxy_url(&p.url));
+                                    proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
                                     vpn_rotated_this_attempt = false;
                                     if let Ok(fresh) =
                                         super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
@@ -2551,6 +2574,15 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         .clone()
                                         .unwrap_or_else(|| next_proxy.source.to_string());
                                     upstream.proxy = Some(next_proxy);
+                                    proxy_label = upstream
+                                        .proxy
+                                        .as_ref()
+                                        .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
+                                    proxy_redacted = upstream
+                                        .proxy
+                                        .as_ref()
+                                        .map(|p| super::proxy::redact_proxy_url(&p.url));
+                                    proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
                                     vpn_rotated_this_attempt = false;
                                     if upstream.opencode_session.is_some() {
                                         let fresh_ses = opencode::generate_session_id();

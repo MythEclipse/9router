@@ -1346,6 +1346,7 @@ async fn relay_get(
     let (origin, path) = split_relay_target(target_url).ok_or_else(|| format!("Invalid target URL: {target_url}"))?;
     let mut req = client
         .get(relay_url)
+        .header(reqwest::header::USER_AGENT, "9Router")
         .header("x-relay-target", origin)
         .header("x-relay-path", path);
     if let Some(secret) = relay_secret.filter(|s| !s.is_empty()) {

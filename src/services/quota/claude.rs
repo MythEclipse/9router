@@ -81,7 +81,16 @@ pub async fn consume_reset_grant(connection: &Value, grant_id: Option<&str>) -> 
     if token.is_empty() {
         return (401, json!({ "error": "Missing Claude access token" }));
     }
-    let client = reqwest::Client::new();
+    let proxy = crate::services::gateway::proxy::resolve_proxy_for_request(
+        "claude",
+        Some(connection),
+        Some(RESET_URL),
+        &[],
+    )
+    .await;
+    let client =
+        crate::services::gateway::proxy::RelayClient::new(proxy.as_ref(), Some(std::time::Duration::from_secs(25)))
+            .unwrap_or_default();
     let body = match grant_id {
         Some(id) if !id.is_empty() => json!({ "grant_id": id }),
         _ => json!({}),

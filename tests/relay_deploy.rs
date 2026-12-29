@@ -595,3 +595,38 @@ async fn dashboard_health_check_runs_concurrently_and_reports_counts(app: Applic
     }
     assert!(done, "health-check dashboard job did not finish");
 }
+
+#[laravel::test]
+async fn deleting_pool_clears_dangling_provider_strategy_reference(app: Application) {
+    use app::services::storage::{proxy_pools, settings};
+
+    let session = login(&app).await;
+    proxy_pools::create(&json!({
+        "id": "pool-to-delete",
+        "name": "Temp Pool",
+        "proxyUrl": "https://temp-pool.vercel.app",
+        "type": "vercel",
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+
+    settings::write(&json!({
+        "providerStrategies": {
+            "opencode": { "proxyPoolId": "pool-to-delete" }
+        }
+    }))
+    .await
+    .unwrap();
+
+    app.delete("/api/proxy-pools/pool-to-delete")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+
+    let after = settings::read().await.unwrap();
+    let opencode_pid = after
+        .pointer("/providerStrategies/opencode/proxyPoolId")
+        .and_then(Value::as_str);
+    assert_eq!(opencode_pid, None, "dangling proxyPoolId should be cleared on delete");
+}
