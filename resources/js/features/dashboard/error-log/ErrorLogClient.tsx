@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Button, Card, PageShell } from "@/shared/components"
+import { Button, Card, ConfirmModal, PageShell } from "@/shared/components"
+import { useNotificationStore } from "@/store/notificationStore"
 import Icon from "@/shared/components/Icon"
 
 function getStatusBadge(code) {
@@ -35,12 +36,17 @@ function getStatusBadge(code) {
 export default function ErrorLogClient() {
 	const [logs, setLogs] = useState([])
 	const [loading, setLoading] = useState(true)
+	const [refreshing, setRefreshing] = useState(false)
+	const [clearing, setClearing] = useState(false)
+	const [confirmClear, setConfirmClear] = useState(false)
 	const [copiedId, setCopiedId] = useState(null)
 	const [expandedIds, setExpandedIds] = useState(new Set())
 	const [search, setSearch] = useState("")
 	const [statusFilter, setStatusFilter] = useState("all")
+	const notify = useNotificationStore()
 
-	const fetchLogs = useCallback(async (): Promise<void> => {
+	const fetchLogs = useCallback(async (isManual = false): Promise<void> => {
+		if (isManual) setRefreshing(true)
 		try {
 			const res = await fetch("/api/error-logs", { cache: "no-store" })
 			if (res.ok) {
@@ -49,8 +55,10 @@ export default function ErrorLogClient() {
 			}
 		} catch (err) {
 			console.error("Failed to load error logs:", err)
+			if (isManual) notify.error("Failed to refresh error logs")
 		} finally {
 			setLoading(false)
+			setRefreshing(false)
 		}
 	}, [])
 
@@ -66,19 +74,36 @@ export default function ErrorLogClient() {
 	}, [fetchLogs])
 
 	const handleClear = async () => {
-		if (!window.confirm("Clear all recorded error logs?")) return
+		setConfirmClear(false)
+		setClearing(true)
 		try {
 			const res = await fetch("/api/error-logs", { method: "DELETE" })
-			if (res.ok) setLogs([])
+			if (res.ok) {
+				setLogs([])
+				notify.success("Error logs cleared")
+			} else {
+				notify.error("Failed to clear error logs")
+			}
 		} catch (err) {
 			console.error("Failed to clear error logs:", err)
+			notify.error("Failed to clear error logs")
+		} finally {
+			setClearing(false)
 		}
 	}
 
 	const copyText = (text, id) => {
-		navigator.clipboard.writeText(text)
-		setCopiedId(id)
-		setTimeout(() => setCopiedId(null), 2000)
+		if (!navigator.clipboard?.writeText) {
+			notify.error("Clipboard unavailable in this browser context")
+			return
+		}
+		navigator.clipboard
+			.writeText(text)
+			.then(() => {
+				setCopiedId(id)
+				setTimeout(() => setCopiedId(null), 2000)
+			})
+			.catch(() => notify.error("Failed to copy to clipboard"))
 	}
 
 	const copyAll = () => {
@@ -174,12 +199,26 @@ export default function ErrorLogClient() {
 								>
 									{copiedId === "all" ? "Copied" : "Copy Filtered"}
 								</Button>
-								<Button size="sm" variant="danger" icon="delete" onClick={handleClear}>
+								<Button
+									size="sm"
+									variant="danger"
+									icon="delete"
+									loading={clearing}
+									disabled={clearing}
+									onClick={() => setConfirmClear(true)}
+								>
 									Clear All
 								</Button>
 							</>
 						)}
-						<Button size="sm" variant="ghost" icon="refresh" onClick={fetchLogs} title="Refresh logs" />
+						<Button
+							size="sm"
+							variant="ghost"
+							icon="refresh"
+							loading={refreshing}
+							onClick={() => void fetchLogs(true)}
+							title="Refresh logs"
+						/>
 					</div>
 				</div>
 
@@ -373,6 +412,16 @@ export default function ErrorLogClient() {
 					</div>
 				</Card>
 			</div>
+			<ConfirmModal
+				isOpen={confirmClear}
+				onClose={() => setConfirmClear(false)}
+				onConfirm={handleClear}
+				title="Clear Error Logs"
+				message="Clear all recorded error logs?"
+				confirmText="Clear All"
+				variant="danger"
+				loading={clearing}
+			/>
 		</PageShell>
 	)
 }

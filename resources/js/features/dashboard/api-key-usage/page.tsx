@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Badge, Card, Toggle } from "@/shared/components"
+import { Badge, Button, Card, Toggle } from "@/shared/components"
 
 function formatNumber(n) {
 	const v = Number(n) || 0
@@ -181,12 +181,14 @@ function KeyCard({ k, expanded, onToggle }) {
 export default function ApiKeyUsagePage() {
 	const [keys, setKeys] = useState([])
 	const [loading, setLoading] = useState(true)
+	const [refreshing, setRefreshing] = useState(false)
 	const [error, setError] = useState("")
 	const [expandedId, setExpandedId] = useState(null)
 	const [autoRefresh, setAutoRefresh] = useState(false)
 	const [updatedAt, setUpdatedAt] = useState(null)
 
-	const load = useCallback(async () => {
+	const load = useCallback(async (isManual = false) => {
+		if (isManual) setRefreshing(true)
 		try {
 			const res = await fetch("/api/usage/api-keys", { cache: "no-store" })
 			if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -198,6 +200,7 @@ export default function ApiKeyUsagePage() {
 			setError(e.message || "Failed to load")
 		} finally {
 			setLoading(false)
+			setRefreshing(false)
 		}
 	}, [])
 
@@ -230,12 +233,26 @@ export default function ApiKeyUsagePage() {
 				<div className="flex items-center gap-3">
 					<span className="text-xs text-text-muted">Auto refresh 10s</span>
 					<Toggle checked={autoRefresh} onChange={setAutoRefresh} />
+					<Button
+						size="sm"
+						variant="outline"
+						icon="refresh"
+						loading={refreshing}
+						onClick={() => void load(true)}
+					>
+						Refresh
+					</Button>
 				</div>
 			</div>
 
 			{error && (
 				<Card className="border-red-300 bg-red-500/5">
-					<p className="text-sm text-red-500">{error}</p>
+					<div className="flex items-center justify-between gap-3">
+						<p className="text-sm text-red-500">{error}</p>
+						<Button size="sm" variant="outline" loading={refreshing} onClick={() => void load(true)}>
+							Retry
+						</Button>
+					</div>
 				</Card>
 			)}
 

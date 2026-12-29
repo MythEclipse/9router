@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Button, CardSkeleton } from "@/shared/components"
 
 /** One row of the trail, grouped so a reader can scan verbs of the same resource together. */
 function Entry({ entry }) {
@@ -58,6 +59,7 @@ export default function AuditLogPage() {
 	const [loading, setLoading] = useState(true)
 	const [limit, setLimit] = useState("100")
 	const [action, setAction] = useState("all")
+	const [refreshKey, setRefreshKey] = useState(0)
 
 	useEffect(() => {
 		let alive = true
@@ -83,7 +85,7 @@ export default function AuditLogPage() {
 		return () => {
 			alive = false
 		}
-	}, [limit, action])
+	}, [limit, action, refreshKey])
 
 	const entries = data?.entries || []
 	const actionOptions = Array.from(
@@ -140,12 +142,28 @@ export default function AuditLogPage() {
 							))}
 						</select>
 					</label>
+					<Button
+						size="sm"
+						variant="outline"
+						icon="refresh"
+						loading={loading}
+						onClick={() => setRefreshKey((k) => k + 1)}
+					>
+						Refresh
+					</Button>
 				</div>
 			</div>
 
 			<div className="rounded-xl border border-border bg-surface-2 p-4">
-				{loading && <div className="text-sm text-text-muted">Loading the trail…</div>}
-				{!loading && error && <div className="text-sm text-danger">{error}</div>}
+				{loading && <CardSkeleton />}
+				{!loading && error && (
+					<div className="flex items-center justify-between gap-3 text-sm text-danger">
+						<span>{error}</span>
+						<Button size="sm" variant="outline" onClick={() => setRefreshKey((k) => k + 1)}>
+							Retry
+						</Button>
+					</div>
+				)}
 				{!loading && !error && entries.length === 0 && (
 					<div className="text-sm text-text-muted">
 						Nothing has been changed yet. Creating a connection, editing a budget or swapping a pricing

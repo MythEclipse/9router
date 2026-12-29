@@ -37,6 +37,7 @@ import {
 import { AI_PROVIDERS, resolveProviderId } from "@/shared/constants/providers"
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard"
 import { invalidateModelCaps, useModelCaps } from "@/shared/hooks/useModelCaps"
+import { useNotificationStore } from "@/store/notificationStore"
 import Icon from "@/shared/components/Icon"
 import {
 	addCapModel,
@@ -138,7 +139,7 @@ export default function CombosPage() {
 			const previewRes = await fetch(`/api/combos/presets?source=${source}`)
 			const preview = await previewRes.json()
 			if (!previewRes.ok) {
-				alert(preview.error || `Failed to preview ${label}`)
+				useNotificationStore.getState().error(preview.error || `Failed to preview ${label}`)
 				return
 			}
 
@@ -147,12 +148,14 @@ export default function CombosPage() {
 			const total = (preview.items || []).length
 
 			if (total === 0) {
-				alert(`No ${label} models available to generate.`)
+				useNotificationStore.getState().info(`No ${label} models available to generate.`)
 				return
 			}
 
 			if (toCreate === 0) {
-				alert(`All ${total} ${label} combos already exist. Nothing to create.`)
+				useNotificationStore
+					.getState()
+					.info(`All ${total} ${label} combos already exist. Nothing to create.`)
 				return
 			}
 
@@ -171,21 +174,23 @@ export default function CombosPage() {
 						})
 						const data = await res.json()
 						if (!res.ok) {
-							alert(data.error || `Failed to generate ${label}`)
+							useNotificationStore.getState().error(data.error || `Failed to generate ${label}`)
+							setConfirmState((prev) => (prev ? { ...prev, loading: false } : null))
 							return
 						}
 						await fetchData()
 						setConfirmState(null)
+						useNotificationStore.getState().success(`Generated ${label} combos`)
 					} catch (error) {
 						console.log(`Error generating ${label}:`, error)
-						alert(`Failed to generate ${label}`)
+						useNotificationStore.getState().error(`Failed to generate ${label}`)
 						setConfirmState((prev) => (prev ? { ...prev, loading: false } : null))
 					}
 				},
 			})
 		} catch (error) {
 			console.log(`Error previewing ${label}:`, error)
-			alert(`Failed to preview ${label}`)
+			useNotificationStore.getState().error(`Failed to preview ${label}`)
 		} finally {
 			setPresetLoading(null)
 		}
@@ -257,11 +262,12 @@ export default function CombosPage() {
 				await fetchData()
 				setShowCreateModal(false)
 			} else {
-				const err = await res.json()
-				alert(err.error || "Failed to create combo")
+				const err = await res.json().catch(() => ({}))
+				useNotificationStore.getState().error(err.error || "Failed to create combo")
 			}
 		} catch (error) {
 			console.log("Error creating combo:", error)
+			useNotificationStore.getState().error("Failed to create combo")
 		}
 	}
 
@@ -277,11 +283,12 @@ export default function CombosPage() {
 				await fetchData()
 				setEditingCombo(null)
 			} else {
-				const err = await res.json()
-				alert(err.error || "Failed to update combo")
+				const err = await res.json().catch(() => ({}))
+				useNotificationStore.getState().error(err.error || "Failed to update combo")
 			}
 		} catch (error) {
 			console.log("Error updating combo:", error)
+			useNotificationStore.getState().error("Failed to update combo")
 		}
 	}
 
@@ -294,14 +301,15 @@ export default function CombosPage() {
 			const res = await fetch(`/api/combos/${combo.id}/duplicate`, { method: "POST" })
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}))
-				alert(err.error || "Failed to copy combo")
+				useNotificationStore.getState().error(err.error || "Failed to copy combo")
 				return
 			}
 			invalidateModelCaps()
 			await fetchData()
+			useNotificationStore.getState().success("Combo duplicated")
 		} catch (error) {
 			console.log("Error copying combo:", error)
-			alert("Failed to copy combo")
+			useNotificationStore.getState().error("Failed to copy combo")
 		}
 	}
 
@@ -369,10 +377,16 @@ export default function CombosPage() {
 					clearSelection()
 					setConfirmState(null)
 					invalidateModelCaps()
-					if (failed > 0) alert(`Deleted with ${failed} failure${failed === 1 ? "" : "s"}.`)
+					if (failed > 0) {
+						useNotificationStore
+							.getState()
+							.warning(`Deleted with ${failed} failure${failed === 1 ? "" : "s"}.`)
+					} else {
+						useNotificationStore.getState().success("Selected combos deleted")
+					}
 				} catch (error) {
 					console.log("Error bulk deleting combos:", error)
-					alert("Failed to delete selected combos")
+					useNotificationStore.getState().error("Failed to delete selected combos")
 					setConfirmState((prev) => (prev ? { ...prev, loading: false } : null))
 				} finally {
 					setBulkBusy(false)
@@ -418,7 +432,7 @@ export default function CombosPage() {
 			await persistComboStrategies(updated)
 		} catch (error) {
 			console.log("Error bulk updating combo strategy:", error)
-			alert("Failed to update strategy for selected combos")
+			useNotificationStore.getState().error("Failed to update strategy for selected combos")
 		} finally {
 			setBulkBusy(false)
 		}
@@ -1420,16 +1434,19 @@ function ComboFormModal({
 	const handleSave = async () => {
 		if (!validateName(name)) return
 		setSaving(true)
-		const customContext = Math.floor(Number(contextInput))
-		await onSave({
-			name: name.trim(),
-			models,
-			contextWindow:
-				contextMode === "custom" && Number.isFinite(customContext) && customContext > 0
-					? customContext
-					: 0,
-		})
-		setSaving(false)
+		try {
+			const customContext = Math.floor(Number(contextInput))
+			await onSave({
+				name: name.trim(),
+				models,
+				contextWindow:
+					contextMode === "custom" && Number.isFinite(customContext) && customContext > 0
+						? customContext
+						: 0,
+			})
+		} finally {
+			setSaving(false)
+		}
 	}
 
 	// What the combo publishes when left on auto.

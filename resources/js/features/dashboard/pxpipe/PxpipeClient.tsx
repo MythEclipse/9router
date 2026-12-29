@@ -75,21 +75,27 @@ export default function PxpipeClient() {
 	const [logs, setLogs] = useState(null)
 	const [windowId, setWindowId] = useState("last7d")
 	const [loading, setLoading] = useState(true)
+	const [error, setError] = useState<string | null>(null)
 
 	const refresh = useCallback(async () => {
+		setLoading(true)
+		setError(null)
 		try {
 			const [statusRes, statsRes, logsRes] = await Promise.all([
 				fetch("/api/pxpipe/status", { headers: { "Cache-Control": "no-store" } }),
 				fetch("/api/pxpipe/stats"),
 				fetch("/api/pxpipe/logs?limit=50"),
 			])
-			setStatus(await statusRes.json())
-			setStats(await statsRes.json())
-			setLogs(await logsRes.json())
-			const healthRes = await fetch("/api/pxpipe/health", { method: "POST" })
-			setHealth(await healthRes.json())
-		} catch {
-			/* sections render placeholders */
+			if (!statusRes.ok && !statsRes.ok) {
+				throw new Error("Failed to load PXPIPE metrics")
+			}
+			if (statusRes.ok) setStatus(await statusRes.json().catch(() => null))
+			if (statsRes.ok) setStats(await statsRes.json().catch(() => null))
+			if (logsRes.ok) setLogs(await logsRes.json().catch(() => null))
+			const healthRes = await fetch("/api/pxpipe/health", { method: "POST" }).catch(() => null)
+			if (healthRes?.ok) setHealth(await healthRes.json().catch(() => null))
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Failed to load PXPIPE status")
 		} finally {
 			setLoading(false)
 		}
@@ -129,11 +135,22 @@ export default function PxpipeClient() {
 					>
 						Token Saver settings
 					</Link>
-					<Button size="sm" variant="ghost" onClick={refresh} disabled={loading}>
+					<Button size="sm" variant="ghost" icon="refresh" loading={loading} onClick={refresh}>
 						{loading ? "Refreshing…" : "Refresh"}
 					</Button>
 				</div>
 			</div>
+
+			{error && (
+				<Card className="p-3 border-red-500/30 bg-red-500/5">
+					<div className="flex items-center justify-between gap-3">
+						<p className="text-xs text-red-500">{error}</p>
+						<Button size="xs" variant="outline" loading={loading} onClick={refresh}>
+							Retry
+						</Button>
+					</div>
+				</Card>
+			)}
 
 			<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
 				<SummaryCard

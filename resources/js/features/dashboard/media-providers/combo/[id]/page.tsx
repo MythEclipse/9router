@@ -228,17 +228,25 @@ export default function ComboDetailPage() {
 	}
 
 	const handleToggleRoundRobin = async (enabled) => {
+		const prev = roundRobin
 		setRoundRobin(enabled)
-		const settingsRes = await fetch("/api/settings", { cache: "no-store" })
-		const s = settingsRes.ok ? await settingsRes.json() : {}
-		const updated = { ...(s.comboStrategies || {}) }
-		if (enabled) updated[combo.name] = { fallbackStrategy: "round-robin" }
-		else delete updated[combo.name]
-		await fetch("/api/settings", {
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ comboStrategies: updated }),
-		})
+		try {
+			const settingsRes = await fetch("/api/settings", { cache: "no-store" })
+			const s = settingsRes.ok ? await settingsRes.json() : {}
+			const updated = { ...(s.comboStrategies || {}) }
+			if (enabled) updated[combo.name] = { fallbackStrategy: "round-robin" }
+			else delete updated[combo.name]
+			const patchRes = await fetch("/api/settings", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ comboStrategies: updated }),
+			})
+			if (!patchRes.ok) {
+				setRoundRobin(prev)
+			}
+		} catch {
+			setRoundRobin(prev)
+		}
 	}
 
 	const handleDelete = async () => {
@@ -317,8 +325,9 @@ export default function ComboDetailPage() {
 			setTestResult({ json: JSON.stringify(maskB64(data), null, 2), imageUrl, videoUrl, latencyMs })
 		} catch (e) {
 			setTestError(e.message || "Network error")
+		} finally {
+			setTesting(false)
 		}
-		setTesting(false)
 	}
 
 	// Mask large b64_json strings to keep JSON view readable

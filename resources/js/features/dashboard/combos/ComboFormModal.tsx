@@ -137,16 +137,19 @@ export function ComboFormModal({
 	const handleSave = async () => {
 		if (!validateName(name)) return
 		setSaving(true)
-		const customContext = Math.floor(Number(contextInput))
-		await onSave({
-			name: name.trim(),
-			models,
-			contextWindow:
-				contextMode === "custom" && Number.isFinite(customContext) && customContext > 0
-					? customContext
-					: 0,
-		})
-		setSaving(false)
+		try {
+			const customContext = Math.floor(Number(contextInput))
+			await onSave({
+				name: name.trim(),
+				models,
+				contextWindow:
+					contextMode === "custom" && Number.isFinite(customContext) && customContext > 0
+						? customContext
+						: 0,
+			})
+		} finally {
+			setSaving(false)
+		}
 	}
 
 	// What the combo publishes when left on auto.

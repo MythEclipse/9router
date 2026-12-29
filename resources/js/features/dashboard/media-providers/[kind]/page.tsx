@@ -1,7 +1,8 @@
 import { Link } from "@inertiajs/react"
 import { notFound, useParams, useRouter } from "@/lib/navigation"
 import { useEffect, useState } from "react"
-import { AddCustomEmbeddingModal, Badge, Button, Card, Toggle } from "@/shared/components"
+import { AddCustomEmbeddingModal, Badge, Button, Card, CardSkeleton, Toggle } from "@/shared/components"
+import { useNotificationStore } from "@/store/notificationStore"
 import ProviderIcon from "@/shared/components/ProviderIcon"
 import {
 	AI_PROVIDERS,
@@ -195,6 +196,9 @@ export default function MediaProviderKindPage() {
 	const [customNodes, setCustomNodes] = useState([])
 	const [combos, setCombos] = useState([])
 	const [showAddCustomEmbedding, setShowAddCustomEmbedding] = useState(false)
+	const [loading, setLoading] = useState(true)
+	const [creatingCombo, setCreatingCombo] = useState(false)
+	const notify = useNotificationStore()
 
 	// webSearch/webFetch listing pages are merged into /web
 	useEffect(() => {
@@ -209,25 +213,54 @@ export default function MediaProviderKindPage() {
 
 	useEffect(() => {
 		if (!kindConfig) return
-		fetch("/api/providers", { cache: "no-store" })
-			.then((r) => r.json())
-			.then((d) => setConnections(d.connections || []))
-			.catch(() => {})
+		let cancelled = false
+		setLoading(true)
+		const requests: Promise<void>[] = [
+			fetch("/api/providers", { cache: "no-store" })
+				.then((r) => (r.ok ? r.json() : { connections: [] }))
+				.then((d) => {
+					if (!cancelled) setConnections(d.connections || [])
+				})
+				.catch(() => {}),
+		]
 		if (isEmbedding) {
-			fetch("/api/provider-nodes", { cache: "no-store" })
-				.then((r) => r.json())
-				.then((d) => setCustomNodes((d.nodes || []).filter((n) => n.type === "custom-embedding")))
-				.catch(() => {})
+			requests.push(
+				fetch("/api/provider-nodes", { cache: "no-store" })
+					.then((r) => (r.ok ? r.json() : { nodes: [] }))
+					.then((d) => {
+						if (!cancelled)
+							setCustomNodes((d.nodes || []).filter((n) => n.type === "custom-embedding"))
+					})
+					.catch(() => {}),
+			)
 		}
 		if (supportsCombo) {
-			fetch("/api/combos", { cache: "no-store" })
-				.then((r) => r.json())
-				.then((d) => setCombos(d.combos || []))
-				.catch(() => {})
+			requests.push(
+				fetch("/api/combos", { cache: "no-store" })
+					.then((r) => (r.ok ? r.json() : { combos: [] }))
+					.then((d) => {
+						if (!cancelled) setCombos(d.combos || [])
+					})
+					.catch(() => {}),
+			)
+		}
+		Promise.all(requests).finally(() => {
+			if (!cancelled) setLoading(false)
+		})
+		return () => {
+			cancelled = true
 		}
 	}, [isEmbedding, supportsCombo, kindConfig])
 
 	if (!kindConfig) return notFound()
+	if (loading) {
+		return (
+			<div className="flex flex-col gap-4">
+				<CardSkeleton />
+				<CardSkeleton />
+			</div>
+		)
+	}
 
 	const providers = getProvidersByKind(kind)
 	const kindCombos = combos.filter((c) => c.kind === kind)
@@ -245,10 +278,11 @@ export default function MediaProviderKindPage() {
 
 	const handleToggleProvider = async (providerId, newActive) => {
 		const providerConns = connections.filter((c) => c.provider === providerId)
+		const previous = connections
 		setConnections((prev) =>
 			prev.map((c) => (c.provider === providerId ? { ...c, isActive: newActive } : c)),
 		)
-		await Promise.allSettled(
+		const results = await Promise.allSettled(
 			providerConns.map((c) =>
 				fetch(`/api/providers/${c.id}`, {
 					method: "PUT",
@@ -257,27 +291,42 @@ export default function MediaProviderKindPage() {
 				}),
 			),
 		)
+		const failed = results.some(
+			(r) => r.status === "rejected" || (r.status === "fulfilled" && !r.value.ok),
+		)
+		if (failed) {
+			setConnections(previous)
+			notify.error("Failed to update provider state")
+		}
 	}
 
 	const handleCreateCombo = async () => {
-		const base = COMBO_BASE_NAMES[kind] || `${kind}-combo`
-		let name = base
-		let i = 1
-		const existing = new Set(combos.map((c) => c.name))
-		while (existing.has(name)) {
-			name = `${base}-${i++}`
-		}
-		const res = await fetch("/api/combos", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ name, models: [], kind }),
-		})
-		if (res.ok) {
-			const created = await res.json()
-			router.push(`/dashboard/media-providers/combo/${created.id}`)
-		} else {
-			const err = await res.json()
-			alert(err.error || "Failed to create combo")
+		if (creatingCombo) return
+		setCreatingCombo(true)
+		try {
+			const base = COMBO_BASE_NAMES[kind] || `${kind}-combo`
+			let name = base
+			let i = 1
+			const existing = new Set(combos.map((c) => c.name))
+			while (existing.has(name)) {
+				name = `${base}-${i++}`
+			}
+			const res = await fetch("/api/combos", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ name, models: [], kind }),
+			})
+			if (res.ok) {
+				const created = await res.json()
+				router.push(`/dashboard/media-providers/combo/${created.id}`)
+			} else {
+				const err = await res.json().catch(() => ({}))
+				notify.error(err.error || "Failed to create combo")
+			}
+		} catch (err) {
+			notify.error(err?.message || "Failed to create combo")
+		} finally {
+			setCreatingCombo(false)
 		}
 	}
 
@@ -286,7 +335,7 @@ export default function MediaProviderKindPage() {
 			{(isEmbedding || supportsCombo) && (
 				<div className="flex items-center justify-end gap-2">
 					{supportsCombo && (
-						<Button size="sm" icon="add" onClick={handleCreateCombo}>
+						<Button size="sm" icon="add" loading={creatingCombo} onClick={handleCreateCombo}>
 							Create Combo
 						</Button>
 					)}

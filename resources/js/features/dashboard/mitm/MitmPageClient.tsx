@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { MitmServerCard, MitmToolCard } from "@/features/dashboard/cli-tools/components"
+import { Button, Card, CardSkeleton } from "@/shared/components"
 import { MITM_TOOLS } from "@/shared/constants/cliTools"
 import { getModelsByProviderId } from "@/shared/constants/models"
 import {
@@ -14,6 +15,8 @@ export default function MitmPageClient() {
 	const [modelAliases, setModelAliases] = useState({})
 	const [cloudEnabled, setCloudEnabled] = useState(false)
 	const [expandedTool, setExpandedTool] = useState(null)
+	const [loading, setLoading] = useState(true)
+	const [error, setError] = useState<string | null>(null)
 	const [mitmStatus, setMitmStatus] = useState<{
 		running: boolean
 		certExists: boolean
@@ -23,66 +26,45 @@ export default function MitmPageClient() {
 		isWin?: boolean
 	}>({ running: false, certExists: false, dnsStatus: {}, hasCachedPassword: false })
 
-	const fetchConnections = async () => {
+	const loadAll = useCallback(async () => {
+		setLoading(true)
+		setError(null)
 		try {
-			const res = await fetch("/api/providers")
-			if (res.ok) {
-				const data = await res.json()
+			const [connRes, keyRes, aliasRes, settingsRes] = await Promise.all([
+				fetch("/api/providers"),
+				fetch("/api/keys"),
+				fetch("/api/models/alias"),
+				fetch("/api/settings"),
+			])
+			if (!connRes.ok && !keyRes.ok) {
+				throw new Error("Failed to load MITM configuration")
+			}
+			if (connRes.ok) {
+				const data = await connRes.json()
 				setConnections(data.connections || [])
 			}
-		} catch {
-			/* ignore */
-		}
-	}
-
-	const fetchApiKeys = async () => {
-		try {
-			const res = await fetch("/api/keys")
-			if (res.ok) {
-				const data = await res.json()
+			if (keyRes.ok) {
+				const data = await keyRes.json()
 				setApiKeys(data.keys || [])
 			}
-		} catch {
-			/* ignore */
-		}
-	}
-
-	const fetchAliases = async () => {
-		try {
-			const res = await fetch("/api/models/alias")
-			if (res.ok) {
-				const data = await res.json()
+			if (aliasRes.ok) {
+				const data = await aliasRes.json()
 				setModelAliases(data.aliases || {})
 			}
-		} catch {
-			/* ignore */
-		}
-	}
-
-	const fetchCloudSettings = async () => {
-		try {
-			const res = await fetch("/api/settings")
-			if (res.ok) {
-				const data = await res.json()
+			if (settingsRes.ok) {
+				const data = await settingsRes.json()
 				setCloudEnabled(data.cloudEnabled || false)
 			}
-		} catch {
-			/* ignore */
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Failed to load MITM page")
+		} finally {
+			setLoading(false)
 		}
-	}
+	}, [])
 
 	useEffect(() => {
-		// Each loader only publishes into state from its awaited HTTP response, so
-		// the four initial reads are scheduled instead of run inline with the
-		// effect body.
-		const load = () => {
-			void fetchConnections()
-			void fetchApiKeys()
-			void fetchAliases()
-			void fetchCloudSettings()
-		}
-		load()
-	}, [])
+		void loadAll()
+	}, [loadAll])
 
 	const getActiveProviders = () => connections.filter((c) => c.isActive !== false)
 
@@ -98,8 +80,27 @@ export default function MitmPageClient() {
 
 	const mitmTools = Object.entries(MITM_TOOLS)
 
+	if (loading) {
+		return (
+			<div className="flex w-full flex-col gap-4">
+				<CardSkeleton />
+				<CardSkeleton />
+			</div>
+		)
+	}
+
 	return (
 		<div className="flex w-full flex-col gap-6">
+			{error && (
+				<Card padding="sm" className="border-red-500/30 bg-red-500/5">
+					<div className="flex items-center justify-between gap-3">
+						<p className="text-xs text-red-500">{error}</p>
+						<Button size="xs" variant="outline" loading={loading} onClick={() => void loadAll()}>
+							Retry
+						</Button>
+					</div>
+				</Card>
+			)}
 			<div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
 				<Icon name="warning" size={16} className="text-yellow-500 mt-0.5 shrink-0" />
 				<p className="text-xs text-red-600 dark:text-yellow-400 leading-relaxed">

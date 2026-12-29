@@ -2,6 +2,7 @@ import dynamic from "@/lib/lazyComponent"
 import { useState } from "react"
 import { Button, Card } from "@/shared/components"
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard"
+import { useNotificationStore } from "@/store/notificationStore"
 import Icon from "@/shared/components/Icon"
 
 const CodeEditor = dynamic(() => import("@/shared/components/CodeEditor"), { ssr: false })
@@ -65,6 +66,7 @@ export default function TranslatorPage() {
 	const [loading, setLoading] = useState<Record<string, boolean>>({})
 	// Detected from step 1: { provider, model, sourceFormat, targetFormat }
 	const [meta, setMeta] = useState(null)
+	const notify = useNotificationStore()
 
 	const setLoad = (key, val) => setLoading((prev) => ({ ...prev, [key]: val }))
 	const setContent = (id, val) => setContents((prev) => ({ ...prev, [id]: val }))
@@ -83,6 +85,7 @@ export default function TranslatorPage() {
 	// Load file from logs/translator/
 	const handleLoad = async (stepId) => {
 		const step = STEPS.find((s) => s.id === stepId)
+		if (!step) return
 		setLoad(`load-${stepId}`, true)
 		try {
 			const res = await fetch(`/api/translator/load?file=${step.file}`)
@@ -90,13 +93,15 @@ export default function TranslatorPage() {
 			if (data.success) {
 				setContent(stepId, data.content)
 				if (stepId === 1) await detectMeta(data.content)
+				notify.success(`Loaded ${step.file}`)
 			} else {
-				alert(data.error || "File not found")
+				notify.error(data.error || "File not found")
 			}
 		} catch (e) {
-			alert(e.message)
+			notify.error(e.message || "Failed to load file")
+		} finally {
+			setLoad(`load-${stepId}`, false)
 		}
-		setLoad(`load-${stepId}`, false)
 	}
 
 	// Step 1: detect provider/format from model field
@@ -146,16 +151,17 @@ export default function TranslatorPage() {
 			})
 			const data = await res.json()
 			if (!data.success) {
-				alert(data.error)
+				notify.error(data.error || "Translation failed")
 				return
 			}
 			const str = JSON.stringify(data.result.body, null, 2)
 			setContent(3, str)
 			openNext(3)
 		} catch (e) {
-			alert(e.message)
+			notify.error(e.message || "Translation failed")
+		} finally {
+			setLoad("toOpenAI", false)
 		}
-		setLoad("toOpenAI", false)
 	}
 
 	// Step 3 → Step 4: OpenAI → target + build URL/headers
@@ -177,7 +183,7 @@ export default function TranslatorPage() {
 			})
 			const data = await res.json()
 			if (!data.success) {
-				alert(data.error)
+				notify.error(data.error || "Target build failed")
 				return
 			}
 			// Embed provider + model so Send works even without meta
@@ -185,9 +191,10 @@ export default function TranslatorPage() {
 			setContent(4, JSON.stringify(step4Content, null, 2))
 			openNext(4)
 		} catch (e) {
-			alert(e.message)
+			notify.error(e.message || "Target build failed")
+		} finally {
+			setLoad("toTarget", false)
 		}
-		setLoad("toTarget", false)
 	}
 
 	// Step 4 → Step 5: send to provider via executor
@@ -204,7 +211,7 @@ export default function TranslatorPage() {
 			const model = step4.model || meta?.model
 
 			if (!provider || !model) {
-				alert("Missing provider or model. Please run step 1 first to detect them.")
+				notify.warning("Missing provider or model. Please run step 1 first to detect them.")
 				return
 			}
 
@@ -216,7 +223,7 @@ export default function TranslatorPage() {
 
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({ error: res.statusText }))
-				alert(err.error || "Send failed")
+				notify.error(err.error || "Send failed")
 				return
 			}
 
@@ -247,7 +254,7 @@ export default function TranslatorPage() {
 				body: JSON.stringify({ file: "5_res_provider.txt", content: full }),
 			})
 		} catch (e) {
-			alert(e.message)
+			notify.error(e.message || "Send failed")
 		} finally {
 			setLoad("send", false)
 		}

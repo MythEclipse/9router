@@ -1,7 +1,8 @@
 import { Link } from "@inertiajs/react"
 import { useRouter } from "@/lib/navigation"
 import { useEffect, useState } from "react"
-import { Badge, Button, Card } from "@/shared/components"
+import { Badge, Button, Card, CardSkeleton } from "@/shared/components"
+import { useNotificationStore } from "@/store/notificationStore"
 import ProviderIcon from "@/shared/components/ProviderIcon"
 import { AI_PROVIDERS, getProvidersByKind } from "@/shared/constants/providers"
 import Icon from "@/shared/components/Icon"
@@ -149,7 +150,7 @@ function ComboList({ combos }) {
 	)
 }
 
-function Section({ title, icon, kind, providers, connections, combos, onCreateCombo }) {
+function Section({ title, icon, kind, providers, connections, combos, creating, onCreateCombo }) {
 	return (
 		<div>
 			{/* Header - title left, Create Combo right */}
@@ -161,7 +162,7 @@ function Section({ title, icon, kind, providers, connections, combos, onCreateCo
 						({providers.length} providers · {combos.length} combos)
 					</span>
 				</div>
-				<Button size="sm" icon="add" onClick={onCreateCombo}>
+				<Button size="sm" icon="add" loading={creating} onClick={onCreateCombo}>
 					Create Combo
 				</Button>
 			</div>
@@ -193,23 +194,31 @@ export default function WebProvidersPage() {
 	const router = useRouter()
 	const [connections, setConnections] = useState([])
 	const [combos, setCombos] = useState([])
-
-	const fetchAll = async () => {
-		try {
-			const [connsRes, combosRes] = await Promise.all([
-				fetch("/api/providers", { cache: "no-store" }),
-				fetch("/api/combos", { cache: "no-store" }),
-			])
-			if (connsRes.ok) setConnections((await connsRes.json()).connections || [])
-			if (combosRes.ok) setCombos((await combosRes.json()).combos || [])
-		} catch {
-			/* noop */
-		}
-	}
+	const [loading, setLoading] = useState(true)
+	const [creatingKind, setCreatingKind] = useState<string | null>(null)
+	const notify = useNotificationStore()
 
 	useEffect(() => {
-		// Initial load runs in a microtask so the commit writes no state.
-		Promise.resolve().then(fetchAll)
+		let cancelled = false
+		Promise.all([
+			fetch("/api/providers", { cache: "no-store" })
+				.then((r) => (r.ok ? r.json() : { connections: [] }))
+				.then((d) => {
+					if (!cancelled) setConnections(d.connections || [])
+				})
+				.catch(() => {}),
+			fetch("/api/combos", { cache: "no-store" })
+				.then((r) => (r.ok ? r.json() : { combos: [] }))
+				.then((d) => {
+					if (!cancelled) setCombos(d.combos || [])
+				})
+				.catch(() => {}),
+		]).finally(() => {
+			if (!cancelled) setLoading(false)
+		})
+		return () => {
+			cancelled = true
+		}
 	}, [])
 
 	const searchProviders = getProvidersByKind("webSearch")
@@ -218,26 +227,42 @@ export default function WebProvidersPage() {
 	const fetchCombos = combos.filter((c) => c.kind === "webFetch")
 
 	const handleCreateCombo = async (kind) => {
-		// Generate unique default name
-		const base = kind === "webSearch" ? "search-combo" : "fetch-combo"
-		let name = base
-		let i = 1
-		const existing = new Set(combos.map((c) => c.name))
-		while (existing.has(name)) {
-			name = `${base}-${i++}`
+		if (creatingKind) return
+		setCreatingKind(kind)
+		try {
+			const base = kind === "webSearch" ? "search-combo" : "fetch-combo"
+			let name = base
+			let i = 1
+			const existing = new Set(combos.map((c) => c.name))
+			while (existing.has(name)) {
+				name = `${base}-${i++}`
+			}
+			const res = await fetch("/api/combos", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ name, models: [], kind }),
+			})
+			if (res.ok) {
+				const created = await res.json()
+				router.push(`/dashboard/media-providers/combo/${created.id}`)
+			} else {
+				const err = await res.json().catch(() => ({}))
+				notify.error(err.error || "Failed to create combo")
+			}
+		} catch (err) {
+			notify.error(err?.message || "Failed to create combo")
+		} finally {
+			setCreatingKind(null)
 		}
-		const res = await fetch("/api/combos", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ name, models: [], kind }),
-		})
-		if (res.ok) {
-			const created = await res.json()
-			router.push(`/dashboard/media-providers/combo/${created.id}`)
-		} else {
-			const err = await res.json()
-			alert(err.error || "Failed to create combo")
-		}
+	}
+
+	if (loading) {
+		return (
+			<div className="flex flex-col gap-6">
+				<CardSkeleton />
+				<CardSkeleton />
+			</div>
+		)
 	}
 
 	return (
@@ -249,6 +274,7 @@ export default function WebProvidersPage() {
 				providers={searchProviders}
 				connections={connections}
 				combos={searchCombos}
+				creating={creatingKind === "webSearch"}
 				onCreateCombo={() => handleCreateCombo("webSearch")}
 			/>
 
@@ -262,6 +288,7 @@ export default function WebProvidersPage() {
 				providers={fetchProviders}
 				connections={connections}
 				combos={fetchCombos}
+				creating={creatingKind === "webFetch"}
 				onCreateCombo={() => handleCreateCombo("webFetch")}
 			/>
 		</div>

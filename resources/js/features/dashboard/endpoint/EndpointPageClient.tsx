@@ -17,6 +17,7 @@ import {
 	Toggle,
 } from "@/shared/components"
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard"
+import { useNotificationStore } from "@/store/notificationStore"
 import { useNow } from "@/shared/hooks/useNow"
 import { cn } from "@/shared/utils/cn"
 import { formatDuration, nextResetAt } from "@/shared/utils/interval"
@@ -716,7 +717,9 @@ export default function APIPageClient({ machineId }: APIPageClientProps) {
 		if (!newKeyName.trim()) return
 		const trimmedName = newKeyName.trim()
 		if (keys.some((k) => k.name === trimmedName)) {
-			alert(`A key named "${trimmedName}" already exists. Use a different name.`)
+			useNotificationStore
+				.getState()
+				.warning(`A key named "${trimmedName}" already exists. Use a different name.`)
 			return
 		}
 
@@ -727,7 +730,9 @@ export default function APIPageClient({ machineId }: APIPageClientProps) {
 		}
 
 		if (newKeyLimitKind === "tokens" && creatorTokenLimit > 0 && limitNum > creatorTokenLimit) {
-			alert(`Token limit cannot exceed your maximum (${creatorTokenLimit}).`)
+			useNotificationStore
+				.getState()
+				.warning(`Token limit cannot exceed your maximum (${creatorTokenLimit}).`)
 			return
 		}
 
@@ -768,7 +773,7 @@ export default function APIPageClient({ machineId }: APIPageClientProps) {
 				setNewKeyExpiresAt("")
 				setNewKeyPermissions(EMPTY_PERMISSIONS)
 			} else {
-				alert(data?.error || "Failed to create key")
+				useNotificationStore.getState().error(data?.error || "Failed to create key")
 			}
 		} catch (error) {
 			console.log("Error creating key:", error)
@@ -816,7 +821,7 @@ export default function APIPageClient({ machineId }: APIPageClientProps) {
 				setEditingKey(null)
 			} else {
 				const errBody = await res.json().catch(() => ({}))
-				alert(errBody?.error || "Failed to update key")
+				useNotificationStore.getState().error(errBody?.error || "Failed to update key")
 			}
 		} catch (error) {
 			console.log("Error updating key:", error)
@@ -858,7 +863,7 @@ export default function APIPageClient({ machineId }: APIPageClientProps) {
 			})
 			if (!res.ok) {
 				const errBody = await res.json().catch(() => ({}))
-				alert(errBody?.error || "Failed to update the key state.")
+				useNotificationStore.getState().error(errBody?.error || "Failed to update the key state.")
 				setKeys((prev) => prev.map((k) => (k.id === key.id ? { ...k, isActive: previous } : k)))
 				return
 			}
@@ -900,7 +905,7 @@ export default function APIPageClient({ machineId }: APIPageClientProps) {
 						})
 					} else {
 						const errBody = await res.json().catch(() => null)
-						alert(errBody?.error || "Delete failed")
+						useNotificationStore.getState().error(errBody?.error || "Delete failed")
 					}
 				} catch (error) {
 					console.log("Error deleting key:", error)
