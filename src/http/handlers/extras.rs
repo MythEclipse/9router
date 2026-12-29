@@ -710,26 +710,46 @@ async fn run_dashboard_job(id: String, kind: String, payload: Value) {
                     {
                         return;
                     }
-                    let ok = if let Ok(Some(pool)) = crate::services::storage::proxy_pools::get(&pid).await
-                        && let Some(url) = crate::services::gateway::proxy::pool_proxy_url(&pool)
-                    {
-                        let outcome =
-                            crate::services::gateway::proxy::probe_relay_pool(&pool, &url, &target, None, None).await;
-                        let patch = json!({
-                            "testStatus": if outcome.ok { "active" } else { "error" },
-                            "lastTestedAt": now_iso(),
-                            "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
-                            "egressIp": outcome.egress_ip,
-                            "egressChanged": outcome.egress_changed,
-                            "lastLatencyMs": outcome.elapsed_ms,
-                            "latencyMs": outcome.elapsed_ms,
-                            "isActive": outcome.ok,
-                        });
-                        if outcome.ok {
-                            crate::services::gateway::proxy::record_proxy_latency(&pid, outcome.elapsed_ms);
+                    let ok = if let Ok(Some(pool)) = crate::services::storage::proxy_pools::get(&pid).await {
+                        if crate::services::gateway::proxy::is_combo_pool(&pool) {
+                            let member_ids = crate::services::gateway::proxy::combo_pool_ids(&pool);
+                            let all_pools = crate::services::storage::proxy_pools::list().await.unwrap_or_default();
+                            let any_active = member_ids.iter().any(|mid| {
+                                all_pools.iter().any(|p| {
+                                    p.get("id").and_then(Value::as_str) == Some(mid.as_str())
+                                        && !crate::services::gateway::proxy::is_combo_pool(p)
+                                        && p.get("isActive").and_then(Value::as_bool) != Some(false)
+                                })
+                            });
+                            let patch = json!({
+                                "testStatus": if any_active { "active" } else { "error" },
+                                "lastTestedAt": now_iso(),
+                                "lastError": if any_active { Value::Null } else { json!("No active member pools") },
+                            });
+                            let _ = crate::services::storage::proxy_pools::update(&pid, &patch).await;
+                            any_active
+                        } else if let Some(url) = crate::services::gateway::proxy::pool_proxy_url(&pool) {
+                            let outcome =
+                                crate::services::gateway::proxy::probe_relay_pool(&pool, &url, &target, None, None)
+                                    .await;
+                            let patch = json!({
+                                "testStatus": if outcome.ok { "active" } else { "error" },
+                                "lastTestedAt": now_iso(),
+                                "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
+                                "egressIp": outcome.egress_ip,
+                                "egressChanged": outcome.egress_changed,
+                                "lastLatencyMs": outcome.elapsed_ms,
+                                "latencyMs": outcome.elapsed_ms,
+                                "isActive": outcome.ok,
+                            });
+                            if outcome.ok {
+                                crate::services::gateway::proxy::record_proxy_latency(&pid, outcome.elapsed_ms);
+                            }
+                            let _ = crate::services::storage::proxy_pools::update(&pid, &patch).await;
+                            outcome.ok
+                        } else {
+                            false
                         }
-                        let _ = crate::services::storage::proxy_pools::update(&pid, &patch).await;
-                        outcome.ok
                     } else {
                         false
                     };

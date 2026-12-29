@@ -6,9 +6,8 @@ import Select from "./Select.tsx"
 
 const NONE_PROXY_POOL_VALUE = "__none__"
 const STRATEGIES = [
-	{ value: "none", label: "None (single pool)" },
+	{ value: "none", label: "None (use selected pool or combo)" },
 	{ value: "lowest-latency", label: "Lowest latency (nearest / fastest ping)" },
-	{ value: "smart", label: "Smart (switch only on limit/error)" },
 	{ value: "round-robin", label: "Round-robin" },
 	{ value: "random", label: "Random" },
 ]
@@ -40,7 +39,8 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 				}
 				const override = (settings.providerStrategies || {})[providerId] || {}
 				setProxyPoolId(override.proxyPoolId || NONE_PROXY_POOL_VALUE)
-				setRotateStrategy(override.rotateStrategy || "none")
+				const loadedStrategy = override.rotateStrategy || "none"
+				setRotateStrategy(loadedStrategy === "smart" ? "none" : loadedStrategy)
 			})
 			.catch(() => {})
 		return () => {
@@ -89,10 +89,16 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 		save(proxyPoolId, newStrategy)
 	}
 
-	const canRotate = proxyPools.length >= 2
+	const nonComboPools = proxyPools.filter((pool) => pool.type !== "combo")
+	const canRotate = nonComboPools.length >= 2
 	const isRotation = rotateStrategy !== "none"
-	const defaultPool = proxyPools.find((pool) => pool.isDefault === true)
+	const defaultPool = nonComboPools.find((pool) => pool.isDefault === true)
 	const noneOptionLabel = defaultPool ? `Default (${defaultPool.name})` : "None (direct)"
+
+	const orderedPools = [
+		...proxyPools.filter((pool) => pool.type === "combo"),
+		...nonComboPools,
+	]
 
 	return (
 		<Card>
@@ -103,7 +109,8 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 				<div className="flex-1">
 					<p className="text-sm font-medium">No authentication required</p>
 					<p className="text-xs text-text-muted">
-						Ready to use as-is, or route it through a proxy pool to bypass IP-based limits.
+						Ready to use as-is, or route it through a proxy pool or proxy combo to bypass IP-based
+						limits.
 					</p>
 				</div>
 				{savedFlash && (
@@ -114,23 +121,29 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 			</div>
 
 			<Select
-				label="Proxy Pool"
+				label="Proxy Pool / Combo"
 				value={proxyPoolId}
 				onChange={(e) => handlePoolChange(e.target.value)}
 				disabled={saving || isRotation}
 				options={[
 					{ value: NONE_PROXY_POOL_VALUE, label: noneOptionLabel },
-					...proxyPools.map((pool) => ({ value: pool.id, label: pool.name })),
+					...orderedPools.map((pool) => ({
+						value: pool.id,
+						label:
+							pool.type === "combo"
+								? `Combo: ${pool.name} (${(pool.poolIds || []).length} pools · ${pool.comboStrategy || "fallback"})`
+								: pool.name,
+					})),
 				]}
 				hint={
 					isRotation
-						? "Rotation is on, so it uses every active pool. The pool selector is ignored."
-						: undefined
+						? "Global rotation is on, so it uses every active non-combo pool. The selector above is ignored."
+						: "Select a Proxy Combo for custom ordered failover or per-combo rotation configured in Proxy Pools."
 				}
 			/>
 
 			<div className="flex flex-col gap-2 mt-4">
-				<label className="text-sm font-medium text-text-main">Rotation Strategy</label>
+				<label className="text-sm font-medium text-text-main">Global Rotation Strategy</label>
 				<select
 					value={rotateStrategy}
 					onChange={(e) => handleStrategyChange(e.target.value)}
@@ -145,16 +158,14 @@ export default function NoAuthProxyCard({ providerId }: NoAuthProxyCardProps) {
 				</select>
 				<p className="text-xs text-text-muted">
 					{!canRotate
-						? `Need at least 2 active proxy pools for rotation.`
+						? `Need at least 2 active proxy pools for global rotation.`
 						: isRotation
 							? rotateStrategy === "lowest-latency"
 								? `Always picks the active pool with the lowest measured ping (falling back to the nearest region when unmeasured).`
-								: rotateStrategy === "smart"
-									? `Sticks to one of the ${proxyPools.length} active pools and only switches when that pool returns a limit/error — a working proxy is never rotated away. State is in-memory (resets on restart).`
-									: rotateStrategy === "round-robin"
-										? `Rotating through all ${proxyPools.length} active pools in order. State is in-memory (resets on restart).`
-										: `Picking a random pool from ${proxyPools.length} active pools each request.`
-							: `Uses the selected pool above. Set to Smart to switch only on limit/error, or Round-robin / Random to rotate on every request.`}
+								: rotateStrategy === "round-robin"
+									? `Rotating through all ${nonComboPools.length} active pools in order. State is in-memory (resets on restart).`
+									: `Picking a random pool from ${nonComboPools.length} active pools each request.`
+							: `Uses the selected pool or Proxy Combo above. Create a Proxy Combo in Proxy Pools to configure custom ordered failover or rotation.`}
 				</p>
 			</div>
 		</Card>

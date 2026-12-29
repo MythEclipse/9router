@@ -50,6 +50,22 @@ const VERCEL_FORM_DEFAULTS = { vercelToken: "", projectName: "vercel-relay", tra
 const isRelayPool = (pool) =>
 	pool?.type === "vercel" || pool?.type === "cloudflare" || pool?.type === "netlify"
 
+const isComboPool = (pool) => pool?.type === "combo"
+
+const COMBO_STRATEGIES = [
+	{ value: "fallback", label: "Fallback (ordered priority — switch on limit/error)" },
+	{ value: "round-robin", label: "Round-robin (rotate in order)" },
+	{ value: "lowest-latency", label: "Lowest latency (fastest ping / nearest)" },
+	{ value: "random", label: "Random" },
+]
+
+const COMBO_FORM_DEFAULTS = {
+	name: "",
+	comboStrategy: "fallback",
+	poolIds: [] as string[],
+	isActive: true,
+}
+
 // One task id per operation kind, so the banner, the bell, and a reloaded page
 // all talk about the same run.
 const dashboardTaskId = (kind) => `dashboard-job-${kind}`
@@ -91,6 +107,10 @@ export default function ProxyPoolsPage() {
 	const [proxyPools, setProxyPools] = useState([])
 	const [loading, setLoading] = useState(true)
 	const [showFormModal, setShowFormModal] = useState(false)
+	const [showComboModal, setShowComboModal] = useState(false)
+	const [editingCombo, setEditingCombo] = useState(null)
+	const [comboForm, setComboForm] = useState(COMBO_FORM_DEFAULTS)
+	const [comboPoolSearch, setComboPoolSearch] = useState("")
 	const [showBatchImportModal, setShowBatchImportModal] = useState(false)
 	const [showVercelModal, setShowVercelModal] = useState(false)
 	const [showCloudflareModal, setShowCloudflareModal] = useState(false)
@@ -200,6 +220,91 @@ export default function ProxyPoolsPage() {
 	const closeFormModal = () => {
 		setShowFormModal(false)
 		resetForm()
+	}
+
+	const openCreateComboModal = () => {
+		setEditingCombo(null)
+		setComboForm(COMBO_FORM_DEFAULTS)
+		setComboPoolSearch("")
+		setShowComboModal(true)
+	}
+
+	const openEditComboModal = (combo) => {
+		setEditingCombo(combo)
+		setComboForm({
+			name: combo.name || "",
+			comboStrategy: combo.comboStrategy || "fallback",
+			poolIds: Array.isArray(combo.poolIds) ? [...combo.poolIds] : [],
+			isActive: combo.isActive !== false,
+		})
+		setComboPoolSearch("")
+		setShowComboModal(true)
+	}
+
+	const closeComboModal = () => {
+		setShowComboModal(false)
+		setEditingCombo(null)
+		setComboForm(COMBO_FORM_DEFAULTS)
+		setComboPoolSearch("")
+	}
+
+	const moveComboMember = (index: number, delta: number) => {
+		setComboForm((prev) => {
+			const next = [...prev.poolIds]
+			const target = index + delta
+			if (target < 0 || target >= next.length) return prev
+			;[next[index], next[target]] = [next[target], next[index]]
+			return { ...prev, poolIds: next }
+		})
+	}
+
+	const addComboMember = (poolId: string) => {
+		setComboForm((prev) =>
+			prev.poolIds.includes(poolId) ? prev : { ...prev, poolIds: [...prev.poolIds, poolId] },
+		)
+	}
+
+	const removeComboMember = (poolId: string) => {
+		setComboForm((prev) => ({
+			...prev,
+			poolIds: prev.poolIds.filter((id) => id !== poolId),
+		}))
+	}
+
+	const handleSaveCombo = async () => {
+		const name = comboForm.name.trim()
+		if (!name || comboForm.poolIds.length === 0) return
+		setSaving(true)
+		try {
+			const isEdit = !!editingCombo
+			const res = await fetch(
+				isEdit ? `/api/proxy-pools/${editingCombo.id}` : "/api/proxy-pools",
+				{
+					method: isEdit ? "PUT" : "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						type: "combo",
+						name,
+						comboStrategy: comboForm.comboStrategy,
+						poolIds: comboForm.poolIds,
+						isActive: comboForm.isActive === true,
+					}),
+				},
+			)
+			const data = await res.json().catch(() => ({}))
+			if (res.ok) {
+				await fetchProxyPools()
+				closeComboModal()
+				notify.success(isEdit ? "Proxy combo updated" : "Proxy combo created")
+			} else {
+				notify.error(data.error || "Failed to save proxy combo")
+			}
+		} catch (error) {
+			console.log("Error saving proxy combo:", error)
+			notify.error("Failed to save proxy combo")
+		} finally {
+			setSaving(false)
+		}
 	}
 
 	const runRelayRedeploy = async (pool) => {
@@ -382,6 +487,14 @@ export default function ProxyPoolsPage() {
 			}
 
 			await fetchProxyPools()
+			if (data.combo === true) {
+				if (data.ok) {
+					notify.success(`Combo test passed (${data.passed}/${data.total} pools alive)`)
+				} else {
+					notify.error(data.error || `Combo test failed (0/${data.total || 0} pools alive)`)
+				}
+				return
+			}
 			const egressNote = data.egressIp
 				? data.egressChanged === false
 					? ` · egress ${data.egressIp} (unchanged)`
@@ -469,6 +582,7 @@ export default function ProxyPoolsPage() {
 		return proxyPools.filter((pool) => {
 			if (statusFilter === "active" && pool.isActive !== true) return false
 			if (statusFilter === "inactive" && pool.isActive === true) return false
+			if (statusFilter === "combos" && !isComboPool(pool)) return false
 			if (statusFilter === "unbound" && (pool.boundConnectionCount || 0) > 0) return false
 			if (!q) return true
 			return (
@@ -481,6 +595,15 @@ export default function ProxyPoolsPage() {
 			)
 		})
 	}, [proxyPools, search, statusFilter])
+
+	const poolById = useMemo(
+		() => new Map(proxyPools.map((pool) => [String(pool.id), pool])),
+		[proxyPools],
+	)
+
+	const nonComboPools = useMemo(() => proxyPools.filter((p) => !isComboPool(p)), [proxyPools])
+
+	const comboCount = useMemo(() => proxyPools.filter(isComboPool).length, [proxyPools])
 
 	const totalPages = Math.max(1, Math.ceil(filteredPools.length / pageSize))
 	// Clamping in render (not in an effect) keeps one source of truth and
@@ -648,10 +771,11 @@ export default function ProxyPoolsPage() {
 	// page only reads progress, and the banner and the bell can show it after a
 	// reload or from another menu.
 	const handleHealthCheck = async () => {
-		const targets =
+		const targets = (
 			selectedPoolIds.length > 0
 				? proxyPools.filter((p) => selectedPoolIds.includes(p.id))
 				: proxyPools
+		).filter((p) => !isComboPool(p))
 		if (targets.length === 0) return
 
 		setHealthChecking(true)
@@ -1124,6 +1248,9 @@ export default function ProxyPoolsPage() {
 					<Button size="sm" variant="secondary" icon="upload" onClick={openBatchImportModal}>
 						Batch Import
 					</Button>
+					<Button size="sm" variant="secondary" icon="layers" onClick={openCreateComboModal}>
+						Create Combo
+					</Button>
 					<Button size="sm" icon="add" onClick={openCreateModal}>
 						Add Proxy Pool
 					</Button>
@@ -1145,6 +1272,7 @@ export default function ProxyPoolsPage() {
 					)}
 					<Badge variant="default">Total: {proxyPools.length}</Badge>
 					<Badge variant="success">Active: {activeCount}</Badge>
+					{comboCount > 0 && <Badge variant="info">Combos: {comboCount}</Badge>}
 					{outdatedRedeployableCount > 0 && (
 						<Button
 							size="sm"
@@ -1247,6 +1375,7 @@ export default function ProxyPoolsPage() {
 								{ id: "all", label: "All" },
 								{ id: "active", label: "Active" },
 								{ id: "inactive", label: "Inactive" },
+								{ id: "combos", label: "Combos" },
 								{ id: "unbound", label: "Unbound" },
 							].map((opt) => (
 								<button
@@ -1329,6 +1458,16 @@ export default function ProxyPoolsPage() {
 											<Badge variant={pool.isActive ? "success" : "default"} size="sm">
 												{pool.isActive ? "active" : "inactive"}
 											</Badge>
+											{isComboPool(pool) && (
+												<>
+													<Badge variant="info" size="sm">
+														combo
+													</Badge>
+													<Badge variant="default" size="sm">
+														{pool.comboStrategy || "fallback"}
+													</Badge>
+												</>
+											)}
 											{pool.type === "vercel" && (
 												<Badge variant="default" size="sm">
 													vercel relay
@@ -1373,10 +1512,37 @@ export default function ProxyPoolsPage() {
 												{pool.boundConnectionCount || 0} bound
 											</Badge>
 										</div>
-										<p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
-										{pool.noProxy ? (
-											<p className="text-xs text-text-muted truncate">No proxy: {pool.noProxy}</p>
-										) : null}
+										{isComboPool(pool) ? (
+											<div className="flex flex-wrap items-center gap-1.5 mt-1">
+												{(pool.poolIds || []).map((mid, idx) => {
+													const member = poolById.get(String(mid))
+													const memberActive = member?.isActive === true
+													return (
+														<span
+															key={`${pool.id}-${mid}`}
+															className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${
+																member && memberActive
+																	? "border-border bg-surface-2 text-text-main"
+																	: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+															}`}
+														>
+															<span className="text-text-muted">{idx + 1}.</span>
+															{member ? member.name : `${mid} (missing)`}
+															{member && !memberActive ? " (inactive)" : ""}
+														</span>
+													)
+												})}
+											</div>
+										) : (
+											<>
+												<p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
+												{pool.noProxy ? (
+													<p className="text-xs text-text-muted truncate">
+														No proxy: {pool.noProxy}
+													</p>
+												) : null}
+											</>
+										)}
 										<p className="text-[11px] text-text-muted mt-1">
 											Last tested: {formatDateTime(pool.lastTestedAt)}
 											{typeof pool.lastLatencyMs === "number" ? ` · ${pool.lastLatencyMs}ms` : ""}
@@ -1395,7 +1561,7 @@ export default function ProxyPoolsPage() {
 										checked={pool.isActive === true}
 										onChange={() => handleToggleActive(pool)}
 									/>
-									{pool.vpnRotateUrl && (
+									{!isComboPool(pool) && pool.vpnRotateUrl && (
 										<button
 											onClick={() => handleRotate(pool)}
 											className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
@@ -1411,7 +1577,7 @@ export default function ProxyPoolsPage() {
 											/>
 										</button>
 									)}
-									{isRelayPool(pool) && (
+									{!isComboPool(pool) && isRelayPool(pool) && (
 										<button
 											onClick={() => runRelayRedeploy(pool)}
 											className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
@@ -1424,7 +1590,7 @@ export default function ProxyPoolsPage() {
 									<button
 										onClick={() => handleTest(pool.id)}
 										className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
-										title="Test proxy"
+										title={isComboPool(pool) ? "Test combo members" : "Test proxy"}
 										disabled={testingId === pool.id}
 									>
 										<Icon
@@ -1434,7 +1600,7 @@ export default function ProxyPoolsPage() {
 										/>
 									</button>
 									<button
-										onClick={() => openEditModal(pool)}
+										onClick={() => (isComboPool(pool) ? openEditComboModal(pool) : openEditModal(pool))}
 										className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
 										title="Edit"
 									>
@@ -1885,6 +2051,161 @@ export default function ProxyPoolsPage() {
 							{saving ? "Saving..." : "Save"}
 						</Button>
 						<Button fullWidth variant="ghost" onClick={closeFormModal} disabled={saving}>
+							Cancel
+						</Button>
+					</div>
+				</div>
+			</Modal>
+
+			{/* Create / Edit Proxy Combo Modal */}
+			<Modal
+				isOpen={showComboModal}
+				title={editingCombo ? "Edit Proxy Combo" : "Create Proxy Combo"}
+				onClose={closeComboModal}
+			>
+				<div className="flex flex-col gap-4">
+					<Input
+						label="Combo Name"
+						value={comboForm.name}
+						onChange={(e) => setComboForm((prev) => ({ ...prev, name: e.target.value }))}
+						placeholder="e.g. opencode-fallback"
+					/>
+
+					<div className="flex flex-col gap-1.5">
+						<label className="text-sm font-medium text-text-main">Combo Strategy</label>
+						<select
+							value={comboForm.comboStrategy}
+							onChange={(e) =>
+								setComboForm((prev) => ({ ...prev, comboStrategy: e.target.value }))
+							}
+							className="py-2 px-3 text-sm text-text-main bg-white dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-md focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-all"
+						>
+							{COMBO_STRATEGIES.map((s) => (
+								<option key={s.value} value={s.value}>
+									{s.label}
+								</option>
+							))}
+						</select>
+					</div>
+
+					<div className="flex flex-col gap-2">
+						<div className="flex items-center justify-between">
+							<label className="text-sm font-medium text-text-main">
+								Selected Pools ({comboForm.poolIds.length})
+							</label>
+							<span className="text-[11px] text-text-muted">Order used by fallback / round-robin</span>
+						</div>
+						{comboForm.poolIds.length === 0 ? (
+							<div className="rounded-lg border border-dashed border-border p-3 text-center text-xs text-text-muted">
+								No pools selected yet. Add pools from the list below.
+							</div>
+						) : (
+							<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border max-h-48 overflow-y-auto">
+								{comboForm.poolIds.map((pid, idx) => {
+									const member = poolById.get(String(pid))
+									return (
+										<div key={pid} className="flex items-center gap-2 px-3 py-2 text-xs">
+											<span className="w-5 text-text-muted font-medium">{idx + 1}.</span>
+											<span className="flex-1 truncate font-medium text-text-main">
+												{member ? member.name : `${pid} (missing)`}
+											</span>
+											{member?.type && (
+												<Badge variant="default" size="sm">
+													{member.type}
+												</Badge>
+											)}
+											<button
+												type="button"
+												onClick={() => moveComboMember(idx, -1)}
+												disabled={idx === 0}
+												className="p-1 rounded hover:bg-surface-2 text-text-muted disabled:opacity-30"
+												title="Move up"
+											>
+												<Icon name="arrow_upward" size={14} />
+											</button>
+											<button
+												type="button"
+												onClick={() => moveComboMember(idx, 1)}
+												disabled={idx === comboForm.poolIds.length - 1}
+												className="p-1 rounded hover:bg-surface-2 text-text-muted disabled:opacity-30"
+												title="Move down"
+											>
+												<Icon name="arrow_downward" size={14} />
+											</button>
+											<button
+												type="button"
+												onClick={() => removeComboMember(pid)}
+												className="p-1 rounded hover:bg-red-500/10 text-red-500"
+												title="Remove"
+											>
+												<Icon name="close" size={14} />
+											</button>
+										</div>
+									)
+								})}
+							</div>
+						)}
+					</div>
+
+					<div className="flex flex-col gap-2">
+						<label className="text-sm font-medium text-text-main">Add Proxy Pools</label>
+						<Input
+							placeholder="Filter available pools..."
+							value={comboPoolSearch}
+							onChange={(e) => setComboPoolSearch(e.target.value)}
+							icon="search"
+						/>
+						<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border max-h-40 overflow-y-auto">
+							{nonComboPools
+								.filter((p) => !comboForm.poolIds.includes(p.id))
+								.filter((p) => {
+									const q = comboPoolSearch.trim().toLowerCase()
+									if (!q) return true
+									return (
+										String(p.name || "").toLowerCase().includes(q) ||
+										String(p.proxyUrl || "").toLowerCase().includes(q)
+									)
+								})
+								.map((p) => (
+									<button
+										key={p.id}
+										type="button"
+										onClick={() => addComboMember(p.id)}
+										className="flex items-center gap-2 px-3 py-2 text-left text-xs hover:bg-surface-2 transition-colors"
+									>
+										<Icon name="add" size={14} className="text-primary shrink-0" />
+										<span className="flex-1 truncate text-text-main">{p.name}</span>
+										<Badge variant={p.isActive ? "success" : "default"} size="sm">
+											{p.isActive ? "active" : "inactive"}
+										</Badge>
+									</button>
+								))}
+							{nonComboPools.filter((p) => !comboForm.poolIds.includes(p.id)).length === 0 && (
+								<div className="px-3 py-2 text-xs text-text-muted text-center">
+									All proxy pools are already in this combo.
+								</div>
+							)}
+						</div>
+					</div>
+
+					<div className="flex items-center justify-between pt-1">
+						<span className="text-sm text-text-main">Active</span>
+						<Toggle
+							size="sm"
+							checked={comboForm.isActive === true}
+							onChange={() => setComboForm((prev) => ({ ...prev, isActive: !prev.isActive }))}
+						/>
+					</div>
+
+					<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+						<Button
+							fullWidth
+							onClick={handleSaveCombo}
+							disabled={!comboForm.name.trim() || comboForm.poolIds.length === 0 || saving}
+						>
+							{saving ? "Saving..." : editingCombo ? "Update Combo" : "Create Combo"}
+						</Button>
+						<Button fullWidth variant="ghost" onClick={closeComboModal} disabled={saving}>
 							Cancel
 						</Button>
 					</div>

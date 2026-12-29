@@ -81,8 +81,11 @@ export default function ConnectionRow({
 	const boundProxyPool = boundProxyPoolId ? proxyPoolMap.get(boundProxyPoolId) : null
 	const hasLegacyProxy = spec?.connectionProxyEnabled === true && !!spec?.connectionProxyUrl
 	const hasAnyProxy = !!boundProxyPoolId || hasLegacyProxy
+	const isComboBound = boundProxyPool?.type === "combo"
 	const proxyDisplayText = boundProxyPool
-		? `Pool: ${String(boundProxyPool.name)}`
+		? isComboBound
+			? `Combo: ${String(boundProxyPool.name)}`
+			: `Pool: ${String(boundProxyPool.name)}`
 		: boundProxyPoolId
 			? `Pool: ${boundProxyPoolId} (inactive/missing)`
 			: hasLegacyProxy
@@ -104,7 +107,7 @@ export default function ConnectionRow({
 
 	let maskedProxyUrl = ""
 	const rawProxyUrl = boundProxyPool?.proxyUrl || spec?.connectionProxyUrl
-	if (boundProxyPool?.proxyUrl || spec?.connectionProxyUrl) {
+	if (!isComboBound && (boundProxyPool?.proxyUrl || spec?.connectionProxyUrl)) {
 		try {
 			const parsed = new URL(String(rawProxyUrl))
 			maskedProxyUrl = `${parsed.protocol}//${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}`
@@ -424,7 +427,7 @@ export default function ConnectionRow({
 												onClick={() => handleSelectProxy(String(pool.id))}
 												className={`w-full text-left px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 ${boundProxyPoolId === String(pool.id) ? "text-primary font-medium" : "text-text-main"}`}
 											>
-												{String(pool.name)}
+												{pool.type === "combo" ? `Combo: ${String(pool.name)}` : String(pool.name)}
 											</button>
 										))}
 									</div>,

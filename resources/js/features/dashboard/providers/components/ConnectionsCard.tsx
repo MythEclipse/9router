@@ -449,7 +449,10 @@ function AddApiKeyModal({
 					onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
 					options={[
 						{ value: NONE, label: "None" },
-						...(proxyPools || []).map((p) => ({ value: p.id, label: p.name })),
+						...(proxyPools || []).map((p) => ({
+							value: p.id,
+							label: p.type === "combo" ? `Combo: ${p.name}` : p.name,
+						})),
 					]}
 				/>
 				<div className="flex gap-2">

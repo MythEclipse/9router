@@ -703,3 +703,381 @@ async fn no_auth_provider_strategy_overrides_stale_connection_proxy_pool_id(app:
             .is_none_or(Value::is_null)
     );
 }
+
+#[laravel::test]
+async fn proxy_combo_crud_validation_resolution_and_smart_rotation_removed(app: Application) {
+    use app::services::gateway::proxy::{
+        has_alternative_proxy_pool, mark_proxy_unhealthy, reset_proxy_routing_state, resolve_proxy_for_request,
+    };
+    use app::services::storage::{providers, proxy_pools, settings};
+    use std::time::Duration;
+
+    reset_proxy_routing_state();
+    let session = login(&app).await;
+
+    for (id, name, port, latency) in [
+        ("cmb-a", "Pool A", 18901, 200),
+        ("cmb-b", "Pool B", 18902, 50),
+        ("cmb-c", "Pool C", 18903, 120),
+        ("cmb-other", "Unrelated Pool", 18904, 10),
+    ] {
+        proxy_pools::create(&json!({
+            "id": id,
+            "name": name,
+            "proxyUrl": format!("http://127.0.0.1:{port}"),
+            "lastLatencyMs": latency,
+            "isActive": true,
+        }))
+        .await
+        .unwrap();
+    }
+
+    // Reject empty poolIds
+    app.post("/api/proxy-pools")
+        .with_cookies_from(&session)
+        .json(json!({ "type": "combo", "name": "empty", "poolIds": [] }))
+        .await
+        .assert_status(400);
+
+    // Create fallback combo [cmb-a, cmb-b, cmb-c]
+    let created = app
+        .post("/api/proxy-pools")
+        .with_cookies_from(&session)
+        .json(json!({
+            "type": "combo",
+            "name": "opencode-fallback",
+            "comboStrategy": "fallback",
+            "poolIds": ["cmb-a", "cmb-b", "cmb-c"],
+            "isActive": true,
+        }))
+        .await;
+    created.assert_status(201);
+    let combo_id = created.json()["proxyPool"]["id"].as_str().unwrap().to_string();
+
+    // Reject nested combo
+    app.post("/api/proxy-pools")
+        .with_cookies_from(&session)
+        .json(json!({
+            "type": "combo",
+            "name": "nested",
+            "poolIds": [combo_id],
+        }))
+        .await
+        .assert_status(400);
+
+    // Reject manual VPN rotate on combo
+    app.post(format!("/api/proxy-pools/{combo_id}/rotate"))
+        .with_cookies_from(&session)
+        .json(json!({ "reason": "manual" }))
+        .await
+        .assert_status(400);
+
+    // Bind combo to noAuth provider (opencode)
+    settings::write(&json!({
+        "providerStrategies": {
+            "opencode": { "proxyPoolId": combo_id }
+        }
+    }))
+    .await
+    .unwrap();
+
+    // Fallback resolves in exact configured order: cmb-a -> cmb-b -> cmb-c
+    let r1 = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    assert_eq!(r1.pool_id.as_deref(), Some("cmb-a"));
+    assert_eq!(r1.pool_name.as_deref(), Some("opencode-fallback → Pool A"));
+    assert!(has_alternative_proxy_pool("opencode", None, None, &[], "cmb-a").await);
+
+    mark_proxy_unhealthy("opencode", "cmb-a", Duration::from_secs(60));
+    let r2 = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    assert_eq!(r2.pool_id.as_deref(), Some("cmb-b"));
+
+    let r3 = resolve_proxy_for_request("opencode", None, None, &["cmb-b".to_string()])
+        .await
+        .unwrap();
+    assert_eq!(r3.pool_id.as_deref(), Some("cmb-c"));
+
+    // Round-robin combo cycles strictly within combo members
+    reset_proxy_routing_state();
+    app.put(format!("/api/proxy-pools/{combo_id}"))
+        .with_cookies_from(&session)
+        .json(json!({ "comboStrategy": "round-robin" }))
+        .await
+        .assert_ok();
+    let rr1 = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    let rr2 = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    let rr3 = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    assert_eq!(rr1.pool_id.as_deref(), Some("cmb-a"));
+    assert_eq!(rr2.pool_id.as_deref(), Some("cmb-b"));
+    assert_eq!(rr3.pool_id.as_deref(), Some("cmb-c"));
+
+    // Lowest-latency combo ignores faster unrelated pool (cmb-other = 10ms) and picks cmb-b (50ms)
+    reset_proxy_routing_state();
+    app.put(format!("/api/proxy-pools/{combo_id}"))
+        .with_cookies_from(&session)
+        .json(json!({ "comboStrategy": "lowest-latency" }))
+        .await
+        .assert_ok();
+    let ll = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    assert_eq!(ll.pool_id.as_deref(), Some("cmb-b"));
+
+    // Connection-bound combo resolves through connection_combo
+    let conn = providers::create(&json!({
+        "provider": "openai",
+        "authType": "apikey",
+        "name": "OpenAI Combo",
+        "providerSpecificData": { "proxyPoolId": combo_id },
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    let cr = resolve_proxy_for_request("openai", Some(&conn), None, &[])
+        .await
+        .unwrap();
+    assert_eq!(cr.pool_id.as_deref(), Some("cmb-b"));
+    assert_eq!(cr.source, "connection_combo");
+
+    // Legacy "smart" rotateStrategy is ignored (smart rotation removed)
+    settings::write(&json!({
+        "outboundProxyEnabled": false,
+        "providerStrategies": {
+            "anthropic": { "rotateStrategy": "smart" }
+        }
+    }))
+    .await
+    .unwrap();
+    assert!(resolve_proxy_for_request("anthropic", None, None, &[]).await.is_none());
+
+    // Deleting member pool prunes it from combo's poolIds
+    app.delete("/api/proxy-pools/cmb-b")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok();
+    let updated_combo = app
+        .get(format!("/api/proxy-pools/{combo_id}"))
+        .with_cookies_from(&session)
+        .await;
+    updated_combo.assert_ok();
+    assert_eq!(updated_combo.json()["poolIds"], json!(["cmb-a", "cmb-c"]));
+}
+
+#[laravel::test]
+async fn proxy_combo_fallback_switches_live_on_429_and_transport_error_for_non_opencode(app: Application) {
+    use app::services::gateway::proxy::reset_proxy_routing_state;
+    use app::services::storage::{api_keys, providers, proxy_pools};
+
+    reset_proxy_routing_state();
+
+    let relay1_hits = Arc::new(AtomicUsize::new(0));
+    let relay2_hits = Arc::new(AtomicUsize::new(0));
+
+    let r1_hits = relay1_hits.clone();
+    let l1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr1 = l1.local_addr().unwrap();
+    let app1 = Router::new().fallback(post(move || {
+        let hits = r1_hits.clone();
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            AxumResponse::builder()
+                .status(StatusCode::TOO_MANY_REQUESTS)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "error": { "message": "rate limited" } }).to_string(),
+                ))
+                .unwrap()
+        }
+    }));
+    tokio::spawn(async move {
+        let _ = axum::serve(l1, app1).await;
+    });
+
+    let r2_hits = relay2_hits.clone();
+    let l2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = l2.local_addr().unwrap();
+    let app2 = Router::new().fallback(post(move || {
+        let hits = r2_hits.clone();
+        async move {
+            hits.fetch_add(1, Ordering::SeqCst);
+            AxumResponse::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "chatcmpl-relay-2",
+                        "object": "chat.completion",
+                        "model": "gpt-4o-mini",
+                        "choices": [{
+                            "index": 0,
+                            "message": { "role": "assistant", "content": "served-via-relay-2" },
+                            "finish_reason": "stop"
+                        }],
+                        "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
+                    })
+                    .to_string(),
+                ))
+                .unwrap()
+        }
+    }));
+    tokio::spawn(async move {
+        let _ = axum::serve(l2, app2).await;
+    });
+
+    proxy_pools::create(&json!({
+        "id": "live-relay-1",
+        "name": "Relay 1",
+        "type": "vercel",
+        "proxyUrl": format!("http://{addr1}"),
+        "noProxy": "",
+        "strictProxy": true,
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    proxy_pools::create(&json!({
+        "id": "live-relay-2",
+        "name": "Relay 2",
+        "type": "vercel",
+        "proxyUrl": format!("http://{addr2}"),
+        "noProxy": "",
+        "strictProxy": true,
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    proxy_pools::create(&json!({
+        "id": "live-combo-429",
+        "name": "OpenAI Fallback Combo",
+        "type": "combo",
+        "comboStrategy": "fallback",
+        "poolIds": ["live-relay-1", "live-relay-2"],
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+
+    providers::create(&json!({
+        "provider": "openai",
+        "authType": "apikey",
+        "name": "OpenAI Live Combo",
+        "apiKey": "sk-test",
+        "baseUrl": "https://api.openai.com/v1",
+        "providerSpecificData": { "proxyPoolId": "live-combo-429" },
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+
+    let key = api_keys::create(&json!({ "name": "combo-fallback-key" }))
+        .await
+        .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Request 1: hits Relay 1 (429), fails over live to Relay 2 (200 OK) even though strictProxy=true
+    let resp1 = app
+        .post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({ "model": "openai/gpt-4o-mini", "messages": [{ "role": "user", "content": "hi" }] }))
+        .await;
+    resp1
+        .assert_ok()
+        .assert_json_path("choices.0.message.content", json!("served-via-relay-2"));
+    assert_eq!(relay1_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(relay2_hits.load(Ordering::SeqCst), 1);
+
+    // Request 2: skips cooled-down Relay 1 and goes straight to Relay 2
+    let resp2 = app
+        .post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({ "model": "openai/gpt-4o-mini", "messages": [{ "role": "user", "content": "hi again" }] }))
+        .await;
+    resp2
+        .assert_ok()
+        .assert_json_path("choices.0.message.content", json!("served-via-relay-2"));
+    assert_eq!(relay1_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(relay2_hits.load(Ordering::SeqCst), 2);
+
+    // Transport error failover (code 0): dead relay #1 -> live relay #2
+    reset_proxy_routing_state();
+    proxy_pools::create(&json!({
+        "id": "dead-relay-1",
+        "name": "Dead Relay",
+        "type": "vercel",
+        "proxyUrl": "http://127.0.0.1:1",
+        "noProxy": "",
+        "strictProxy": true,
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    proxy_pools::update(
+        "live-combo-429",
+        &json!({ "poolIds": ["dead-relay-1", "live-relay-2"] }),
+    )
+    .await
+    .unwrap();
+
+    let resp3 = app
+        .post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({ "model": "openai/gpt-4o-mini", "messages": [{ "role": "user", "content": "transport test" }] }))
+        .await;
+    resp3
+        .assert_ok()
+        .assert_json_path("choices.0.message.content", json!("served-via-relay-2"));
+    assert_eq!(relay2_hits.load(Ordering::SeqCst), 3);
+}
+
+#[laravel::test]
+async fn proxy_combo_exhaustion_does_not_leak_to_unrelated_default_pool(_app: Application) {
+    use app::services::gateway::proxy::{
+        has_alternative_proxy_pool, reset_proxy_routing_state, resolve_proxy_for_request,
+    };
+    use app::services::storage::{proxy_pools, settings};
+
+    reset_proxy_routing_state();
+
+    for (id, port) in [("iso-x", 18921), ("iso-y", 18922)] {
+        proxy_pools::create(&json!({
+            "id": id,
+            "name": id,
+            "proxyUrl": format!("http://127.0.0.1:{port}"),
+            "isActive": true,
+        }))
+        .await
+        .unwrap();
+    }
+    proxy_pools::create(&json!({
+        "id": "iso-combo",
+        "name": "Isolated Combo",
+        "type": "combo",
+        "comboStrategy": "fallback",
+        "poolIds": ["iso-x", "iso-y"],
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+
+    settings::write(&json!({
+        "providerStrategies": {
+            "opencode": { "proxyPoolId": "iso-combo" }
+        }
+    }))
+    .await
+    .unwrap();
+
+    assert!(
+        has_alternative_proxy_pool("opencode", None, None, &[], "iso-x").await,
+        "iso-y should still be available"
+    );
+    assert!(
+        !has_alternative_proxy_pool("opencode", None, None, &["iso-x".to_string()], "iso-y").await,
+        "exhausted combo must NOT leak to default fastvpnrelay pool"
+    );
+    assert!(
+        resolve_proxy_for_request("opencode", None, None, &["iso-x".to_string(), "iso-y".to_string()])
+            .await
+            .is_none(),
+        "exhausted combo must return None instead of unrelated default pool"
+    );
+}

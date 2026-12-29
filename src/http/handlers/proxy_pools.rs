@@ -7,6 +7,21 @@ use crate::services::relay_deploy;
 use crate::services::storage::{now_iso, providers as provider_store, proxy_pools as store};
 
 pub fn redact_pool(mut pool: Value) -> Value {
+    if proxy::is_combo_pool(&pool) {
+        let pool_ids = proxy::combo_pool_ids(&pool);
+        let strategy = proxy::combo_strategy(&pool).to_string();
+        let member_count = pool_ids.len();
+        if let Some(map) = pool.as_object_mut() {
+            map.remove("relaySecret");
+            map.remove("relayDeployConfig");
+            map.remove("deployToken");
+            map.insert("type".into(), json!("combo"));
+            map.insert("poolIds".into(), json!(pool_ids));
+            map.insert("comboStrategy".into(), json!(strategy));
+            map.insert("memberCount".into(), json!(member_count));
+        }
+        return pool;
+    }
     let relay_type = relay_deploy::pool_relay_type(&pool);
     let has_deploy_token = pool
         .get("relayDeployConfig")
@@ -110,8 +125,100 @@ pub async fn index(request: Request) -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "proxyPools": pools })))
 }
 
+async fn validate_and_normalize_combo(body: &mut Value, existing: Option<&Value>) -> Result<(), String> {
+    let is_combo =
+        body.get("type").and_then(Value::as_str) == Some("combo") || existing.is_some_and(proxy::is_combo_pool);
+    if !is_combo {
+        return Ok(());
+    }
+    let existing_id = existing.and_then(|e| e.get("id")).and_then(Value::as_str);
+    if existing.is_none()
+        && body
+            .get("name")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err("Combo name is required".to_string());
+    }
+
+    let strategy_opt = body
+        .get("comboStrategy")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string());
+    if let Some(ref s) = strategy_opt
+        && !matches!(
+            s.as_str(),
+            "fallback" | "round-robin" | "random" | "lowest-latency" | "nearest"
+        )
+    {
+        return Err(format!("Unsupported comboStrategy: {s}"));
+    }
+
+    let should_validate_ids = existing.is_none() || body.get("poolIds").is_some();
+    let normalized_ids = if should_validate_ids {
+        let Some(raw_ids) = body.get("poolIds").and_then(Value::as_array) else {
+            return Err("poolIds must be a non-empty array of proxy pool IDs".to_string());
+        };
+        let all_pools = store::list().await.map_err(|e| e.to_string())?;
+        let mut deduped = Vec::new();
+        for item in raw_ids {
+            let Some(id) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                return Err("Every entry in poolIds must be a non-empty string".to_string());
+            };
+            if existing_id == Some(id) {
+                return Err("A proxy combo cannot include itself".to_string());
+            }
+            let Some(member) = all_pools
+                .iter()
+                .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
+            else {
+                return Err(format!("Member proxy pool not found: {id}"));
+            };
+            if proxy::is_combo_pool(member) {
+                return Err(format!("Nested proxy combos are not allowed: {id}"));
+            }
+            if !deduped.iter().any(|d: &String| d == id) {
+                deduped.push(id.to_string());
+            }
+        }
+        if deduped.is_empty() {
+            return Err("poolIds must contain at least one proxy pool".to_string());
+        }
+        Some(deduped)
+    } else {
+        None
+    };
+
+    if let Some(map) = body.as_object_mut() {
+        for key in [
+            "proxyUrl",
+            "url",
+            "proxy",
+            "vpnRotateUrl",
+            "relaySecret",
+            "relayDeployConfig",
+            "deployToken",
+        ] {
+            map.remove(key);
+        }
+        map.insert("type".into(), json!("combo"));
+        if let Some(ids) = normalized_ids {
+            map.insert("poolIds".into(), json!(ids));
+        }
+        if existing.is_none() && strategy_opt.is_none() {
+            map.insert("comboStrategy".into(), json!("fallback"));
+        } else if let Some(s) = strategy_opt {
+            map.insert("comboStrategy".into(), json!(s));
+        }
+    }
+    Ok(())
+}
+
 pub async fn store(request: Request) -> laravel::Result<Response> {
     let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Err(err) = validate_and_normalize_combo(&mut body, None).await {
+        return Ok(Response::new(Json(json!({ "error": err }))).with_status(400));
+    }
     if let Some(map) = body.as_object_mut() {
         map.remove("relaySecret");
         map.remove("relayDeployConfig");
@@ -148,6 +255,9 @@ pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Re
     let Some(existing) = store::get(&id).await? else {
         return Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404));
     };
+    if let Err(err) = validate_and_normalize_combo(&mut body, Some(&existing)).await {
+        return Ok(Response::new(Json(json!({ "error": err }))).with_status(400));
+    }
     let should_redeploy = body.get("redeploy").and_then(Value::as_bool) == Some(true);
 
     if let Some(map) = body.as_object_mut() {
@@ -261,6 +371,32 @@ async fn clear_dangling_strategy_refs(deleted_ids: &[String]) {
     }
 }
 
+async fn prune_deleted_from_combos(deleted_ids: &[String]) {
+    if deleted_ids.is_empty() {
+        return;
+    }
+    let Ok(all_pools) = store::list().await else {
+        return;
+    };
+    for pool in all_pools {
+        if !proxy::is_combo_pool(&pool) {
+            continue;
+        }
+        let Some(combo_id) = pool.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let current = proxy::combo_pool_ids(&pool);
+        let filtered: Vec<String> = current
+            .iter()
+            .filter(|id| !deleted_ids.iter().any(|d| d == *id))
+            .cloned()
+            .collect();
+        if filtered.len() != current.len() {
+            let _ = store::update(combo_id, &json!({ "poolIds": filtered })).await;
+        }
+    }
+}
+
 pub async fn destroy(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let force = request
         .uri()
@@ -278,7 +414,9 @@ pub async fn destroy(Params(id): Params<String>, request: Request) -> laravel::R
         }
     }
     if store::delete(&id).await? {
-        clear_dangling_strategy_refs(std::slice::from_ref(&id)).await;
+        let deleted = std::slice::from_ref(&id);
+        clear_dangling_strategy_refs(deleted).await;
+        prune_deleted_from_combos(deleted).await;
         Ok(Response::new(Json(json!({ "ok": true }))))
     } else {
         Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404))
@@ -353,6 +491,7 @@ pub async fn bulk_destroy(request: Request) -> laravel::Result<Response> {
     }
     let deleted_count = deleted_ids.len();
     clear_dangling_strategy_refs(&deleted_ids).await;
+    prune_deleted_from_combos(&deleted_ids).await;
     if !is_all && deleted_count == 0 && skipped_bound_count > 0 {
         return Ok(Response::new(Json(json!({
             "error": "Selected proxy pools are still bound to connections",
@@ -461,6 +600,124 @@ pub async fn test(Params(id): Params<String>, request: Request) -> laravel::Resu
     let Some(pool) = store::get(&id).await? else {
         return Ok(Response::new(Json(json!({ "ok": false, "error": "Proxy pool not found" }))).with_status(404));
     };
+    if proxy::is_combo_pool(&pool) {
+        let target = body
+            .get("targetUrl")
+            .or_else(|| body.get("testUrl"))
+            .or_else(|| body.get("target"))
+            .and_then(Value::as_str)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                std::env::var("PROXY_TEST_URL")
+                    .ok()
+                    .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                    .unwrap_or_else(|| "https://google.com/".to_string())
+            });
+        if let Err(error) = proxy::validate_public_url(&target).await {
+            return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400));
+        }
+        let member_ids = proxy::combo_pool_ids(&pool);
+        let all_pools = store::list().await.unwrap_or_default();
+        let members: Vec<Value> = member_ids
+            .iter()
+            .filter_map(|mid| {
+                all_pools
+                    .iter()
+                    .find(|p| p.get("id").and_then(Value::as_str) == Some(mid.as_str()) && !proxy::is_combo_pool(p))
+                    .cloned()
+            })
+            .collect();
+        if members.is_empty() {
+            return Ok(Response::new(Json(json!({
+                "ok": false,
+                "combo": true,
+                "error": "Proxy combo has no valid member pools",
+            }))));
+        }
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+        let host_ip_hint = body.get("hostIp").and_then(Value::as_str).map(str::to_string);
+        let tasks = members.into_iter().map(|member| {
+            let sem = sem.clone();
+            let target = target.clone();
+            let host_ip_hint = host_ip_hint.clone();
+            async move {
+                let Ok(_permit) = sem.acquire_owned().await else {
+                    return json!({ "ok": false, "error": "Semaphore closed" });
+                };
+                let mid = member.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let mname = member.get("name").and_then(Value::as_str).unwrap_or(&mid).to_string();
+                let Some(url) = proxy::pool_proxy_url(&member) else {
+                    return json!({ "id": mid, "name": mname, "ok": false, "error": "No proxyUrl" });
+                };
+                let outcome = proxy::probe_relay_pool(&member, &url, &target, host_ip_hint.as_deref(), None).await;
+                let patch = json!({
+                    "testStatus": if outcome.ok { "active" } else { "error" },
+                    "lastTestedAt": now_iso(),
+                    "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
+                    "egressIp": outcome.egress_ip,
+                    "egressChanged": outcome.egress_changed,
+                    "lastLatencyMs": outcome.elapsed_ms,
+                    "latencyMs": outcome.elapsed_ms,
+                    "isActive": outcome.ok,
+                });
+                if outcome.ok {
+                    proxy::record_proxy_latency(&mid, outcome.elapsed_ms);
+                }
+                let _ = store::update(&mid, &patch).await;
+                json!({
+                    "id": mid,
+                    "name": mname,
+                    "ok": outcome.ok,
+                    "elapsedMs": outcome.elapsed_ms,
+                    "egressIp": outcome.egress_ip,
+                    "error": outcome.error,
+                })
+            }
+        });
+        let results = futures::future::join_all(tasks).await;
+        let passed = results
+            .iter()
+            .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+            .count();
+        let failed = results.len().saturating_sub(passed);
+        let ok = passed > 0;
+        let min_latency = results
+            .iter()
+            .filter(|r| r.get("ok").and_then(Value::as_bool) == Some(true))
+            .filter_map(|r| r.get("elapsedMs").and_then(Value::as_i64))
+            .min()
+            .unwrap_or(0);
+        let tested_at = now_iso();
+        let err_msg = if ok {
+            Value::Null
+        } else {
+            json!("All member pools failed health test")
+        };
+        let _ = store::update(
+            &id,
+            &json!({
+                "testStatus": if ok { "active" } else { "error" },
+                "lastTestedAt": tested_at,
+                "lastError": err_msg,
+                "lastLatencyMs": min_latency,
+                "latencyMs": min_latency,
+            }),
+        )
+        .await;
+        return Ok(Response::new(Json(json!({
+            "ok": ok,
+            "combo": true,
+            "passed": passed,
+            "failed": failed,
+            "total": results.len(),
+            "elapsedMs": min_latency,
+            "latencyMs": min_latency,
+            "testedAt": tested_at,
+            "error": err_msg,
+            "members": results,
+        }))));
+    }
     let Some(url) = proxy::pool_proxy_url(&pool) else {
         return Ok(Response::new(Json(
             json!({ "ok": false, "error": "Proxy pool has no proxyUrl" }),
@@ -547,6 +804,13 @@ pub async fn rotate(Params(id): Params<String>, request: Request) -> laravel::Re
     let Some(pool) = store::get(&id).await? else {
         return Ok(Response::new(Json(json!({ "ok": false, "error": "Proxy pool not found" }))).with_status(404));
     };
+    if proxy::is_combo_pool(&pool) {
+        return Ok(Response::new(Json(json!({
+            "ok": false,
+            "error": "Proxy combos rotate across member pools automatically; rotate individual VPN pools instead.",
+        })))
+        .with_status(400));
+    }
     if !vpn_rotation::is_rotatable_pool(&pool) {
         return Ok(Response::new(Json(json!({
             "ok": false,

@@ -650,7 +650,10 @@ export default function AddApiKeyModal({
 							onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
 							options={[
 								{ value: NONE_PROXY_POOL_VALUE, label: "None" },
-								...(proxyPools || []).map((pool) => ({ value: pool.id, label: pool.name })),
+								...(proxyPools || []).map((pool) => ({
+									value: pool.id,
+									label: pool.type === "combo" ? `Combo: ${pool.name}` : pool.name,
+								})),
 							]}
 							placeholder="None"
 						/>

@@ -69,11 +69,6 @@ fn default_egress_urls() -> [String; 2] {
     [primary, fallback]
 }
 
-fn smart_pool_map() -> &'static Mutex<HashMap<String, String>> {
-    static MAP: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    MAP.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 fn pool_latencies() -> &'static Mutex<HashMap<String, f64>> {
     static MAP: OnceLock<Mutex<HashMap<String, f64>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
@@ -118,7 +113,6 @@ pub fn mark_proxy_unhealthy(provider_id: &str, pool_id: &str, cooldown: Duration
             .or_default()
             .insert(pool_id.to_string(), Instant::now() + cooldown);
     }
-    invalidate_smart_pool(provider_id, pool_id);
 }
 
 /// Clear any active cooldown for `pool_id` on `provider_id`.
@@ -132,19 +126,11 @@ pub fn mark_proxy_healthy(provider_id: &str, pool_id: &str) {
     }
 }
 
-/// Test hook: clear in-memory latency, health, sticky, and round-robin proxy state.
+/// Test hook: clear in-memory latency, health, and round-robin proxy state.
 pub fn reset_proxy_routing_state() {
-    smart_pool_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
     pool_latencies().lock().unwrap_or_else(|e| e.into_inner()).clear();
     blocked_pools().lock().unwrap_or_else(|e| e.into_inner()).clear();
     rr_cursors().lock().unwrap_or_else(|e| e.into_inner()).clear();
-}
-
-pub fn invalidate_smart_pool(provider_id: &str, pool_id: &str) {
-    let mut guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
-    if guard.get(provider_id).map(String::as_str) == Some(pool_id) {
-        guard.remove(provider_id);
-    }
 }
 
 /// Return the effective measured latency (ms) for a pool: live EWMA first,
@@ -546,7 +532,36 @@ fn pool_to_resolution(pool: Value, source: &'static str) -> Option<ProxyResoluti
     })
 }
 
+pub fn is_combo_pool(pool: &Value) -> bool {
+    pool.get("type").and_then(Value::as_str) == Some("combo")
+}
+
+pub fn combo_pool_ids(pool: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(arr) = pool.get("poolIds").and_then(Value::as_array) else {
+        return out;
+    };
+    for item in arr {
+        if let Some(id) = item.as_str().map(str::trim).filter(|s| !s.is_empty())
+            && !out.iter().any(|existing: &String| existing == id)
+        {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+pub fn combo_strategy(pool: &Value) -> &str {
+    match pool.get("comboStrategy").and_then(Value::as_str) {
+        Some(s @ ("round-robin" | "random" | "lowest-latency" | "nearest")) => s,
+        _ => "fallback",
+    }
+}
+
 fn pool_is_usable(pool: &Value, target_url: Option<&str>, excluded_pool_ids: &[String]) -> bool {
+    if is_combo_pool(pool) {
+        return false;
+    }
     if pool.get("isActive").and_then(Value::as_bool) == Some(false) {
         return false;
     }
@@ -566,6 +581,114 @@ fn pool_is_usable(pool: &Value, target_url: Option<&str>, excluded_pool_ids: &[S
     true
 }
 
+async fn resolve_combo_pool(
+    provider_id: &str,
+    combo: &Value,
+    target_url: Option<&str>,
+    excluded_pool_ids: &[String],
+    source: &'static str,
+) -> Option<ProxyResolution> {
+    if combo.get("isActive").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let member_ids = combo_pool_ids(combo);
+    if member_ids.is_empty() {
+        return None;
+    }
+    let all_pools = proxy_pools::list().await.unwrap_or_default();
+    let by_id: HashMap<&str, &Value> = all_pools
+        .iter()
+        .filter(|p| !is_combo_pool(p))
+        .filter_map(|p| Some((p.get("id").and_then(Value::as_str)?, p)))
+        .collect();
+    let all_usable: Vec<Value> = member_ids
+        .iter()
+        .filter_map(|id| by_id.get(id.as_str()).copied())
+        .filter(|p| pool_is_usable(p, target_url, excluded_pool_ids))
+        .cloned()
+        .collect();
+    if all_usable.is_empty() {
+        return None;
+    }
+
+    let now = Instant::now();
+    let mut candidates: Vec<Value> = {
+        let mut guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = guard.get_mut(provider_id) {
+            map.retain(|_, exp| *exp > now);
+        }
+        let blocked = guard.get(provider_id);
+        all_usable
+            .iter()
+            .filter(|p| {
+                let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+                !blocked.is_some_and(|m| m.contains_key(id))
+            })
+            .cloned()
+            .collect()
+    };
+
+    if candidates.is_empty() {
+        let guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+        let blocked = guard.get(provider_id);
+        candidates = all_usable;
+        candidates.sort_by_key(|p| {
+            let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+            blocked
+                .and_then(|m| m.get(id).copied())
+                .unwrap_or_else(|| now + Duration::from_secs(3600))
+        });
+    }
+
+    let strategy = combo_strategy(combo);
+    let combo_id = combo.get("id").and_then(Value::as_str).unwrap_or("combo");
+    let picked = match strategy {
+        "round-robin" => {
+            let cursor_key = format!("combo:{provider_id}:{combo_id}");
+            let last_id = rr_cursors()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&cursor_key)
+                .cloned();
+            let idx = last_id
+                .as_deref()
+                .and_then(|lid| {
+                    candidates
+                        .iter()
+                        .position(|p| p.get("id").and_then(Value::as_str) == Some(lid))
+                })
+                .map(|pos| (pos + 1) % candidates.len())
+                .unwrap_or(0);
+            let chosen = candidates[idx].clone();
+            if let Some(id) = chosen.get("id").and_then(Value::as_str) {
+                rr_cursors()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(cursor_key, id.to_string());
+            }
+            chosen
+        }
+        "lowest-latency" | "nearest" => {
+            let mut ranked = candidates;
+            rank_pools_by_latency(&mut ranked);
+            ranked[0].clone()
+        }
+        "random" => {
+            let idx = rand::random::<usize>() % candidates.len();
+            candidates[idx].clone()
+        }
+        _ => candidates[0].clone(),
+    };
+
+    let mut res = pool_to_resolution(picked, source)?;
+    let combo_name = combo.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if !combo_name.is_empty() {
+        let member_name = res.pool_name.as_deref().unwrap_or("pool");
+        res.pool_name = Some(format!("{combo_name} → {member_name}"));
+    }
+    Some(res)
+}
+
 async fn resolve_provider_strategy(
     provider_id: &str,
     strategy: &Value,
@@ -574,10 +697,7 @@ async fn resolve_provider_strategy(
 ) -> Option<ProxyResolution> {
     let rotate = strategy.get("rotateStrategy").and_then(Value::as_str).unwrap_or("none");
 
-    if matches!(
-        rotate,
-        "lowest-latency" | "nearest" | "smart" | "round-robin" | "random"
-    ) {
+    if matches!(rotate, "lowest-latency" | "nearest" | "round-robin" | "random") {
         let all_usable: Vec<Value> = proxy_pools::list()
             .await
             .unwrap_or_default()
@@ -620,32 +740,6 @@ async fn resolve_provider_strategy(
 
             let picked = match rotate {
                 "lowest-latency" | "nearest" => pools[0].clone(),
-                "smart" => {
-                    let sticky_id = {
-                        let guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
-                        guard.get(provider_id).cloned()
-                    };
-                    let best = &pools[0];
-                    let best_ms = effective_pool_latency_ms(best);
-                    let chosen = sticky_id
-                        .as_deref()
-                        .and_then(|sid| pools.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(sid)))
-                        .filter(|sticky| {
-                            if let (Some(b), Some(s)) = (best_ms, effective_pool_latency_ms(sticky)) {
-                                // Switch away from sticky pool if best is significantly faster.
-                                b + 50.0 >= s * 0.75
-                            } else {
-                                true
-                            }
-                        })
-                        .cloned()
-                        .unwrap_or_else(|| best.clone());
-                    if let Some(id) = chosen.get("id").and_then(Value::as_str) {
-                        let mut guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
-                        guard.insert(provider_id.to_string(), id.to_string());
-                    }
-                    chosen
-                }
                 "round-robin" => {
                     let last_id = rr_cursors()
                         .lock()
@@ -685,10 +779,15 @@ async fn resolve_provider_strategy(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         && let Ok(Some(pool)) = proxy_pools::get(pool_id).await
-        && pool_is_usable(&pool, target_url, excluded_pool_ids)
-        && let Some(res) = pool_to_resolution(pool, "provider_pool")
     {
-        return Some(res);
+        if is_combo_pool(&pool) {
+            return resolve_combo_pool(provider_id, &pool, target_url, excluded_pool_ids, "provider_combo").await;
+        }
+        if pool_is_usable(&pool, target_url, excluded_pool_ids)
+            && let Some(res) = pool_to_resolution(pool, "provider_pool")
+        {
+            return Some(res);
+        }
     }
 
     None
@@ -701,7 +800,7 @@ fn strategy_has_active_override(strategy: &Value) -> bool {
         .is_some_and(|s| !s.trim().is_empty());
     let has_rotate = matches!(
         strategy.get("rotateStrategy").and_then(Value::as_str),
-        Some("lowest-latency" | "nearest" | "smart" | "round-robin" | "random")
+        Some("lowest-latency" | "nearest" | "round-robin" | "random")
     );
     has_pool || has_rotate
 }
@@ -733,9 +832,25 @@ pub async fn resolve_proxy_for_request(
     if is_no_auth
         && let Some(strategy) = provider_strategy
         && strategy_has_active_override(strategy)
-        && let Some(res) = resolve_provider_strategy(provider_id, strategy, target_url, excluded_pool_ids).await
     {
-        return Some(res);
+        if let Some(pool_id) = strategy
+            .get("proxyPoolId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !matches!(
+                strategy.get("rotateStrategy").and_then(Value::as_str),
+                Some("lowest-latency" | "nearest" | "round-robin" | "random")
+            )
+            && let Ok(Some(pool)) = proxy_pools::get(pool_id).await
+            && is_combo_pool(&pool)
+            && pool.get("isActive").and_then(Value::as_bool) != Some(false)
+        {
+            return resolve_combo_pool(provider_id, &pool, target_url, excluded_pool_ids, "provider_combo").await;
+        }
+        if let Some(res) = resolve_provider_strategy(provider_id, strategy, target_url, excluded_pool_ids).await {
+            return Some(res);
+        }
     }
 
     // 1. Connection-bound pool
@@ -751,10 +866,15 @@ pub async fn resolve_proxy_for_request(
 
     if let Some(pool_id) = conn_pool_id
         && let Ok(Some(pool)) = proxy_pools::get(pool_id).await
-        && pool_is_usable(&pool, target_url, excluded_pool_ids)
-        && let Some(res) = pool_to_resolution(pool, "connection_pool")
     {
-        return Some(res);
+        if is_combo_pool(&pool) && pool.get("isActive").and_then(Value::as_bool) != Some(false) {
+            return resolve_combo_pool(provider_id, &pool, target_url, excluded_pool_ids, "connection_combo").await;
+        }
+        if pool_is_usable(&pool, target_url, excluded_pool_ids)
+            && let Some(res) = pool_to_resolution(pool, "connection_pool")
+        {
+            return Some(res);
+        }
     }
 
     // 2. Connection direct proxy
@@ -794,10 +914,25 @@ pub async fn resolve_proxy_for_request(
     }
 
     // 3. Provider strategy in settings
-    if let Some(strategy) = provider_strategy
-        && let Some(res) = resolve_provider_strategy(provider_id, strategy, target_url, excluded_pool_ids).await
-    {
-        return Some(res);
+    if let Some(strategy) = provider_strategy {
+        if let Some(pool_id) = strategy
+            .get("proxyPoolId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !matches!(
+                strategy.get("rotateStrategy").and_then(Value::as_str),
+                Some("lowest-latency" | "nearest" | "round-robin" | "random")
+            )
+            && let Ok(Some(pool)) = proxy_pools::get(pool_id).await
+            && is_combo_pool(&pool)
+            && pool.get("isActive").and_then(Value::as_bool) != Some(false)
+        {
+            return resolve_combo_pool(provider_id, &pool, target_url, excluded_pool_ids, "provider_combo").await;
+        }
+        if let Some(res) = resolve_provider_strategy(provider_id, strategy, target_url, excluded_pool_ids).await {
+            return Some(res);
+        }
     }
 
     // 4. Global outbound proxy
@@ -989,6 +1124,12 @@ pub fn build_http_client_for_resolution(
 }
 
 impl ProxyResolution {
+    /// Returns true when this proxy came from a combo or rotation strategy that supports
+    /// automatic failover to another member pool.
+    pub fn is_failover_source(&self) -> bool {
+        matches!(self.source, "provider_combo" | "connection_combo" | "provider_strategy")
+    }
+
     /// Returns true when this resolved proxy is a serverless HTTP relay endpoint.
     pub fn is_serverless_relay(&self) -> bool {
         if let Some(ref pool) = self.pool {

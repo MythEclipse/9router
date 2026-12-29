@@ -1217,7 +1217,7 @@ export default function ProviderDetailPage() {
 	}
 
 	const handleApplyOneToOne = () => {
-		const activePools = proxyPools.filter((p) => p.isActive === true)
+		const activePools = proxyPools.filter((p) => p.isActive === true && p.type !== "combo")
 		if (activePools.length === 0) {
 			alert("No active proxy pools available.")
 			return
@@ -1340,7 +1340,9 @@ export default function ProviderDetailPage() {
 							className="flex items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-50"
 						>
 							<Icon name="lan" size={18} className="text-text-muted" />
-							<span className="truncate text-sm text-text-main">{pool.name}</span>
+							<span className="truncate text-sm text-text-main">
+								{pool.type === "combo" ? `Combo: ${pool.name}` : pool.name}
+							</span>
 							{pool.isActive !== true && <span className="text-[10px] text-text-muted">(inactive)</span>}
 						</button>
 					))}
