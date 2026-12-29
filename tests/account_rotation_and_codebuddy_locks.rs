@@ -315,3 +315,72 @@ async fn codebuddy_two_tier_locks_separate_free_and_paid_credits(_app: Applicati
         std::env::remove_var("ACC_PRODUCT_CONFIG_PATH");
     }
 }
+
+#[laravel::test]
+async fn nvidia_provider_never_locks_account(_app: Application) {
+    use app::services::gateway::account_rotation::{
+        MODEL_LOCK_ALL, is_conn_locked_for_request, mark_account_unavailable, reset_rotation_cursors,
+        select_ordered_connections,
+    };
+    use app::services::storage::providers;
+
+    reset_rotation_cursors();
+
+    let conn = providers::create(&json!({
+        "id": "nvidia-acc-1",
+        "provider": "nvidia",
+        "name": "NVIDIA 1",
+        "authType": "apikey",
+        "apiKey": "nvapi-test",
+        "isActive": true,
+        "priority": 1,
+    }))
+    .await
+    .unwrap();
+
+    for (status, msg) in [
+        (429, "rate limit exceeded"),
+        (401, "invalid api key"),
+        (500, "internal server error"),
+    ] {
+        let decision = mark_account_unavailable(
+            &conn,
+            status,
+            msg,
+            "nvidia",
+            Some("meta/llama-3.3-70b-instruct"),
+            None,
+        )
+        .await;
+        assert!(decision.should_fallback);
+        assert_eq!(decision.cooldown_ms, 0);
+    }
+
+    let after = providers::get("nvidia-acc-1").await.unwrap().unwrap();
+    assert!(after.get("modelLock_meta/llama-3.3-70b-instruct").is_none());
+    assert!(after.get(MODEL_LOCK_ALL).is_none());
+    assert_ne!(after.get("testStatus").and_then(|v| v.as_str()), Some("unavailable"));
+    assert_eq!(after.get("rateLimitCount").and_then(|v| v.as_i64()).unwrap_or(0), 0);
+
+    // Even if a stale lock exists on the stored row, nvidia must not be treated as locked.
+    let future = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+    providers::update(
+        "nvidia-acc-1",
+        &json!({
+            "modelLock_meta/llama-3.3-70b-instruct": future,
+            MODEL_LOCK_ALL: future,
+        }),
+    )
+    .await
+    .unwrap();
+    let stale_locked = providers::get("nvidia-acc-1").await.unwrap().unwrap();
+    assert!(!is_conn_locked_for_request(
+        "nvidia",
+        &stale_locked,
+        Some("meta/llama-3.3-70b-instruct")
+    ));
+
+    let sel = select_ordered_connections("nvidia", "nvidia", Some("meta/llama-3.3-70b-instruct")).await;
+    assert_eq!(sel.connections.len(), 1);
+    assert!(sel.all_locked_retry_after.is_none());
+}

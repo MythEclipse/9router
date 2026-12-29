@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, RwLock, Semaphore};
@@ -272,6 +272,8 @@ fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
 fn build_headers(entry: Option<&Value>, connection: Option<&Value>, needs_auth: bool) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    // Cloudflare-fronted catalogs (e.g. Nous Research) return 403 when User-Agent is absent.
+    headers.insert(USER_AGENT, HeaderValue::from_static("9router/1.0"));
 
     if let Some(map) = entry
         .and_then(|e| e.get("transport"))

@@ -138,3 +138,43 @@ async fn fetch_suggested_url_caches_and_serves_stale_on_error(_app: Application)
     assert!(third.error.is_some());
     assert_eq!(hits.load(Ordering::SeqCst), 2);
 }
+
+#[laravel::test]
+async fn fetch_suggested_url_sends_user_agent_header(_app: Application) {
+    let router = Router::new().route(
+        "/v1/models",
+        get(|headers: axum::http::HeaderMap| async move {
+            let has_ua = headers
+                .get(axum::http::header::USER_AGENT)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|s| !s.trim().is_empty());
+            if !has_ua {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "error": "missing user-agent" })),
+                );
+            }
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "data": [{
+                        "id": "upstage/solar-mini-4-5:free",
+                        "name": "Solar Mini",
+                        "architecture": { "output_modalities": ["text"] },
+                        "pricing": { "prompt": "0", "completion": "0" }
+                    }]
+                })),
+            )
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let url = format!("http://127.0.0.1:{}/v1/models", addr.port());
+    let res = fetch_suggested_url(&url, "nous-free", true).await;
+    assert_eq!(res.source, "live", "error: {:?}", res.error);
+    assert_eq!(res.models.len(), 1);
+}

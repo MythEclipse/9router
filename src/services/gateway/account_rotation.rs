@@ -142,6 +142,11 @@ pub fn is_codebuddy_provider(provider_id: &str) -> bool {
     matches!(provider_id, "codebuddy-cn" | "codebuddy-intl" | "cbcn" | "cbai")
 }
 
+/// Providers whose connections are never locked on upstream errors or stale lock fields.
+pub fn is_no_lock_provider(provider_id: &str) -> bool {
+    provider_id.eq_ignore_ascii_case("nvidia")
+}
+
 fn is_exact_reset_provider(provider_id: &str) -> bool {
     matches!(
         provider_id,
@@ -674,6 +679,9 @@ pub fn is_codebuddy_tier_lock_active(conn: &Value, tier: &str) -> bool {
 }
 
 pub fn is_conn_locked_for_request(provider_id: &str, conn: &Value, model: Option<&str>) -> bool {
+    if is_no_lock_provider(provider_id) {
+        return false;
+    }
     if is_model_lock_active(conn, model) {
         return true;
     }
@@ -1098,6 +1106,19 @@ pub async fn mark_account_unavailable(
         .or_else(|| connection.get("email"))
         .and_then(Value::as_str)
         .unwrap_or(conn_id);
+
+    if is_no_lock_provider(provider_id) {
+        crate::services::console_log::push(format!(
+            "[WARN] [AUTH] {} | {} | {conn_name} skipped account lock [{status}] (no-lock provider)",
+            provider_id.to_ascii_uppercase(),
+            model.unwrap_or("all")
+        ));
+        return FallbackDecision {
+            should_fallback: true,
+            cooldown_ms: 0,
+            new_backoff_level: None,
+        };
+    }
 
     let is_cb = is_codebuddy_provider(provider_id);
     let is_cb_freq = is_cb && status == 429 && is_codebuddy_frequency_limit_text(error_text);
