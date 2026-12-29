@@ -33,5 +33,56 @@ pub async fn update(request: Request) -> laravel::Result<Json<Value>> {
         }
     }
     let merged = settings::merge(&patch).await?;
+
+    // For noAuth providers (e.g. OpenCode), the UI edits settings.providerStrategies rather
+    // than connection rows. Clear any stale connection-level proxyPoolId so the two stay aligned.
+    if let Some(strategies) = patch.get("providerStrategies").and_then(Value::as_object) {
+        let no_auth_ids: Vec<&str> = strategies
+            .keys()
+            .map(String::as_str)
+            .filter(|id| {
+                crate::services::gateway::providers::find(id)
+                    .is_some_and(crate::services::gateway::providers::no_auth)
+            })
+            .collect();
+        if !no_auth_ids.is_empty()
+            && let Ok(connections) = crate::services::storage::providers::list().await
+        {
+            for conn in connections {
+                let prov = conn.get("provider").and_then(Value::as_str).unwrap_or("");
+                if !no_auth_ids.contains(&prov) {
+                    continue;
+                }
+                let has_top = conn
+                    .get("proxyPoolId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                let has_psd = conn
+                    .get("providerSpecificData")
+                    .and_then(|d| d.get("proxyPoolId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                if (has_top || has_psd)
+                    && let Some(conn_id) = conn.get("id").and_then(Value::as_str)
+                {
+                    let mut psd = conn
+                        .get("providerSpecificData")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    psd.remove("proxyPoolId");
+                    let _ = crate::services::storage::providers::update(
+                        conn_id,
+                        &json!({
+                            "proxyPoolId": Value::Null,
+                            "providerSpecificData": Value::Object(psd),
+                        }),
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+
     Ok(Json(redact(merged)))
 }

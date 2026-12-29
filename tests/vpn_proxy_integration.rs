@@ -633,3 +633,73 @@ async fn cancelled_rotation_leader_clears_inflight_and_unblocks_next_caller() {
     assert_eq!(res.new_ip.as_deref(), Some("103.209.252.86"));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[laravel::test]
+async fn no_auth_provider_strategy_overrides_stale_connection_proxy_pool_id(app: Application) {
+    use app::services::gateway::proxy::{reset_proxy_routing_state, resolve_proxy_for_request};
+    use app::services::storage::{providers, proxy_pools, settings};
+
+    reset_proxy_routing_state();
+    let session = login(&app).await;
+
+    proxy_pools::create(&json!({
+        "id": "vercel-1",
+        "name": "vercel-relay",
+        "type": "vercel",
+        "proxyUrl": "https://vercel-relay-test.vercel.app",
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+
+    let conn = providers::create(&json!({
+        "provider": "opencode",
+        "authType": "apikey",
+        "name": "OpenCode Stale",
+        "proxyPoolId": "fastvpn-relay",
+        "providerSpecificData": { "proxyPoolId": "fastvpn-relay" },
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    let conn_id = conn["id"].as_str().unwrap().to_string();
+
+    settings::write(&json!({
+        "providerStrategies": {
+            "opencode": { "proxyPoolId": "vercel-1" }
+        }
+    }))
+    .await
+    .unwrap();
+
+    // Even before the stale connection row is cleaned, providerStrategies must win for noAuth providers.
+    let resolved = resolve_proxy_for_request(
+        "opencode",
+        Some(&conn),
+        Some("https://opencode.ai/inference/openai/v1/chat/completions"),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.pool_id.as_deref(), Some("vercel-1"));
+
+    // Updating providerStrategies via PATCH /api/settings also clears the stale binding on the row.
+    app.patch("/api/settings")
+        .with_cookies_from(&session)
+        .json(json!({
+            "providerStrategies": {
+                "opencode": { "proxyPoolId": "vercel-1" }
+            }
+        }))
+        .await
+        .assert_ok();
+
+    let refreshed = providers::get(&conn_id).await.unwrap().unwrap();
+    assert!(refreshed.get("proxyPoolId").is_none_or(Value::is_null));
+    assert!(
+        refreshed
+            .get("providerSpecificData")
+            .and_then(|d| d.get("proxyPoolId"))
+            .is_none_or(Value::is_null)
+    );
+}

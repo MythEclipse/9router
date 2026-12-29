@@ -566,7 +566,149 @@ fn pool_is_usable(pool: &Value, target_url: Option<&str>, excluded_pool_ids: &[S
     true
 }
 
+async fn resolve_provider_strategy(
+    provider_id: &str,
+    strategy: &Value,
+    target_url: Option<&str>,
+    excluded_pool_ids: &[String],
+) -> Option<ProxyResolution> {
+    let rotate = strategy.get("rotateStrategy").and_then(Value::as_str).unwrap_or("none");
+
+    if matches!(
+        rotate,
+        "lowest-latency" | "nearest" | "smart" | "round-robin" | "random"
+    ) {
+        let all_usable: Vec<Value> = proxy_pools::list()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| pool_is_usable(p, target_url, excluded_pool_ids))
+            .collect();
+
+        if !all_usable.is_empty() {
+            let now = Instant::now();
+            let mut pools: Vec<Value> = {
+                let mut guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(map) = guard.get_mut(provider_id) {
+                    map.retain(|_, exp| *exp > now);
+                }
+                let blocked = guard.get(provider_id);
+                all_usable
+                    .iter()
+                    .filter(|p| {
+                        let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+                        !blocked.is_some_and(|m| m.contains_key(id))
+                    })
+                    .cloned()
+                    .collect()
+            };
+
+            if pools.is_empty() {
+                // Every usable pool is cooling down; pick the one whose cooldown ends soonest.
+                let guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
+                let blocked = guard.get(provider_id);
+                pools = all_usable;
+                pools.sort_by_key(|p| {
+                    let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+                    blocked
+                        .and_then(|m| m.get(id).copied())
+                        .unwrap_or_else(|| now + Duration::from_secs(3600))
+                });
+            } else {
+                rank_pools_by_latency(&mut pools);
+            }
+
+            let picked = match rotate {
+                "lowest-latency" | "nearest" => pools[0].clone(),
+                "smart" => {
+                    let sticky_id = {
+                        let guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
+                        guard.get(provider_id).cloned()
+                    };
+                    let best = &pools[0];
+                    let best_ms = effective_pool_latency_ms(best);
+                    let chosen = sticky_id
+                        .as_deref()
+                        .and_then(|sid| pools.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(sid)))
+                        .filter(|sticky| {
+                            if let (Some(b), Some(s)) = (best_ms, effective_pool_latency_ms(sticky)) {
+                                // Switch away from sticky pool if best is significantly faster.
+                                b + 50.0 >= s * 0.75
+                            } else {
+                                true
+                            }
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| best.clone());
+                    if let Some(id) = chosen.get("id").and_then(Value::as_str) {
+                        let mut guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
+                        guard.insert(provider_id.to_string(), id.to_string());
+                    }
+                    chosen
+                }
+                "round-robin" => {
+                    let last_id = rr_cursors()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(provider_id)
+                        .cloned();
+                    let idx = last_id
+                        .as_deref()
+                        .and_then(|lid| {
+                            pools
+                                .iter()
+                                .position(|p| p.get("id").and_then(Value::as_str) == Some(lid))
+                        })
+                        .map(|pos| (pos + 1) % pools.len())
+                        .unwrap_or(0);
+                    let chosen = pools[idx].clone();
+                    if let Some(id) = chosen.get("id").and_then(Value::as_str) {
+                        rr_cursors()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(provider_id.to_string(), id.to_string());
+                    }
+                    chosen
+                }
+                _ => {
+                    let idx = rand::random::<usize>() % pools.len();
+                    pools[idx].clone()
+                }
+            };
+            if let Some(res) = pool_to_resolution(picked, "provider_strategy") {
+                return Some(res);
+            }
+        }
+    } else if let Some(pool_id) = strategy
+        .get("proxyPoolId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Ok(Some(pool)) = proxy_pools::get(pool_id).await
+        && pool_is_usable(&pool, target_url, excluded_pool_ids)
+        && let Some(res) = pool_to_resolution(pool, "provider_pool")
+    {
+        return Some(res);
+    }
+
+    None
+}
+
+fn strategy_has_active_override(strategy: &Value) -> bool {
+    let has_pool = strategy
+        .get("proxyPoolId")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_rotate = matches!(
+        strategy.get("rotateStrategy").and_then(Value::as_str),
+        Some("lowest-latency" | "nearest" | "smart" | "round-robin" | "random")
+    );
+    has_pool || has_rotate
+}
+
 /// Resolve the outbound proxy for a provider request following the priority chain:
+/// 0. For `noAuth` providers, explicit `settings.providerStrategies[provider_id]` override
+///    (so stale `proxyPoolId` on auto-created connection rows never shadows the UI selector)
 /// 1. Connection-bound proxy pool (`providerSpecificData.proxyPoolId` / `proxyPoolId`)
 /// 2. Connection direct proxy (`connectionProxyUrl` / `proxyUrl`)
 /// 3. Provider strategy (`settings.providerStrategies[provider_id]`)
@@ -577,6 +719,25 @@ pub async fn resolve_proxy_for_request(
     target_url: Option<&str>,
     excluded_pool_ids: &[String],
 ) -> Option<ProxyResolution> {
+    let settings_val = settings::read().await.ok();
+    let provider_strategy = settings_val
+        .as_ref()
+        .and_then(|s| s.get("providerStrategies"))
+        .and_then(|m| m.get(provider_id));
+
+    // 0. For noAuth providers (e.g. OpenCode), the dashboard configures proxy routing via
+    // settings.providerStrategies rather than per-connection rows, so honor an explicit
+    // strategy before any stale connection-level proxyPoolId.
+    let is_no_auth = crate::services::gateway::providers::find(provider_id)
+        .is_some_and(crate::services::gateway::providers::no_auth);
+    if is_no_auth
+        && let Some(strategy) = provider_strategy
+        && strategy_has_active_override(strategy)
+        && let Some(res) = resolve_provider_strategy(provider_id, strategy, target_url, excluded_pool_ids).await
+    {
+        return Some(res);
+    }
+
     // 1. Connection-bound pool
     let conn_pool_id = connection
         .and_then(|c| {
@@ -633,130 +794,10 @@ pub async fn resolve_proxy_for_request(
     }
 
     // 3. Provider strategy in settings
-    let settings_val = settings::read().await.ok();
-    if let Some(strategy) = settings_val
-        .as_ref()
-        .and_then(|s| s.get("providerStrategies"))
-        .and_then(|m| m.get(provider_id))
+    if let Some(strategy) = provider_strategy
+        && let Some(res) = resolve_provider_strategy(provider_id, strategy, target_url, excluded_pool_ids).await
     {
-        let rotate = strategy.get("rotateStrategy").and_then(Value::as_str).unwrap_or("none");
-
-        if matches!(
-            rotate,
-            "lowest-latency" | "nearest" | "smart" | "round-robin" | "random"
-        ) {
-            let all_usable: Vec<Value> = proxy_pools::list()
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|p| pool_is_usable(p, target_url, excluded_pool_ids))
-                .collect();
-
-            if !all_usable.is_empty() {
-                let now = Instant::now();
-                let mut pools: Vec<Value> = {
-                    let mut guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(map) = guard.get_mut(provider_id) {
-                        map.retain(|_, exp| *exp > now);
-                    }
-                    let blocked = guard.get(provider_id);
-                    all_usable
-                        .iter()
-                        .filter(|p| {
-                            let id = p.get("id").and_then(Value::as_str).unwrap_or("");
-                            !blocked.is_some_and(|m| m.contains_key(id))
-                        })
-                        .cloned()
-                        .collect()
-                };
-
-                if pools.is_empty() {
-                    // Every usable pool is cooling down; pick the one whose cooldown ends soonest.
-                    let guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
-                    let blocked = guard.get(provider_id);
-                    pools = all_usable;
-                    pools.sort_by_key(|p| {
-                        let id = p.get("id").and_then(Value::as_str).unwrap_or("");
-                        blocked
-                            .and_then(|m| m.get(id).copied())
-                            .unwrap_or_else(|| now + Duration::from_secs(3600))
-                    });
-                } else {
-                    rank_pools_by_latency(&mut pools);
-                }
-
-                let picked = match rotate {
-                    "lowest-latency" | "nearest" => pools[0].clone(),
-                    "smart" => {
-                        let sticky_id = {
-                            let guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
-                            guard.get(provider_id).cloned()
-                        };
-                        let best = &pools[0];
-                        let best_ms = effective_pool_latency_ms(best);
-                        let chosen = sticky_id
-                            .as_deref()
-                            .and_then(|sid| pools.iter().find(|p| p.get("id").and_then(Value::as_str) == Some(sid)))
-                            .filter(|sticky| {
-                                if let (Some(b), Some(s)) = (best_ms, effective_pool_latency_ms(sticky)) {
-                                    // Switch away from sticky pool if best is significantly faster.
-                                    b + 50.0 >= s * 0.75
-                                } else {
-                                    true
-                                }
-                            })
-                            .cloned()
-                            .unwrap_or_else(|| best.clone());
-                        if let Some(id) = chosen.get("id").and_then(Value::as_str) {
-                            let mut guard = smart_pool_map().lock().unwrap_or_else(|e| e.into_inner());
-                            guard.insert(provider_id.to_string(), id.to_string());
-                        }
-                        chosen
-                    }
-                    "round-robin" => {
-                        let last_id = rr_cursors()
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(provider_id)
-                            .cloned();
-                        let idx = last_id
-                            .as_deref()
-                            .and_then(|lid| {
-                                pools
-                                    .iter()
-                                    .position(|p| p.get("id").and_then(Value::as_str) == Some(lid))
-                            })
-                            .map(|pos| (pos + 1) % pools.len())
-                            .unwrap_or(0);
-                        let chosen = pools[idx].clone();
-                        if let Some(id) = chosen.get("id").and_then(Value::as_str) {
-                            rr_cursors()
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .insert(provider_id.to_string(), id.to_string());
-                        }
-                        chosen
-                    }
-                    _ => {
-                        let idx = rand::random::<usize>() % pools.len();
-                        pools[idx].clone()
-                    }
-                };
-                if let Some(res) = pool_to_resolution(picked, "provider_strategy") {
-                    return Some(res);
-                }
-            }
-        } else if let Some(pool_id) = strategy
-            .get("proxyPoolId")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            && let Ok(Some(pool)) = proxy_pools::get(pool_id).await
-            && pool_is_usable(&pool, target_url, excluded_pool_ids)
-            && let Some(res) = pool_to_resolution(pool, "provider_pool")
-        {
-            return Some(res);
-        }
+        return Some(res);
     }
 
     // 4. Global outbound proxy
