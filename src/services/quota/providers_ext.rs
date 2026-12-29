@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::services::gateway::providers as registry;
 use crate::services::quota::{parse_reset_time, parse_timestamp_ms};
 
-pub async fn fetch_deepseek(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_deepseek(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let key = connection.get("apiKey").and_then(Value::as_str).unwrap_or("");
     if key.is_empty() {
         return Ok((401, json!({ "error": "Missing DeepSeek API key" })));
@@ -184,7 +184,7 @@ pub fn parse_codebuddy_usage_response(provider: &str, data: &Value) -> Value {
 }
 
 pub async fn fetch_codebuddy_from_url(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     provider: &str,
     url: &str,
     connection: &Value,
@@ -245,7 +245,7 @@ pub async fn fetch_codebuddy_from_url(
 }
 
 pub async fn fetch_codebuddy(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     provider: &str,
     connection: &Value,
 ) -> Result<(u16, Value), String> {
@@ -263,7 +263,7 @@ pub async fn fetch_codebuddy(
     fetch_codebuddy_from_url(client, provider, url, connection).await
 }
 
-pub async fn fetch_kimi(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_kimi(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection
         .get("accessToken")
         .or_else(|| connection.get("apiKey"))
@@ -287,7 +287,7 @@ pub async fn fetch_kimi(client: &reqwest::Client, connection: &Value) -> Result<
     Ok((200, data))
 }
 
-pub async fn fetch_qoder(client: &reqwest::Client, provider: &str, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_qoder(client: &crate::services::gateway::proxy::RelayClient, provider: &str, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Qoder access token" })));
@@ -312,7 +312,7 @@ pub async fn fetch_qoder(client: &reqwest::Client, provider: &str, connection: &
     Ok((200, data))
 }
 
-pub async fn fetch_cursor(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_cursor(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Cursor access token" })));
@@ -333,7 +333,7 @@ pub async fn fetch_cursor(client: &reqwest::Client, connection: &Value) -> Resul
     Ok((200, data))
 }
 
-pub async fn fetch_glm(client: &reqwest::Client, provider: &str, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_glm(client: &crate::services::gateway::proxy::RelayClient, provider: &str, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection
         .get("apiKey")
         .or_else(|| connection.get("accessToken"))
@@ -363,7 +363,7 @@ pub async fn fetch_glm(client: &reqwest::Client, provider: &str, connection: &Va
 }
 
 pub async fn fetch_minimax(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     provider: &str,
     connection: &Value,
 ) -> Result<(u16, Value), String> {
@@ -395,7 +395,7 @@ pub async fn fetch_minimax(
     Ok((200, data))
 }
 
-pub async fn fetch_grok_cli(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_grok_cli(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Grok CLI access token" })));
@@ -415,7 +415,7 @@ pub async fn fetch_grok_cli(client: &reqwest::Client, connection: &Value) -> Res
     Ok((200, data))
 }
 
-pub async fn fetch_ollama(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_ollama(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let key = connection.get("apiKey").and_then(Value::as_str).unwrap_or("");
     if key.is_empty() {
         return Ok((401, json!({ "error": "Missing Ollama API key" })));
@@ -435,7 +435,7 @@ pub async fn fetch_ollama(client: &reqwest::Client, connection: &Value) -> Resul
     Ok((200, data))
 }
 
-pub async fn fetch_clinepass(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_clinepass(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection
         .get("accessToken")
         .or_else(|| connection.get("apiKey"))
@@ -459,7 +459,7 @@ pub async fn fetch_clinepass(client: &reqwest::Client, connection: &Value) -> Re
     Ok((200, data))
 }
 
-pub async fn fetch_zed(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_zed(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Zed access token" })));
@@ -479,7 +479,7 @@ pub async fn fetch_zed(client: &reqwest::Client, connection: &Value) -> Result<(
     Ok((200, data))
 }
 
-pub async fn fetch_vercel(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_vercel(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let key = connection.get("apiKey").and_then(Value::as_str).unwrap_or("");
     if key.is_empty() {
         return Ok((401, json!({ "error": "Missing Vercel AI Gateway API key" })));
@@ -499,7 +499,7 @@ pub async fn fetch_vercel(client: &reqwest::Client, connection: &Value) -> Resul
     Ok((200, data))
 }
 
-pub async fn fetch_groq(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_groq(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let key = connection.get("apiKey").and_then(Value::as_str).unwrap_or("");
     if key.is_empty() {
         return Ok((401, json!({ "error": "Missing Groq API key" })));
@@ -541,7 +541,7 @@ pub async fn fetch_groq(client: &reqwest::Client, connection: &Value) -> Result<
 
 /// Custom credits endpoint for OpenAI/Anthropic compatible provider nodes with `quotaEnabled: true`.
 pub async fn fetch_custom_credits(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     connection: &Value,
     node: Option<&Value>,
 ) -> Result<(u16, Value), String> {
@@ -643,7 +643,7 @@ pub fn parse_deepai_code_usage_response(data: &Value) -> Value {
 }
 
 pub async fn fetch_deepai_code_from_url(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     url: &str,
     connection: &Value,
 ) -> Result<(u16, Value), String> {
@@ -728,7 +728,7 @@ pub async fn fetch_deepai_code_from_url(
 }
 
 pub async fn fetch_deepai_code(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     connection: &Value,
 ) -> Result<(u16, Value), String> {
     let url = registry::find("deepai-code")

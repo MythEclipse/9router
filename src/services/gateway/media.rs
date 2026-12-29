@@ -200,7 +200,7 @@ async fn resolve_single_target(model: &str) -> Vec<MediaTarget> {
 struct ResolvedConn {
     connection: Option<Value>,
     secret: Option<String>,
-    proxy_url: Option<String>,
+    proxy: Option<proxy::ProxyResolution>,
 }
 
 async fn resolve_connections(target: &MediaTarget, pinned_id: Option<&str>, config_key: &str) -> Vec<ResolvedConn> {
@@ -244,12 +244,11 @@ async fn resolve_connections(target: &MediaTarget, pinned_id: Option<&str>, conf
         {
             conn = refreshed;
         }
-        let proxy_url = p.map(|r| r.url);
         let secret = chat::connection_secret_of(&conn).or_else(|| chat::env_key_for(&target.provider_id));
         out.push(ResolvedConn {
             connection: Some(conn),
             secret,
-            proxy_url,
+            proxy: p,
         });
     }
 
@@ -264,7 +263,7 @@ async fn resolve_connections(target: &MediaTarget, pinned_id: Option<&str>, conf
             out.push(ResolvedConn {
                 connection: None,
                 secret: env_secret,
-                proxy_url: None,
+                proxy: None,
             });
         }
     }
@@ -304,14 +303,11 @@ fn apply_json_headers(headers: &mut HeaderMap, map_val: Option<&Value>) {
     }
 }
 
-fn http_client(proxy_url: Option<&str>, timeout_secs: u64) -> reqwest::Client {
-    if proxy_url.is_some()
-        && let Ok(c) = proxy::build_http_client(proxy_url, Some(Duration::from_secs(timeout_secs)))
-    {
+fn http_client(proxy: Option<&proxy::ProxyResolution>, timeout_secs: u64) -> proxy::RelayClient {
+    if let Ok(c) = proxy::RelayClient::new(proxy, Some(Duration::from_secs(timeout_secs))) {
         return c;
     }
-    proxy::build_http_client(None, Some(Duration::from_secs(timeout_secs)))
-        .unwrap_or_else(|_| (*chat::shared_http_client()).clone())
+    proxy::RelayClient::from_client((*chat::shared_http_client()).clone(), proxy.cloned())
 }
 
 fn query_param(request: &Request, key: &str) -> Option<String> {
@@ -410,7 +406,7 @@ async fn dispatch_embeddings(model_str: &str, body: &Value, pinned: Option<&str>
                 .node_base_url
                 .clone()
                 .or_else(|| connection_base_url(rc.connection.as_ref()));
-            let client = http_client(rc.proxy_url.as_deref(), 30);
+            let client = http_client(rc.proxy.as_ref(), 30);
 
             if target.provider_id == "selfhosted-embedding" && conn_base.is_none() {
                 last_error =
@@ -620,7 +616,7 @@ async fn dispatch_images(model_str: &str, body: &Value, want_binary: bool, pinne
                 .node_base_url
                 .clone()
                 .or_else(|| connection_base_url(rc.connection.as_ref()));
-            let client = http_client(rc.proxy_url.as_deref(), 90);
+            let client = http_client(rc.proxy.as_ref(), 90);
             let mut headers = HeaderMap::new();
             headers.insert("content-type", HeaderValue::from_static("application/json"));
             if let Some(c) = cfg {
@@ -831,7 +827,7 @@ async fn dispatch_videos(model_str: &str, body: &Value, action: &str, pinned: Op
                 last_status = 400;
                 continue;
             }
-            let client = http_client(rc.proxy_url.as_deref(), 120);
+            let client = http_client(rc.proxy.as_ref(), 120);
             let mut headers = HeaderMap::new();
             headers.insert("content-type", HeaderValue::from_static("application/json"));
             if let Some(c) = cfg {
@@ -1067,7 +1063,7 @@ async fn dispatch_tts(model_str: &str, input: &str, body: &Value, want_json: boo
                 .node_base_url
                 .clone()
                 .or_else(|| connection_base_url(rc.connection.as_ref()));
-            let client = http_client(rc.proxy_url.as_deref(), 45);
+            let client = http_client(rc.proxy.as_ref(), 45);
             let body_voice = body.get("voice").and_then(Value::as_str).unwrap_or("");
 
             match target.provider_id.as_str() {
@@ -2079,7 +2075,7 @@ async fn dispatch_stt(
                 .node_base_url
                 .clone()
                 .or_else(|| connection_base_url(rc.connection.as_ref()));
-            let client = http_client(rc.proxy_url.as_deref(), 90);
+            let client = http_client(rc.proxy.as_ref(), 90);
             let mut headers = HeaderMap::new();
             let auth_hdr = cfg.and_then(|c| c.get("authHeader")).and_then(Value::as_str);
             apply_auth_header(&mut headers, auth_hdr, rc.secret.as_deref());
@@ -2302,7 +2298,7 @@ async fn dispatch_systemone(model_str: &str, body: &Value, pinned: Option<&str>)
                 url = url.replace("{model}", &target.upstream_model);
             }
 
-            let client = http_client(rc.proxy_url.as_deref(), 45);
+            let client = http_client(rc.proxy.as_ref(), 45);
             let mut headers = HeaderMap::new();
             headers.insert("content-type", HeaderValue::from_static("application/json"));
             if let Some(c) = cfg {
@@ -2420,7 +2416,7 @@ async fn dispatch_search(model_str: &str, query: &str, body: &Value, pinned: Opt
                 .node_base_url
                 .clone()
                 .or_else(|| connection_base_url(rc.connection.as_ref()));
-            let client = http_client(rc.proxy_url.as_deref(), 20);
+            let client = http_client(rc.proxy.as_ref(), 20);
             let mut headers = HeaderMap::new();
             let auth_hdr = search_cfg.and_then(|c| c.get("authHeader")).and_then(Value::as_str);
 
@@ -2705,7 +2701,7 @@ pub async fn web_fetch(request: Request) -> laravel::Result<Response> {
         Err(err) => return Ok(chat::error_json(500, &format!("HTTP client error: {err}"))),
     };
     const MAX_FETCH_BYTES: usize = 2 * 1024 * 1024;
-    match client.get(parsed_url.clone()).send().await {
+    match client.get(parsed_url.as_str()).send().await {
         Ok(resp) if resp.status().is_success() => {
             let bytes = resp.bytes().await.unwrap_or_default();
             if bytes.len() > MAX_FETCH_BYTES {
@@ -2761,7 +2757,7 @@ async fn dispatch_provider_fetch(
                 .as_deref()
                 .or_else(|| cfg.and_then(|c| c.get("baseUrl")).and_then(Value::as_str))
                 .unwrap_or("");
-            let client = http_client(rc.proxy_url.as_deref(), 30);
+            let client = http_client(rc.proxy.as_ref(), 30);
             let mut headers = HeaderMap::new();
             headers.insert("content-type", HeaderValue::from_static("application/json"));
             let auth_hdr = cfg.and_then(|c| c.get("authHeader")).and_then(Value::as_str);

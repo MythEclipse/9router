@@ -282,7 +282,9 @@ export default function ProxyPoolsPage() {
 		}
 		if (editingRelay) {
 			payload.redeploy = false
-			if (formData.deployToken.trim()) {
+			if (formData.clearDeployToken) {
+				payload.clearDeployToken = true
+			} else if (formData.deployToken.trim()) {
 				payload.deployToken = formData.deployToken.trim()
 			}
 			if (formData.relayProjectName.trim()) {
@@ -300,6 +302,7 @@ export default function ProxyPoolsPage() {
 
 		const shouldTriggerRedeploy =
 			editingRelay &&
+			!formData.clearDeployToken &&
 			formData.redeployOnSave &&
 			(editingProxyPool.hasDeployToken || formData.deployToken.trim().length > 0)
 		const savedPoolRef = editingProxyPool
@@ -767,6 +770,52 @@ export default function ProxyPoolsPage() {
 		// functions with stable identity, and notifyActions is memoized on the
 		// stable store actions.
 	}, [notifyActions])
+
+	// Reattach to any relay deploy / redeploy jobs that outlived this page.
+	useEffect(() => {
+		let alive = true
+		const configs = [
+			{ kind: "deploy-relay", title: "Deploying relay" },
+			{ kind: "redeploy-relay", title: "Redeploying relay" },
+			{ kind: "redeploy-outdated", title: "Redeploying outdated relays" },
+		] as const
+		for (const { kind, title } of configs) {
+			const stored = readStoredDashboardJob(kind)
+			if (!stored) continue
+			;(async () => {
+				const job = await fetchDashboardJob(stored.jobId)
+				if (!alive) return
+				if (!job || job.status === "done" || job.status === "error" || job.status === "cancelled") {
+					clearStoredDashboardJob(kind)
+					return
+				}
+				setDeploying(true)
+				setDeployLabel(job.title || title)
+				await followDashboardJob(kind, stored.jobId, {
+					title: job.title || title,
+					onFinal: async (final) => {
+						clearStoredDashboardJob(kind)
+						if (!alive) return
+						await fetchProxyPools()
+						if (final.status === "done") {
+							notifyActions.success(final.message || "Done")
+						} else if (final.status === "cancelled") {
+							notifyActions.info(final.message || "Cancelled")
+						} else {
+							notifyActions.error(final.error || final.message || "Failed")
+						}
+					},
+				})
+				if (alive) {
+					setDeploying(false)
+					setDeployLabel(null)
+				}
+			})()
+		}
+		return () => {
+			alive = false
+		}
+	}, [fetchProxyPools, notifyActions])
 
 	// Reattach after a navigation or reload: the server keeps the run going, so a
 	// stored job id only needs its progress banner back, not a new run.
@@ -1749,6 +1798,7 @@ export default function ProxyPoolsPage() {
 									setFormData((prev) => ({
 										...prev,
 										deployToken: e.target.value,
+										clearDeployToken: e.target.value.trim().length > 0 ? false : prev.clearDeployToken,
 										redeployOnSave: e.target.value.trim().length > 0 ? true : prev.redeployOnSave,
 									}))
 								}
@@ -1798,9 +1848,25 @@ export default function ProxyPoolsPage() {
 									description="Uses wreq-js when enabled, or node:https when disabled."
 								/>
 							)}
+							{editingProxyPool.hasDeployToken && (
+								<Toggle
+									checked={formData.clearDeployToken}
+									onChange={(next) =>
+										setFormData((prev) => ({
+											...prev,
+											clearDeployToken: next,
+											deployToken: next ? "" : prev.deployToken,
+											redeployOnSave: next ? false : prev.redeployOnSave,
+										}))
+									}
+									label="Remove saved API token"
+									description="Deletes the stored deploy key from this server and disables automatic redeploy."
+								/>
+							)}
 							<Toggle
 								checked={formData.redeployOnSave}
 								onChange={(next) => setFormData((prev) => ({ ...prev, redeployOnSave: next }))}
+								disabled={formData.clearDeployToken}
 								label="Redeploy relay after saving"
 								description="Automatically pushes the updated worker using your saved API key."
 							/>

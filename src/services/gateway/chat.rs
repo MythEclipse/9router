@@ -2054,6 +2054,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let mut last_transport_error: Option<String>;
             let mut vpn_rotated_any = false;
             let mut vpn_rotated_this_attempt = false;
+            let mut proxy_failover_count = 0u8;
             let mut overload_attempt = 0u8;
             let mut break_target_accounts = false;
 
@@ -2261,16 +2262,57 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         }
                         if let Some(ref pid) = p.pool_id
                             && !p.strict_proxy
-                            && !upstream.use_bun_transport
                         {
-                            if !excluded_pool_ids.contains(pid) {
-                                excluded_pool_ids.push(pid.clone());
+                            let has_alt = if upstream.use_bun_transport {
+                                super::proxy::has_alternative_proxy_pool(
+                                    &upstream.provider_id,
+                                    upstream.connection.as_ref(),
+                                    Some(&upstream.url),
+                                    &excluded_pool_ids,
+                                    pid,
+                                )
+                                .await
+                            } else {
+                                true
+                            };
+                            if has_alt {
+                                if !excluded_pool_ids.contains(pid) {
+                                    excluded_pool_ids.push(pid.clone());
+                                }
+                                super::proxy::mark_proxy_unhealthy(
+                                    &upstream.provider_id,
+                                    pid,
+                                    std::time::Duration::from_secs(60),
+                                );
+                                if upstream.use_bun_transport
+                                    && proxy_failover_count < 2
+                                    && let Some(next_proxy) = super::proxy::resolve_proxy_for_request(
+                                        &upstream.provider_id,
+                                        upstream.connection.as_ref(),
+                                        Some(&upstream.url),
+                                        &excluded_pool_ids,
+                                    )
+                                    .await
+                                {
+                                    proxy_failover_count += 1;
+                                    let next_label = next_proxy
+                                        .pool_name
+                                        .clone()
+                                        .unwrap_or_else(|| next_proxy.source.to_string());
+                                    upstream.proxy = Some(next_proxy);
+                                    vpn_rotated_this_attempt = false;
+                                    if let Ok(fresh) =
+                                        super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
+                                    {
+                                        client_http = fresh;
+                                    }
+                                    crate::services::console_log::push(format!(
+                                        "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT (0) → switching proxy pool -> {next_label}",
+                                        target.model_id
+                                    ));
+                                    continue 'vpn_retry;
+                                }
                             }
-                            super::proxy::mark_proxy_unhealthy(
-                                &upstream.provider_id,
-                                pid,
-                                std::time::Duration::from_secs(60),
-                            );
                         }
                     }
                     break;
@@ -2382,7 +2424,25 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 continue 'vpn_retry;
                             }
                             let reason = rot.error.as_deref().unwrap_or("unavailable");
-                            if p.strict_proxy || upstream.use_bun_transport {
+                            let can_failover = if !p.strict_proxy
+                                && let Some(ref pid) = p.pool_id
+                            {
+                                if upstream.use_bun_transport {
+                                    super::proxy::has_alternative_proxy_pool(
+                                        &upstream.provider_id,
+                                        upstream.connection.as_ref(),
+                                        Some(&upstream.url),
+                                        &excluded_pool_ids,
+                                        pid,
+                                    )
+                                    .await
+                                } else {
+                                    true
+                                }
+                            } else {
+                                false
+                            };
+                            if !can_failover && (p.strict_proxy || upstream.use_bun_transport) {
                                 crate::services::console_log::push(format!(
                                     "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → VPN rotation unavailable ({reason}), keeping proxy (no direct fallback)",
                                     target.model_id
@@ -2396,17 +2456,137 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     if !excluded_pool_ids.contains(pid) {
                                         excluded_pool_ids.push(pid.clone());
                                     }
+                                    super::proxy::mark_proxy_unhealthy(
+                                        &upstream.provider_id,
+                                        pid,
+                                        std::time::Duration::from_secs(60),
+                                    );
                                     super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
+                                    if upstream.use_bun_transport
+                                        && proxy_failover_count < 2
+                                        && let Some(next_proxy) = super::proxy::resolve_proxy_for_request(
+                                            &upstream.provider_id,
+                                            upstream.connection.as_ref(),
+                                            Some(&upstream.url),
+                                            &excluded_pool_ids,
+                                        )
+                                        .await
+                                    {
+                                        proxy_failover_count += 1;
+                                        let next_label = next_proxy
+                                            .pool_name
+                                            .clone()
+                                            .unwrap_or_else(|| next_proxy.source.to_string());
+                                        upstream.proxy = Some(next_proxy);
+                                        vpn_rotated_this_attempt = false;
+                                        if upstream.opencode_session.is_some() {
+                                            let fresh_ses = opencode::generate_session_id();
+                                            let secret = upstream
+                                                .connection
+                                                .as_ref()
+                                                .and_then(connection_secret)
+                                                .unwrap_or_default();
+                                            opencode::apply_headers(
+                                                &mut upstream.headers,
+                                                &upstream.provider_id,
+                                                &target.upstream_model,
+                                                &secret,
+                                                &upstream.url,
+                                                &fresh_ses,
+                                                &downstream,
+                                            );
+                                            upstream.opencode_session = Some(fresh_ses);
+                                        }
+                                        if let Ok(fresh) =
+                                            super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
+                                        {
+                                            client_http = fresh;
+                                        }
+                                        crate::services::console_log::push(format!(
+                                            "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → switching proxy pool -> {next_label}",
+                                            target.model_id
+                                        ));
+                                        continue 'vpn_retry;
+                                    }
                                 }
                             }
                         } else if !p.strict_proxy
-                            && !upstream.use_bun_transport
                             && let Some(ref pid) = p.pool_id
                         {
-                            if !excluded_pool_ids.contains(pid) {
-                                excluded_pool_ids.push(pid.clone());
+                            let has_alt = if upstream.use_bun_transport {
+                                super::proxy::has_alternative_proxy_pool(
+                                    &upstream.provider_id,
+                                    upstream.connection.as_ref(),
+                                    Some(&upstream.url),
+                                    &excluded_pool_ids,
+                                    pid,
+                                )
+                                .await
+                            } else {
+                                true
+                            };
+                            if has_alt {
+                                if !excluded_pool_ids.contains(pid) {
+                                    excluded_pool_ids.push(pid.clone());
+                                }
+                                super::proxy::mark_proxy_unhealthy(
+                                    &upstream.provider_id,
+                                    pid,
+                                    std::time::Duration::from_secs(60),
+                                );
+                                super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
+                                if upstream.use_bun_transport
+                                    && proxy_failover_count < 2
+                                    && let Some(next_proxy) = super::proxy::resolve_proxy_for_request(
+                                        &upstream.provider_id,
+                                        upstream.connection.as_ref(),
+                                        Some(&upstream.url),
+                                        &excluded_pool_ids,
+                                    )
+                                    .await
+                                {
+                                    proxy_failover_count += 1;
+                                    let next_label = next_proxy
+                                        .pool_name
+                                        .clone()
+                                        .unwrap_or_else(|| next_proxy.source.to_string());
+                                    upstream.proxy = Some(next_proxy);
+                                    vpn_rotated_this_attempt = false;
+                                    if upstream.opencode_session.is_some() {
+                                        let fresh_ses = opencode::generate_session_id();
+                                        let secret = upstream
+                                            .connection
+                                            .as_ref()
+                                            .and_then(connection_secret)
+                                            .unwrap_or_default();
+                                        opencode::apply_headers(
+                                            &mut upstream.headers,
+                                            &upstream.provider_id,
+                                            &target.upstream_model,
+                                            &secret,
+                                            &upstream.url,
+                                            &fresh_ses,
+                                            &downstream,
+                                        );
+                                        upstream.opencode_session = Some(fresh_ses);
+                                    }
+                                    if let Ok(fresh) =
+                                        super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
+                                    {
+                                        client_http = fresh;
+                                    }
+                                    crate::services::console_log::push(format!(
+                                        "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → switching proxy pool -> {next_label}",
+                                        target.model_id
+                                    ));
+                                    continue 'vpn_retry;
+                                }
+                            } else if upstream.use_bun_transport {
+                                crate::services::console_log::push(format!(
+                                    "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT ({code}) → keeping proxy (no alternative pool / no direct fallback)",
+                                    target.model_id
+                                ));
                             }
-                            super::proxy::invalidate_smart_pool(&upstream.provider_id, pid);
                         }
                     }
 

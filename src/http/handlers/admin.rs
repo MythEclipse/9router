@@ -210,7 +210,22 @@ pub async fn proxy_test(request: Request) -> laravel::Result<Json<Value>> {
     }
     let host_ip_hint = body.get("hostIp").and_then(Value::as_str);
 
-    let outcome = crate::services::gateway::proxy::probe_relay_pool(&json!({}), url, target, host_ip_hint, None).await;
+    let pool = if crate::services::gateway::proxy::is_serverless_relay_url(url) {
+        let normalized_url = url.trim().trim_end_matches('/');
+        crate::services::storage::proxy_pools::list()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .find(|p| {
+                crate::services::gateway::proxy::pool_proxy_url(p)
+                    .is_some_and(|u| u.trim().trim_end_matches('/') == normalized_url)
+            })
+            .unwrap_or_else(|| json!({}))
+    } else {
+        json!({})
+    };
+
+    let outcome = crate::services::gateway::proxy::probe_relay_pool(&pool, url, target, host_ip_hint, None).await;
     Ok(Json(json!({
         "ok": outcome.ok,
         "status": outcome.status,

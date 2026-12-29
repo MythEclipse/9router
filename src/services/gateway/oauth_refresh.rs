@@ -35,8 +35,10 @@ fn is_expiring(connection: &Value) -> bool {
     expires <= chrono::Utc::now() + chrono::Duration::seconds(EXPIRY_LEAD_SECS)
 }
 
-fn build_client(proxy: Option<&crate::services::gateway::proxy::ProxyResolution>) -> reqwest::Client {
-    crate::services::gateway::proxy::build_http_client_for_resolution(proxy, Some(std::time::Duration::from_secs(20)))
+fn build_client(
+    proxy: Option<&crate::services::gateway::proxy::ProxyResolution>,
+) -> crate::services::gateway::proxy::RelayClient {
+    crate::services::gateway::proxy::RelayClient::new(proxy, Some(std::time::Duration::from_secs(20)))
         .unwrap_or_default()
 }
 
@@ -90,7 +92,11 @@ fn patch_from_tokens(
     patch
 }
 
-async fn refresh_kiro(client: &reqwest::Client, connection: &Value, refresh_token: &str) -> Option<Value> {
+async fn refresh_kiro(
+    client: &crate::services::gateway::proxy::RelayClient,
+    connection: &Value,
+    refresh_token: &str,
+) -> Option<Value> {
     let psd = connection.get("providerSpecificData");
     let auth_method = psd
         .and_then(|d| d.get("authMethod"))
@@ -166,7 +172,11 @@ async fn refresh_kiro(client: &reqwest::Client, connection: &Value, refresh_toke
     Some(patch_from_tokens(access_token, new_refresh, expires_in, None))
 }
 
-async fn refresh_codex(client: &reqwest::Client, entry: Option<&Value>, refresh_token: &str) -> Option<Value> {
+async fn refresh_codex(
+    client: &crate::services::gateway::proxy::RelayClient,
+    entry: Option<&Value>,
+    refresh_token: &str,
+) -> Option<Value> {
     let client_id = entry
         .and_then(|e| e.get("oauth"))
         .and_then(|o| o.get("clientId"))
@@ -203,7 +213,11 @@ async fn refresh_codex(client: &reqwest::Client, entry: Option<&Value>, refresh_
     ))
 }
 
-async fn refresh_google(client: &reqwest::Client, entry: Option<&Value>, refresh_token: &str) -> Option<Value> {
+async fn refresh_google(
+    client: &crate::services::gateway::proxy::RelayClient,
+    entry: Option<&Value>,
+    refresh_token: &str,
+) -> Option<Value> {
     let transport = entry.and_then(|e| e.get("transport"));
     let client_id = transport.and_then(|t| t.get("clientId")).and_then(Value::as_str)?;
     let client_secret = transport
@@ -236,7 +250,7 @@ async fn refresh_google(client: &reqwest::Client, entry: Option<&Value>, refresh
 }
 
 async fn refresh_codebuddy(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     provider_id: &str,
     entry: Option<&Value>,
     refresh_token: &str,
@@ -291,7 +305,11 @@ async fn refresh_codebuddy(
     ))
 }
 
-async fn refresh_claude(client: &reqwest::Client, entry: Option<&Value>, refresh_token: &str) -> Option<Value> {
+async fn refresh_claude(
+    client: &crate::services::gateway::proxy::RelayClient,
+    entry: Option<&Value>,
+    refresh_token: &str,
+) -> Option<Value> {
     let client_id = entry
         .and_then(|e| e.get("oauth"))
         .and_then(|o| o.get("clientId"))
@@ -327,7 +345,10 @@ async fn refresh_claude(client: &reqwest::Client, entry: Option<&Value>, refresh
     ))
 }
 
-async fn refresh_nous(client: &reqwest::Client, refresh_token: &str) -> Option<Value> {
+async fn refresh_nous(
+    client: &crate::services::gateway::proxy::RelayClient,
+    refresh_token: &str,
+) -> Option<Value> {
     let response = client
         .post("https://portal.nousresearch.com/api/oauth/token")
         .header(ACCEPT, "application/json")
@@ -367,7 +388,10 @@ async fn refresh_nous(client: &reqwest::Client, refresh_token: &str) -> Option<V
     ))
 }
 
-async fn refresh_cline(client: &reqwest::Client, refresh_token: &str) -> Option<Value> {
+async fn refresh_cline(
+    client: &crate::services::gateway::proxy::RelayClient,
+    refresh_token: &str,
+) -> Option<Value> {
     let response = client
         .post("https://api.cline.bot/api/v1/auth/refresh")
         .header(CONTENT_TYPE, "application/json")
@@ -399,7 +423,7 @@ async fn refresh_cline(client: &reqwest::Client, refresh_token: &str) -> Option<
 }
 
 async fn refresh_generic(
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
     provider_id: &str,
     entry: Option<&Value>,
     refresh_token: &str,

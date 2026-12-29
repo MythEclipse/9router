@@ -119,6 +119,7 @@ export interface ProxyPoolFormData {
 	relayAccountId: string
 	relayTransport: "wreq" | "https"
 	redeployOnSave: boolean
+	clearDeployToken: boolean
 }
 
 /**
@@ -154,5 +155,6 @@ export function normalizeFormData(
 		relayAccountId: data.relayAccountId || "",
 		relayTransport: data.relayTransport === "https" ? "https" : "wreq",
 		redeployOnSave: false,
+		clearDeployToken: false,
 	}
 }

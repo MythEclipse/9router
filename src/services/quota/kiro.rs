@@ -68,7 +68,7 @@ fn parse_kiro_payload(data: &Value) -> Value {
     })
 }
 
-pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection
         .get("accessToken")
         .or_else(|| connection.get("apiKey"))

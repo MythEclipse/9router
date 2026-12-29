@@ -140,16 +140,17 @@ pub fn is_usage_eligible(provider: &str, auth_type: &str, node: Option<&Value>) 
     supports_usage && (auth_type == "oauth" || supports_apikey)
 }
 
-pub fn build_client(proxy: Option<&crate::services::gateway::proxy::ProxyResolution>) -> reqwest::Client {
-    crate::services::gateway::proxy::build_http_client_for_resolution(proxy, Some(Duration::from_secs(25)))
-        .unwrap_or_default()
+pub fn build_client(
+    proxy: Option<&crate::services::gateway::proxy::ProxyResolution>,
+) -> crate::services::gateway::proxy::RelayClient {
+    crate::services::gateway::proxy::RelayClient::new(proxy, Some(Duration::from_secs(25))).unwrap_or_default()
 }
 
 async fn dispatch_fetch(
     provider: &str,
     connection: &Value,
     node: Option<&Value>,
-    client: &reqwest::Client,
+    client: &crate::services::gateway::proxy::RelayClient,
 ) -> Result<(u16, Value), String> {
     if is_compatible_provider(provider) {
         return providers_ext::fetch_custom_credits(client, connection, node).await;

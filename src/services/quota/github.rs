@@ -21,7 +21,7 @@ fn format_snapshot(q: Option<&Value>) -> Value {
     })
 }
 
-pub async fn fetch(client: &reqwest::Client, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((

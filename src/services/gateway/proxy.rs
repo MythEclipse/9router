@@ -881,6 +881,82 @@ pub async fn resolve_proxy_for_request(
     None
 }
 
+/// Returns true if excluding `candidate_exclude_id` still leaves another usable proxy pool
+/// for this provider/request (so failover never silently drops to direct host IP).
+pub async fn has_alternative_proxy_pool(
+    provider_id: &str,
+    connection: Option<&Value>,
+    target_url: Option<&str>,
+    excluded_pool_ids: &[String],
+    candidate_exclude_id: &str,
+) -> bool {
+    let mut next_excluded = excluded_pool_ids.to_vec();
+    if !next_excluded.iter().any(|id| id == candidate_exclude_id) {
+        next_excluded.push(candidate_exclude_id.to_string());
+    }
+    resolve_proxy_for_request(provider_id, connection, target_url, &next_excluded)
+        .await
+        .is_some()
+}
+
+/// HTTP client wrapper that transparently rewrites requests through a serverless HTTP relay
+/// (`x-relay-target`, `x-relay-path`, `x-relay-secret`) when configured with one.
+#[derive(Clone)]
+pub struct RelayClient {
+    inner: reqwest::Client,
+    proxy: Option<ProxyResolution>,
+}
+
+impl Default for RelayClient {
+    fn default() -> Self {
+        Self {
+            inner: build_http_client(None, None).unwrap_or_default(),
+            proxy: None,
+        }
+    }
+}
+
+impl RelayClient {
+    pub fn new(proxy: Option<&ProxyResolution>, timeout: Option<Duration>) -> Result<Self, String> {
+        let inner = build_http_client_for_resolution(proxy, timeout)?;
+        Ok(Self {
+            inner,
+            proxy: proxy.cloned(),
+        })
+    }
+
+    pub fn from_client(inner: reqwest::Client, proxy: Option<ProxyResolution>) -> Self {
+        Self { inner, proxy }
+    }
+
+    pub fn request<U: AsRef<str>>(&self, method: reqwest::Method, url: U) -> reqwest::RequestBuilder {
+        let raw_url = url.as_ref();
+        if let Some(ref p) = self.proxy
+            && p.is_serverless_relay()
+            && let Some((origin, path)) = split_relay_target(raw_url)
+        {
+            let mut req = self
+                .inner
+                .request(method, &p.url)
+                .header("x-relay-target", origin)
+                .header("x-relay-path", path);
+            if let Some(secret) = p.relay_secret() {
+                req = req.header("x-relay-secret", secret);
+            }
+            return req;
+        }
+        self.inner.request(method, raw_url)
+    }
+
+    pub fn get<U: AsRef<str>>(&self, url: U) -> reqwest::RequestBuilder {
+        self.request(reqwest::Method::GET, url)
+    }
+
+    pub fn post<U: AsRef<str>>(&self, url: U) -> reqwest::RequestBuilder {
+        self.request(reqwest::Method::POST, url)
+    }
+}
+
 /// Build a `reqwest::Client` optionally configured with a proxy URL and timeout.
 /// When `proxy` is `None` or empty, `.no_proxy()` is explicitly set so `reqwest`'s
 /// `system-proxy` feature never hijacks direct host-IP checks or serverless relay calls.

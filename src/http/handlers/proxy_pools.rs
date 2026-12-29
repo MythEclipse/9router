@@ -258,9 +258,21 @@ pub async fn bulk(request: Request) -> laravel::Result<Response> {
         .or_else(|| body.as_array().cloned())
         .unwrap_or_default();
     let mut created = Vec::new();
-    for item in items {
+    for mut item in items {
+        if let Some(map) = item.as_object_mut() {
+            let missing_type = map
+                .get("type")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if missing_type
+                && let Some(raw_url) = map.get("proxyUrl").and_then(Value::as_str)
+                && let Some(inferred) = proxy::infer_serverless_relay_type(raw_url)
+            {
+                map.insert("type".into(), json!(inferred));
+            }
+        }
         if let Ok(record) = store::create(&item).await {
-            created.push(record);
+            created.push(redact_pool(record));
         }
     }
     Ok(Response::new(Json(json!({ "created": created, "count": created.len() }))).with_status(201))
@@ -268,8 +280,9 @@ pub async fn bulk(request: Request) -> laravel::Result<Response> {
 
 pub async fn bulk_destroy(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let is_all = body.get("all").and_then(Value::as_bool) == Some(true);
     let pools = store::list().await?;
-    let ids: Vec<String> = if body.get("all").and_then(Value::as_bool) == Some(true) {
+    let ids: Vec<String> = if is_all {
         pools
             .iter()
             .filter_map(|pool| pool.get("id").and_then(Value::as_str).map(str::to_string))
@@ -286,13 +299,34 @@ pub async fn bulk_destroy(request: Request) -> laravel::Result<Response> {
     if ids.is_empty() {
         return Ok(Response::new(Json(json!({ "error": "No proxy pools selected" }))).with_status(400));
     }
-    let mut deleted_count = 0;
+    let connections = provider_store::list().await.unwrap_or_default();
+    let mut deleted_count = 0usize;
+    let mut skipped_bound_count = 0usize;
+    let mut bound_connections = 0usize;
     for id in ids {
+        let bound = count_bound_connections(&connections, &id);
+        if bound > 0 {
+            skipped_bound_count += 1;
+            bound_connections += bound;
+            continue;
+        }
         if store::delete(&id).await? {
             deleted_count += 1;
         }
     }
-    Ok(Response::new(Json(json!({ "deletedCount": deleted_count }))))
+    if !is_all && deleted_count == 0 && skipped_bound_count > 0 {
+        return Ok(Response::new(Json(json!({
+            "error": "Selected proxy pools are still bound to connections",
+            "boundConnectionCount": bound_connections,
+            "deletedCount": 0,
+            "skippedBoundCount": skipped_bound_count,
+        })))
+        .with_status(409));
+    }
+    Ok(Response::new(Json(json!({
+        "deletedCount": deleted_count,
+        "skippedBoundCount": skipped_bound_count,
+    }))))
 }
 
 pub async fn netlify_deploy(request: Request) -> laravel::Result<Response> {

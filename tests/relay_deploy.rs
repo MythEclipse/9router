@@ -407,3 +407,191 @@ async fn vercel_deploy_saves_redacted_key_and_redeploys_on_update(app: Applicati
         std::env::remove_var("RELAY_DEPLOY_POLL_MS");
     }
 }
+
+#[test]
+fn relay_client_rewrites_serverless_relay_requests_and_preserves_custom_headers() {
+    use app::services::gateway::proxy::{ProxyResolution, RelayClient};
+    use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+
+    let relay = ProxyResolution {
+        url: "https://my-relay.vercel.app".to_string(),
+        pool_id: Some("p1".to_string()),
+        pool_name: Some("vercel-relay".to_string()),
+        pool: Some(json!({ "type": "vercel", "relaySecret": "s3cr3t" })),
+        strict_proxy: false,
+        source: "connection_pool",
+    };
+    let client = RelayClient::new(Some(&relay), None).unwrap();
+    let mut custom = HeaderMap::new();
+    custom.insert(AUTHORIZATION, HeaderValue::from_static("Bearer test-key"));
+    let req = client
+        .post("https://api.openai.com/v1/embeddings")
+        .headers(custom)
+        .build()
+        .unwrap();
+    assert_eq!(req.url().as_str(), "https://my-relay.vercel.app/");
+    assert_eq!(req.headers()["x-relay-target"], "https://api.openai.com");
+    assert_eq!(req.headers()["x-relay-path"], "/v1/embeddings");
+    assert_eq!(req.headers()["x-relay-secret"], "s3cr3t");
+    assert_eq!(req.headers()[AUTHORIZATION], "Bearer test-key");
+}
+
+#[laravel::test]
+async fn has_alternative_proxy_pool_guards_single_pool_and_allows_multi_pool_failover(_app: Application) {
+    use app::services::gateway::proxy::{has_alternative_proxy_pool, reset_proxy_routing_state};
+    use app::services::storage::{proxy_pools, settings};
+
+    reset_proxy_routing_state();
+    // Ensure only one pool exists (remove any seeded defaults if present)
+    for pool in proxy_pools::list().await.unwrap() {
+        if let Some(id) = pool.get("id").and_then(Value::as_str) {
+            let _ = proxy_pools::delete(id).await;
+        }
+    }
+    proxy_pools::create(&json!({
+        "id": "only-pool",
+        "name": "only-pool",
+        "type": "vercel",
+        "proxyUrl": "https://only.vercel.app",
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    settings::write(&json!({
+        "outboundProxyEnabled": false,
+        "providerStrategies": {
+            "opencode": { "rotateStrategy": "smart" }
+        }
+    }))
+    .await
+    .unwrap();
+
+    assert!(
+        !has_alternative_proxy_pool(
+            "opencode",
+            None,
+            Some("https://opencode.ai/inference/openai/v1/chat/completions"),
+            &[],
+            "only-pool"
+        )
+        .await
+    );
+
+    proxy_pools::create(&json!({
+        "id": "second-pool",
+        "name": "second-pool",
+        "type": "vercel",
+        "proxyUrl": "https://second.vercel.app",
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+
+    assert!(
+        has_alternative_proxy_pool(
+            "opencode",
+            None,
+            Some("https://opencode.ai/inference/openai/v1/chat/completions"),
+            &[],
+            "only-pool"
+        )
+        .await
+    );
+}
+
+#[laravel::test]
+async fn bulk_create_redacts_and_infers_type_and_bulk_destroy_protects_bound_pools(app: Application) {
+    let session = login(&app).await;
+
+    let created = app
+        .post("/api/proxy-pools/bulk")
+        .with_cookies_from(&session)
+        .json(json!({
+            "pools": [
+                {
+                    "id": "bulk-vercel-1",
+                    "name": "Bulk Vercel",
+                    "proxyUrl": "https://bulk-test.vercel.app",
+                    "relaySecret": "top-secret",
+                    "relayDeployConfig": { "provider": "vercel", "token": "vc-secret-token" }
+                },
+                {
+                    "id": "bulk-free-1",
+                    "name": "Bulk Free",
+                    "proxyUrl": "http://127.0.0.1:9999"
+                }
+            ]
+        }))
+        .await;
+    created.assert_status(201);
+    assert!(!created.text().contains("top-secret"));
+    assert!(!created.text().contains("vc-secret-token"));
+    assert_eq!(created.json()["created"][0]["type"], json!("vercel"));
+
+    // Bind bulk-vercel-1 to a connection so bulk delete protects it.
+    let conn = app
+        .post("/api/providers")
+        .with_cookies_from(&session)
+        .json(json!({
+            "provider": "openai",
+            "authType": "apikey",
+            "name": "Bound OpenAI",
+            "apiKey": "sk-bound",
+            "proxyPoolId": "bulk-vercel-1",
+            "isActive": true,
+        }))
+        .await;
+    conn.assert_status(201);
+
+    // Deleting only the bound pool returns 409.
+    let blocked = app
+        .delete("/api/proxy-pools/bulk")
+        .with_cookies_from(&session)
+        .json(json!({ "ids": ["bulk-vercel-1"] }))
+        .await;
+    blocked.assert_status(409);
+
+    // Deleting both skips the bound pool and deletes only the unbound one.
+    let partial = app
+        .delete("/api/proxy-pools/bulk")
+        .with_cookies_from(&session)
+        .json(json!({ "ids": ["bulk-vercel-1", "bulk-free-1"] }))
+        .await;
+    partial.assert_ok();
+    assert_eq!(partial.json()["deletedCount"], json!(1));
+    assert_eq!(partial.json()["skippedBoundCount"], json!(1));
+}
+
+#[laravel::test]
+async fn dashboard_health_check_runs_concurrently_and_reports_counts(app: Application) {
+    let session = login(&app).await;
+    let started = app
+        .post("/api/dashboard-jobs")
+        .with_cookies_from(&session)
+        .json(json!({
+            "kind": "health-check",
+            "title": "Health check",
+            "payload": { "poolIds": ["nonexistent-pool-a", "nonexistent-pool-b"] }
+        }))
+        .await;
+    started.assert_status(201);
+    let job_id = started.json()["jobId"].as_str().unwrap().to_string();
+
+    let mut done = false;
+    for _ in 0..80 {
+        let status = app
+            .get(format!("/api/dashboard-jobs?id={job_id}"))
+            .with_cookies_from(&session)
+            .await;
+        status.assert_ok();
+        if status.json()["job"]["status"] == "done" {
+            assert_eq!(status.json()["job"]["result"]["total"], json!(2));
+            assert_eq!(status.json()["job"]["result"]["dead"], json!(2));
+            assert_eq!(status.json()["job"]["result"]["alive"], json!(0));
+            done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+    assert!(done, "health-check dashboard job did not finish");
+}

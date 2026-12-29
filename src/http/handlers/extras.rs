@@ -688,74 +688,103 @@ async fn run_dashboard_job(id: String, kind: String, payload: Value) {
                 .ok()
                 .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
                 .unwrap_or_else(|| "https://google.com/".to_string());
-            let mut alive = 0usize;
-            let mut dead_ids = Vec::new();
-            let mut done = 0usize;
-            for pid in pool_ids {
-                if let Some(current) = kv::get("dashboard_jobs", &id).await.ok().flatten()
-                    && (current.get("cancelRequested").and_then(Value::as_bool) == Some(true)
-                        || current.get("status").and_then(Value::as_str) == Some("cancelled"))
-                {
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+            let alive = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let dead_ids = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+
+            let tasks = pool_ids.into_iter().map(|pid| {
+                let id = id.clone();
+                let target = target.clone();
+                let sem = sem.clone();
+                let alive = alive.clone();
+                let done = done.clone();
+                let dead_ids = dead_ids.clone();
+                async move {
+                    let Ok(_permit) = sem.acquire_owned().await else {
+                        return;
+                    };
+                    if let Some(current) = kv::get("dashboard_jobs", &id).await.ok().flatten()
+                        && (current.get("cancelRequested").and_then(Value::as_bool) == Some(true)
+                            || current.get("status").and_then(Value::as_str) == Some("cancelled"))
+                    {
+                        return;
+                    }
+                    let ok = if let Ok(Some(pool)) = crate::services::storage::proxy_pools::get(&pid).await
+                        && let Some(url) = crate::services::gateway::proxy::pool_proxy_url(&pool)
+                    {
+                        let outcome =
+                            crate::services::gateway::proxy::probe_relay_pool(&pool, &url, &target, None, None).await;
+                        let patch = json!({
+                            "testStatus": if outcome.ok { "active" } else { "error" },
+                            "lastTestedAt": now_iso(),
+                            "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
+                            "egressIp": outcome.egress_ip,
+                            "egressChanged": outcome.egress_changed,
+                            "lastLatencyMs": outcome.elapsed_ms,
+                            "latencyMs": outcome.elapsed_ms,
+                            "isActive": outcome.ok,
+                        });
+                        if outcome.ok {
+                            crate::services::gateway::proxy::record_proxy_latency(&pid, outcome.elapsed_ms);
+                        }
+                        let _ = crate::services::storage::proxy_pools::update(&pid, &patch).await;
+                        outcome.ok
+                    } else {
+                        false
+                    };
+                    if ok {
+                        alive.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    } else {
+                        dead_ids.lock().await.push(pid);
+                    }
+                    let finished = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    let progress = (finished * 100 / total) as u64;
                     update_dashboard_job(
                         &id,
                         json!({
-                            "status": "cancelled",
-                            "message": format!("Stopped after {done}/{total}"),
-                            "result": { "alive": alive, "dead": dead_ids.len(), "deadIds": dead_ids, "total": total },
+                            "progress": progress,
+                            "message": format!("{finished}/{total} proxies tested"),
                         }),
                     )
                     .await;
-                    return;
                 }
-                let ok = if let Ok(Some(pool)) = crate::services::storage::proxy_pools::get(&pid).await
-                    && let Some(url) = crate::services::gateway::proxy::pool_proxy_url(&pool)
-                {
-                    let outcome =
-                        crate::services::gateway::proxy::probe_relay_pool(&pool, &url, &target, None, None).await;
-                    let patch = json!({
-                        "testStatus": if outcome.ok { "active" } else { "error" },
-                        "lastTestedAt": now_iso(),
-                        "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
-                        "egressIp": outcome.egress_ip,
-                        "egressChanged": outcome.egress_changed,
-                        "lastLatencyMs": outcome.elapsed_ms,
-                        "latencyMs": outcome.elapsed_ms,
-                        "isActive": outcome.ok,
-                    });
-                    if outcome.ok {
-                        crate::services::gateway::proxy::record_proxy_latency(&pid, outcome.elapsed_ms);
-                    }
-                    let _ = crate::services::storage::proxy_pools::update(&pid, &patch).await;
-                    outcome.ok
-                } else {
-                    false
-                };
-                if ok {
-                    alive += 1;
-                } else {
-                    dead_ids.push(pid);
-                }
-                done += 1;
-                let progress = (done * 100 / total) as u64;
+            });
+            futures::future::join_all(tasks).await;
+
+            let alive_count = alive.load(std::sync::atomic::Ordering::SeqCst);
+            let done_count = done.load(std::sync::atomic::Ordering::SeqCst);
+            let dead_list = dead_ids.lock().await.clone();
+            let cancelled = kv::get("dashboard_jobs", &id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|c| {
+                    c.get("cancelRequested").and_then(Value::as_bool) == Some(true)
+                        || c.get("status").and_then(Value::as_str) == Some("cancelled")
+                });
+            if cancelled {
                 update_dashboard_job(
                     &id,
                     json!({
-                        "progress": progress,
-                        "message": format!("{done}/{total} proxies tested"),
+                        "status": "cancelled",
+                        "message": format!("Stopped after {done_count}/{total}"),
+                        "result": { "alive": alive_count, "dead": dead_list.len(), "deadIds": dead_list, "total": total },
+                    }),
+                )
+                .await;
+            } else {
+                update_dashboard_job(
+                    &id,
+                    json!({
+                        "status": "done",
+                        "progress": 100,
+                        "message": format!("Alive: {alive_count}, Dead: {}", dead_list.len()),
+                        "result": { "alive": alive_count, "dead": dead_list.len(), "deadIds": dead_list, "total": total },
                     }),
                 )
                 .await;
             }
-            update_dashboard_job(
-                &id,
-                json!({
-                    "status": "done",
-                    "progress": 100,
-                    "message": format!("Alive: {alive}, Dead: {}", dead_ids.len()),
-                    "result": { "alive": alive, "dead": dead_ids.len(), "deadIds": dead_ids, "total": total },
-                }),
-            )
-            .await;
         }
         _ => {}
     }

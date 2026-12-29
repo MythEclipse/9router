@@ -471,11 +471,16 @@ export default function ProviderDetailPage() {
 			const settingsData = settingsRes.ok ? await settingsRes.json() : {}
 			const current: Record<string, unknown> = settingsData.providerStrategies || {}
 
-			// Build override: null strategy means remove override, use global
-			const override: Record<string, unknown> = {}
+			// Preserve existing proxyPoolId / rotateStrategy when updating fallbackStrategy
+			const override: Record<string, unknown> = {
+				...((current[providerId] as Record<string, unknown>) || {}),
+			}
 			if (strategy) override.fallbackStrategy = strategy
+			else delete override.fallbackStrategy
 			if (strategy === "round-robin" && stickyLimit !== "") {
 				override.stickyRoundRobinLimit = Number(stickyLimit) || 3
+			} else {
+				delete override.stickyRoundRobinLimit
 			}
 
 			const updated = { ...current }
