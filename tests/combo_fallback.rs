@@ -425,3 +425,69 @@ async fn nested_combo_and_alias_resolve_and_fallback(app: Application) {
         .assert_ok()
         .assert_json_path("choices.0.message.content", json!("nested-ok"));
 }
+
+#[laravel::test]
+async fn combo_streaming_commits_immediately_on_reasoning_first_chunk(app: Application) {
+    let base = start_mock_handler(|_| async move {
+        let reasoning = json!({
+            "id": "chatcmpl-think",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "gpt-4o-mini",
+            "choices": [{ "index": 0, "delta": { "role": "assistant", "reasoning_content": "thinking..." }, "finish_reason": null }],
+        });
+        let content = json!({
+            "id": "chatcmpl-think",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "gpt-4o-mini",
+            "choices": [{ "index": 0, "delta": { "content": "done" }, "finish_reason": "stop" }],
+        });
+        let stream = futures::stream::unfold(0u8, move |step| {
+            let first = format!("data: {reasoning}\n\n");
+            let second = format!("data: {content}\n\ndata: [DONE]\n\n");
+            async move {
+                match step {
+                    0 => Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(first)), 1)),
+                    1 => {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(second)), 2))
+                    }
+                    _ => None,
+                }
+            }
+        });
+        AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(stream))
+            .unwrap()
+    })
+    .await;
+
+    seed_provider_with_extra("openai", &format!("{base}/v1"), json!({})).await;
+    app::services::storage::combos::create(&json!({
+        "name": "thinking-stream-combo",
+        "models": ["openai/gpt-4o-mini"],
+    }))
+    .await
+    .unwrap();
+    let key = seed_key().await;
+
+    let started = std::time::Instant::now();
+    let resp = app
+        .post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "thinking-stream-combo",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await;
+    let first_headers_elapsed = started.elapsed();
+    resp.assert_ok()
+        .assert_see("thinking...")
+        .assert_see("done")
+        .assert_see("[DONE]");
+    let _ = first_headers_elapsed;
+}

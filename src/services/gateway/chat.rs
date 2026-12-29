@@ -2517,7 +2517,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     reasoning_alias_fields: upstream.reasoning_alias_fields,
                     transparent_passthrough,
                 };
-                let mut upstream_stream = response.bytes_stream();
+                let mut upstream_stream: Pin<Box<dyn Stream<Item = Result<Bytes, String>> + Send>>;
                 let mut state = SseState::new();
                 let mut usage_prompt = 0i64;
                 let mut usage_completion = 0i64;
@@ -2529,9 +2529,6 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     None
                 };
                 let mut prebuffered_frames: Vec<String> = Vec::new();
-                let has_fallback = has_more_accounts || has_more_targets;
-                let peek_deadline = tokio::time::Instant::now()
-                    + std::time::Duration::from_millis(empty_peek_deadline_ms(has_fallback));
                 let mut saw_usable_content = false;
                 let mut saw_reasoning = false;
                 let mut saw_no_retry_finish = false;
@@ -2574,25 +2571,19 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     None
                 };
 
-                loop {
-                    let next_item = match tokio::time::timeout_at(peek_deadline, upstream_stream.next()).await {
-                        Ok(item) => item,
-                        Err(_elapsed) => {
-                            if saw_reasoning || !prebuffered_frames.is_empty() || !has_fallback {
-                                break;
-                            }
-                            peek_error = Some((
-                                504,
-                                format!(
-                                    "Upstream stream timed out before first content chunk for {}/{}",
-                                    target.provider_alias, target.model_id
-                                ),
-                            ));
-                            break;
-                        }
-                    };
-
-                    match next_item {
+                if content_type.contains("application/json") && transform.upstream != UpstreamFormat::Ollama {
+                    let raw = response.bytes().await;
+                    if let Ok(payload) = serde_json::from_slice::<Value>(&raw)
+                        && let Some(err) = detect_stream_error_payload(&payload)
+                    {
+                        peek_error = Some(err);
+                    }
+                    upstream_stream = Box::pin(futures::stream::once(async move { Ok(Bytes::from(raw)) }));
+                } else {
+                    upstream_stream = response.bytes_stream();
+                    // Instant first-chunk check: adds 0ms to TTFT while still catching
+                    // 0-byte EOF, immediate transport errors, and first-chunk error/empty frames.
+                    match upstream_stream.next().await {
                         Some(Ok(chunk)) => {
                             if let Some(ref mut ks) = kiro_state {
                                 if let Ok(chunks) = ks.process_bytes(&chunk) {
@@ -2622,8 +2613,19 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         prebuffered_frames.extend(out);
                                     }
                                 }
-                                if peek_error.is_some() {
-                                    break;
+                                if peek_error.is_none()
+                                    && state.finished
+                                    && !saw_usable_content
+                                    && !saw_reasoning
+                                    && !saw_no_retry_finish
+                                {
+                                    peek_error = Some((
+                                        502,
+                                        format!(
+                                            "Upstream returned empty stream for {}/{}",
+                                            target.provider_alias, target.model_id
+                                        ),
+                                    ));
                                 }
                             } else {
                                 buffer.push_str(&String::from_utf8_lossy(&chunk));
@@ -2649,12 +2651,31 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     );
                                     prebuffered_frames.extend(out);
                                 }
-                                if peek_error.is_some() {
-                                    break;
+                                if peek_error.is_none()
+                                    && buffer.trim_start().starts_with('{')
+                                    && let Some(err) = inspect_json_line(
+                                        &buffer,
+                                        &mut saw_usable_content,
+                                        &mut saw_reasoning,
+                                        &mut saw_no_retry_finish,
+                                    )
+                                {
+                                    peek_error = Some(err);
                                 }
-                            }
-                            if saw_usable_content || saw_no_retry_finish {
-                                break;
+                                if peek_error.is_none()
+                                    && state.finished
+                                    && !saw_usable_content
+                                    && !saw_reasoning
+                                    && !saw_no_retry_finish
+                                {
+                                    peek_error = Some((
+                                        502,
+                                        format!(
+                                            "Upstream returned empty stream for {}/{}",
+                                            target.provider_alias, target.model_id
+                                        ),
+                                    ));
+                                }
                             }
                         }
                         Some(Err(err)) => {
@@ -2665,76 +2686,16 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     target.provider_alias, target.model_id
                                 ),
                             ));
-                            break;
                         }
                         None => {
                             eof_reached = true;
-                            if let Some(ref mut ks) = kiro_state {
-                                if let Ok(chunks) = ks.finish_chunks() {
-                                    for openai_chunk in chunks {
-                                        if let Some(err) = detect_stream_error_payload(&openai_chunk) {
-                                            peek_error = Some(err);
-                                            break;
-                                        }
-                                        let (u, r, nr) =
-                                            line_has_usable_content(UpstreamFormat::OpenAi, &openai_chunk);
-                                        if u {
-                                            saw_usable_content = true;
-                                        }
-                                        if r {
-                                            saw_reasoning = true;
-                                        }
-                                        if nr {
-                                            saw_no_retry_finish = true;
-                                        }
-                                        let out = transform_openai_payload(
-                                            &transform,
-                                            &openai_chunk,
-                                            &mut state,
-                                            &mut usage_prompt,
-                                            &mut usage_completion,
-                                        );
-                                        prebuffered_frames.extend(out);
-                                    }
-                                }
-                                usage_prompt = ks.prompt_tokens;
-                                usage_completion = ks.completion_tokens;
-                            } else if !buffer.is_empty() {
-                                let line = buffer.trim_end_matches('\r').to_string();
-                                buffer.clear();
-                                if let Some(err) = inspect_json_line(
-                                    &line,
-                                    &mut saw_usable_content,
-                                    &mut saw_reasoning,
-                                    &mut saw_no_retry_finish,
-                                ) {
-                                    peek_error = Some(err);
-                                } else {
-                                    let out = transform_line_with_state(
-                                        &transform,
-                                        &line,
-                                        &mut state,
-                                        &mut resp_state,
-                                        &mut usage_prompt,
-                                        &mut usage_completion,
-                                    );
-                                    prebuffered_frames.extend(out);
-                                }
-                            }
-                            if peek_error.is_none()
-                                && !saw_usable_content
-                                && !saw_no_retry_finish
-                                && (has_fallback || !saw_reasoning)
-                            {
-                                peek_error = Some((
-                                    502,
-                                    format!(
-                                        "Upstream returned empty stream for {}/{}",
-                                        target.provider_alias, target.model_id
-                                    ),
-                                ));
-                            }
-                            break;
+                            peek_error = Some((
+                                502,
+                                format!(
+                                    "Upstream returned empty stream for {}/{}",
+                                    target.provider_alias, target.model_id
+                                ),
+                            ));
                         }
                     }
                 }
@@ -3647,14 +3608,6 @@ fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bo
     }
 
     (usable, reasoning_only, no_retry_finish)
-}
-
-fn empty_peek_deadline_ms(has_fallback: bool) -> u64 {
-    std::env::var("EMPTY_PEEK_DEADLINE_MS")
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(if has_fallback { 15_000 } else { 45_000 })
 }
 
 fn record_earliest_retry_after(slot: &mut Option<String>, candidate: &str) {
