@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::body::Bytes;
 use futures::{Stream, StreamExt};
@@ -125,47 +125,114 @@ fn strip_marker(model: &str) -> &str {
     model.strip_suffix("[1m]").unwrap_or(model)
 }
 
-async fn resolve_candidates(model_str: &str) -> Vec<Target> {
-    let model = strip_marker(model_str.trim());
+fn combo_rotation_cursors() -> &'static Mutex<HashMap<String, usize>> {
+    static CURSORS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    CURSORS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
-    // Combo lookup first.
-    if let Ok(Some(combo)) = combos::find_by_name(model).await {
-        let mut targets = Vec::new();
-        if let Some(list) = combo.get("models").and_then(Value::as_array) {
-            for item in list {
-                let member = item
-                    .as_str()
-                    .map(str::to_string)
-                    .or_else(|| item.get("model").and_then(Value::as_str).map(str::to_string))
-                    .or_else(|| item.get("id").and_then(Value::as_str).map(str::to_string));
-                if let Some(member) = member {
-                    let mut resolved = resolve_single(&member).await;
-                    for target in &mut resolved {
-                        target.is_combo = true;
+const MAX_COMBO_RESOLVE_DEPTH: usize = 4;
+
+fn resolve_combo_strategy_from_settings(settings_value: &Value, combo_name: &str) -> String {
+    settings_value
+        .get("comboStrategies")
+        .and_then(|s| s.get(combo_name))
+        .and_then(|c| c.get("fallbackStrategy"))
+        .or_else(|| settings_value.get("comboStrategy"))
+        .and_then(Value::as_str)
+        .unwrap_or("fallback")
+        .to_string()
+}
+
+fn dedup_targets(targets: Vec<Target>) -> Vec<Target> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(targets.len());
+    for target in targets {
+        let key = (target.provider_alias.clone(), target.model_id.clone());
+        if seen.insert(key) {
+            out.push(target);
+        }
+    }
+    out
+}
+
+fn resolve_candidates_inner<'a>(
+    model_str: &'a str,
+    visited_combos: &'a mut HashSet<String>,
+    depth: usize,
+) -> Pin<Box<dyn std::future::Future<Output = Vec<Target>> + Send + 'a>> {
+    Box::pin(async move {
+        let model = strip_marker(model_str.trim());
+        if model.is_empty() {
+            return Vec::new();
+        }
+
+        // Combo lookup first.
+        if depth < MAX_COMBO_RESOLVE_DEPTH
+            && !visited_combos.contains(model)
+            && let Ok(Some(combo)) = combos::find_by_name(model).await
+        {
+            visited_combos.insert(model.to_string());
+            let mut targets = Vec::new();
+            if let Some(list) = combo.get("models").and_then(Value::as_array) {
+                for item in list {
+                    let member = item
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| item.get("model").and_then(Value::as_str).map(str::to_string))
+                        .or_else(|| item.get("id").and_then(Value::as_str).map(str::to_string));
+                    if let Some(member) = member {
+                        let mut resolved = resolve_candidates_inner(&member, visited_combos, depth + 1).await;
+                        for target in &mut resolved {
+                            target.is_combo = true;
+                        }
+                        targets.append(&mut resolved);
                     }
-                    targets.append(&mut resolved);
                 }
             }
+            visited_combos.remove(model);
+            let mut targets = dedup_targets(targets);
+            if !targets.is_empty() {
+                if depth == 0
+                    && targets.len() > 1
+                    && let Ok(settings_value) = settings::read().await
+                    && resolve_combo_strategy_from_settings(&settings_value, model) == "round-robin"
+                {
+                    let len = targets.len();
+                    let idx = {
+                        let mut cursors = combo_rotation_cursors().lock().unwrap_or_else(|e| e.into_inner());
+                        let entry = cursors.entry(model.to_string()).or_insert(0);
+                        let current = *entry % len;
+                        *entry = current.wrapping_add(1);
+                        current
+                    };
+                    targets.rotate_left(idx);
+                }
+                return targets;
+            }
         }
-        if !targets.is_empty() {
-            return targets;
-        }
-    }
 
-    // Model aliases from settings (`modelAliases: { alias: "provider/model" }`).
-    if let Ok(settings_value) = settings::read().await
-        && let Some(mapped) = settings_value
-            .get("modelAliases")
-            .and_then(|aliases| aliases.get(model))
-            .and_then(Value::as_str)
-    {
-        let resolved = resolve_single(mapped).await;
-        if !resolved.is_empty() {
-            return resolved;
+        // Model aliases from settings (`modelAliases: { alias: "provider/model" }`).
+        if depth < MAX_COMBO_RESOLVE_DEPTH
+            && let Ok(settings_value) = settings::read().await
+            && let Some(mapped) = settings_value
+                .get("modelAliases")
+                .and_then(|aliases| aliases.get(model))
+                .and_then(Value::as_str)
+            && mapped.trim() != model
+        {
+            let resolved = resolve_candidates_inner(mapped, visited_combos, depth + 1).await;
+            if !resolved.is_empty() {
+                return resolved;
+            }
         }
-    }
 
-    resolve_single(model).await
+        resolve_single(model).await
+    })
+}
+
+async fn resolve_candidates(model_str: &str) -> Vec<Target> {
+    let mut visited = HashSet::new();
+    resolve_candidates_inner(model_str, &mut visited, 0).await
 }
 
 async fn resolve_single(model: &str) -> Vec<Target> {
@@ -1828,10 +1895,15 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
     }
 
     let mut last_error: Option<String> = None;
-    let mut excluded_pool_ids: Vec<String> = Vec::new();
+    let mut first_request_defect: Option<FailedAttempt> = None;
+    let mut first_window_rejection: Option<FailedAttempt> = None;
+    let mut last_capacity_failure: Option<FailedAttempt> = None;
+    let mut earliest_retry_after: Option<String> = None;
     let total_targets = targets.len();
+    let is_combo = targets.iter().any(|t| t.is_combo) || total_targets > 1;
     for (target_idx, target) in targets.into_iter().enumerate() {
         let has_more_targets = target_idx + 1 < total_targets;
+        let mut excluded_pool_ids: Vec<String> = Vec::new();
         let provider_id = target
             .node_provider_id
             .clone()
@@ -1847,10 +1919,14 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 target.provider_alias, target.model_id
             );
             crate::services::console_log::push(format!("[WARN] [AUTH] {msg}"));
-            last_error = Some(msg.clone());
-            if !has_more_targets {
-                return Ok(error_response(client, 429, &msg));
-            }
+            record_earliest_retry_after(&mut earliest_retry_after, &retry_after);
+            last_capacity_failure = Some(FailedAttempt {
+                status: 429,
+                message: msg.clone(),
+                code: None,
+                retry_after: Some(retry_after),
+            });
+            last_error = Some(msg);
             continue;
         }
         let candidate_connections: Vec<Option<Value>> = if selection.connections.is_empty() {
@@ -1870,7 +1946,14 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let Some(mut upstream) =
                 build_upstream_for_connection(&target, conn_opt, stream, &excluded_pool_ids, &downstream).await
             else {
-                last_error = Some(format!("No credentials for provider {}", target.provider_alias));
+                let msg = format!("No credentials for provider {}", target.provider_alias);
+                last_capacity_failure = Some(FailedAttempt {
+                    status: 503,
+                    message: msg.clone(),
+                    code: None,
+                    retry_after: None,
+                });
+                last_error = Some(msg);
                 continue;
             };
             let upstream_stream = stream || upstream.force_stream;
@@ -1887,14 +1970,26 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             if upstream.provider_id == "deepai-code"
                 && let Err(message) = check_deepai_code_context_fits(&upstream_body)
             {
-                return Ok(Response::new(Json(json!({
-                    "error": {
-                        "message": message,
-                        "type": "invalid_request_error",
-                        "code": "context_length_exceeded",
-                    }
-                })))
-                .with_status(400));
+                let tag = if is_combo { "COMBO" } else { "CHAT" };
+                let suffix = if has_more_targets {
+                    ", falling back to next target"
+                } else {
+                    ""
+                };
+                crate::services::console_log::push(format!(
+                    "[WARN] [{tag}] {}/{} rejected prompt for exceeding DeepAI Code 50k budget{suffix}",
+                    target.provider_alias, target.model_id
+                ));
+                if first_window_rejection.is_none() {
+                    first_window_rejection = Some(FailedAttempt {
+                        status: 400,
+                        message: message.clone(),
+                        code: Some("context_length_exceeded"),
+                        retry_after: None,
+                    });
+                }
+                last_error = Some(message);
+                break;
             }
             let prov_upper = target.provider_alias.to_ascii_uppercase();
             let conn_label = upstream
@@ -1940,6 +2035,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     }))
                     .await;
                     if upstream.proxy.as_ref().is_some_and(|p| p.strict_proxy) || upstream.use_bun_transport {
+                        last_capacity_failure = Some(FailedAttempt {
+                            status: 502,
+                            message: err.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
                         last_error = Some(err);
                         continue;
                     }
@@ -1954,6 +2055,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             let mut vpn_rotated_any = false;
             let mut vpn_rotated_this_attempt = false;
             let mut overload_attempt = 0u8;
+            let mut break_target_accounts = false;
 
             'vpn_retry: loop {
                 selected_response = None;
@@ -2043,6 +2145,16 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     fallback_next_url = true;
                                     break;
                                 }
+                                if st.is_server_error()
+                                    && attempt < max_retries
+                                    && !has_more_accounts
+                                    && !has_more_targets
+                                {
+                                    attempt += 1;
+                                    let delay_ms = 200 * attempt as u64;
+                                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                                    continue;
+                                }
                                 url_response = Some(resp);
                                 break;
                             }
@@ -2078,6 +2190,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     && let Some(ref err_msg) = last_transport_error
                 {
                     let elapsed = started.elapsed().as_millis() as i64;
+                    last_capacity_failure = Some(FailedAttempt {
+                        status: 502,
+                        message: err_msg.clone(),
+                        code: None,
+                        retry_after: None,
+                    });
                     crate::services::console_log::push(format!(
                         "[WARN] [PROXY] {prov_upper} | {} | ✗ ERROR 0 · {}/{} · {elapsed}ms ({err_msg})",
                         target.model_id, target.provider_alias, target.model_id
@@ -2274,13 +2392,14 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         }
                     }
 
-                    if upstream.use_bun_transport && opencode::is_session_rejection(code, &text) {
+                    let decision = if upstream.use_bun_transport && opencode::is_session_rejection(code, &text) {
                         // OpenCode free tier is noAuth and IP/session-scoped; locking the shared
                         // connection row for 256s blocks requests even after proxy/session rotation.
                         crate::services::console_log::push(format!(
                             "[WARN] [AUTH] {prov_upper} | {} | skipped account lock on free-tier {code} (session/IP scoped)",
                             target.model_id
                         ));
+                        account_rotation::check_fallback_error(code, &text, 0, &upstream.provider_id)
                     } else if account_rotation::is_codebuddy_provider(&upstream.provider_id)
                         && let Some(parsed) = account_rotation::parse_codebuddy_error(&text)
                     {
@@ -2293,7 +2412,14 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 Some(&target.model_id),
                                 parsed.resets_at_ms,
                             )
-                            .await;
+                            .await
+                        } else {
+                            account_rotation::check_fallback_error(
+                                parsed.status,
+                                &parsed.message,
+                                0,
+                                &upstream.provider_id,
+                            )
                         }
                     } else if let Some(conn) = upstream.connection.as_ref() {
                         account_rotation::mark_account_unavailable(
@@ -2304,13 +2430,45 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             Some(&target.model_id),
                             None,
                         )
-                        .await;
-                    }
+                        .await
+                    } else {
+                        account_rotation::check_fallback_error(code, &text, 0, &upstream.provider_id)
+                    };
 
-                    if status.is_client_error() && code != 429 && !has_more_accounts && !has_more_targets {
-                        return Ok(error_response(client, code, &text));
+                    let formatted_err = format!("Upstream returned {status}: {text}");
+                    if is_context_overflow_error(&text) {
+                        if first_window_rejection.is_none() {
+                            first_window_rejection = Some(FailedAttempt {
+                                status: if code == 413 { 413 } else { 400 },
+                                message: extract_error_message(&text).unwrap_or_else(|| text.clone()),
+                                code: Some("context_length_exceeded"),
+                                retry_after: None,
+                            });
+                        }
+                        break_target_accounts = true;
+                    } else if decision.should_fallback
+                        || code == 429
+                        || code >= 500
+                        || matches!(code, 401 | 402 | 403 | 404)
+                    {
+                        last_capacity_failure = Some(FailedAttempt {
+                            status: code,
+                            message: formatted_err.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
+                    } else {
+                        if first_request_defect.is_none() {
+                            first_request_defect = Some(FailedAttempt {
+                                status: code,
+                                message: extract_error_message(&text).unwrap_or_else(|| text.clone()),
+                                code: None,
+                                retry_after: None,
+                            });
+                        }
+                        break_target_accounts = true;
                     }
-                    last_error = Some(format!("Upstream returned {status}: {text}"));
+                    last_error = Some(formatted_err);
                     selected_response = None;
                     break;
                 }
@@ -2320,6 +2478,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             }
 
             let Some(response) = selected_response else {
+                if break_target_accounts {
+                    break;
+                }
                 continue;
             };
             let content_type = response.content_type();
@@ -2356,19 +2517,313 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     reasoning_alias_fields: upstream.reasoning_alias_fields,
                     transparent_passthrough,
                 };
-                let bytes_stream = response.bytes_stream();
+                let mut upstream_stream = response.bytes_stream();
+                let mut state = SseState::new();
+                let mut usage_prompt = 0i64;
+                let mut usage_completion = 0i64;
+                let mut buffer = String::new();
+                let mut resp_state = translator::ResponsesStreamState::default();
+                let mut kiro_state = if transform.upstream == UpstreamFormat::Kiro {
+                    Some(kiro::KiroStreamState::new(&transform.model, est_prompt_tokens))
+                } else {
+                    None
+                };
+                let mut prebuffered_frames: Vec<String> = Vec::new();
+                let has_fallback = has_more_accounts || has_more_targets;
+                let peek_deadline = tokio::time::Instant::now()
+                    + std::time::Duration::from_millis(empty_peek_deadline_ms(has_fallback));
+                let mut saw_usable_content = false;
+                let mut saw_reasoning = false;
+                let mut saw_no_retry_finish = false;
+                let mut eof_reached = false;
+                let mut peek_error: Option<(u16, String)> = None;
+
+                let inspect_json_line = |line: &str,
+                                         saw_usable_content: &mut bool,
+                                         saw_reasoning: &mut bool,
+                                         saw_no_retry_finish: &mut bool|
+                 -> Option<(u16, String)> {
+                    let trimmed = line.trim();
+                    let json_str = if let Some(rest) = trimmed.strip_prefix("data:") {
+                        let data = rest.trim();
+                        if data == "[DONE]" || data.is_empty() {
+                            return None;
+                        }
+                        data
+                    } else if trimmed.starts_with('{') {
+                        trimmed
+                    } else {
+                        return None;
+                    };
+                    let Ok(payload) = serde_json::from_str::<Value>(json_str) else {
+                        return None;
+                    };
+                    if let Some(err) = detect_stream_error_payload(&payload) {
+                        return Some(err);
+                    }
+                    let (u, r, nr) = line_has_usable_content(transform.upstream, &payload);
+                    if u {
+                        *saw_usable_content = true;
+                    }
+                    if r {
+                        *saw_reasoning = true;
+                    }
+                    if nr {
+                        *saw_no_retry_finish = true;
+                    }
+                    None
+                };
+
+                loop {
+                    let next_item = match tokio::time::timeout_at(peek_deadline, upstream_stream.next()).await {
+                        Ok(item) => item,
+                        Err(_elapsed) => {
+                            if saw_reasoning || !prebuffered_frames.is_empty() || !has_fallback {
+                                break;
+                            }
+                            peek_error = Some((
+                                504,
+                                format!(
+                                    "Upstream stream timed out before first content chunk for {}/{}",
+                                    target.provider_alias, target.model_id
+                                ),
+                            ));
+                            break;
+                        }
+                    };
+
+                    match next_item {
+                        Some(Ok(chunk)) => {
+                            if let Some(ref mut ks) = kiro_state {
+                                if let Ok(chunks) = ks.process_bytes(&chunk) {
+                                    for openai_chunk in chunks {
+                                        if let Some(err) = detect_stream_error_payload(&openai_chunk) {
+                                            peek_error = Some(err);
+                                            break;
+                                        }
+                                        let (u, r, nr) =
+                                            line_has_usable_content(UpstreamFormat::OpenAi, &openai_chunk);
+                                        if u {
+                                            saw_usable_content = true;
+                                        }
+                                        if r {
+                                            saw_reasoning = true;
+                                        }
+                                        if nr {
+                                            saw_no_retry_finish = true;
+                                        }
+                                        let out = transform_openai_payload(
+                                            &transform,
+                                            &openai_chunk,
+                                            &mut state,
+                                            &mut usage_prompt,
+                                            &mut usage_completion,
+                                        );
+                                        prebuffered_frames.extend(out);
+                                    }
+                                }
+                                if peek_error.is_some() {
+                                    break;
+                                }
+                            } else {
+                                buffer.push_str(&String::from_utf8_lossy(&chunk));
+                                while let Some(index) = buffer.find('\n') {
+                                    let line = buffer[..index].trim_end_matches('\r').to_string();
+                                    buffer.drain(..=index);
+                                    if let Some(err) = inspect_json_line(
+                                        &line,
+                                        &mut saw_usable_content,
+                                        &mut saw_reasoning,
+                                        &mut saw_no_retry_finish,
+                                    ) {
+                                        peek_error = Some(err);
+                                        break;
+                                    }
+                                    let out = transform_line_with_state(
+                                        &transform,
+                                        &line,
+                                        &mut state,
+                                        &mut resp_state,
+                                        &mut usage_prompt,
+                                        &mut usage_completion,
+                                    );
+                                    prebuffered_frames.extend(out);
+                                }
+                                if peek_error.is_some() {
+                                    break;
+                                }
+                            }
+                            if saw_usable_content || saw_no_retry_finish {
+                                break;
+                            }
+                        }
+                        Some(Err(err)) => {
+                            peek_error = Some((
+                                502,
+                                format!(
+                                    "Upstream stream failed before first content chunk for {}/{}: {err}",
+                                    target.provider_alias, target.model_id
+                                ),
+                            ));
+                            break;
+                        }
+                        None => {
+                            eof_reached = true;
+                            if let Some(ref mut ks) = kiro_state {
+                                if let Ok(chunks) = ks.finish_chunks() {
+                                    for openai_chunk in chunks {
+                                        if let Some(err) = detect_stream_error_payload(&openai_chunk) {
+                                            peek_error = Some(err);
+                                            break;
+                                        }
+                                        let (u, r, nr) =
+                                            line_has_usable_content(UpstreamFormat::OpenAi, &openai_chunk);
+                                        if u {
+                                            saw_usable_content = true;
+                                        }
+                                        if r {
+                                            saw_reasoning = true;
+                                        }
+                                        if nr {
+                                            saw_no_retry_finish = true;
+                                        }
+                                        let out = transform_openai_payload(
+                                            &transform,
+                                            &openai_chunk,
+                                            &mut state,
+                                            &mut usage_prompt,
+                                            &mut usage_completion,
+                                        );
+                                        prebuffered_frames.extend(out);
+                                    }
+                                }
+                                usage_prompt = ks.prompt_tokens;
+                                usage_completion = ks.completion_tokens;
+                            } else if !buffer.is_empty() {
+                                let line = buffer.trim_end_matches('\r').to_string();
+                                buffer.clear();
+                                if let Some(err) = inspect_json_line(
+                                    &line,
+                                    &mut saw_usable_content,
+                                    &mut saw_reasoning,
+                                    &mut saw_no_retry_finish,
+                                ) {
+                                    peek_error = Some(err);
+                                } else {
+                                    let out = transform_line_with_state(
+                                        &transform,
+                                        &line,
+                                        &mut state,
+                                        &mut resp_state,
+                                        &mut usage_prompt,
+                                        &mut usage_completion,
+                                    );
+                                    prebuffered_frames.extend(out);
+                                }
+                            }
+                            if peek_error.is_none()
+                                && !saw_usable_content
+                                && !saw_no_retry_finish
+                                && (has_fallback || !saw_reasoning)
+                            {
+                                peek_error = Some((
+                                    502,
+                                    format!(
+                                        "Upstream returned empty stream for {}/{}",
+                                        target.provider_alias, target.model_id
+                                    ),
+                                ));
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                if let Some((err_status, err_msg)) = peek_error {
+                    crate::services::console_log::push(format!(
+                        "[WARN] [STREAM] {prov_upper} | {} | pre-commit failure ({err_status}): {err_msg}",
+                        target.model_id
+                    ));
+                    if is_context_overflow_error(&err_msg) {
+                        if first_window_rejection.is_none() {
+                            first_window_rejection = Some(FailedAttempt {
+                                status: if err_status == 413 { 413 } else { 400 },
+                                message: err_msg.clone(),
+                                code: Some("context_length_exceeded"),
+                                retry_after: None,
+                            });
+                        }
+                        last_error = Some(err_msg);
+                        break;
+                    }
+                    let decision = if let Some(conn) = upstream.connection.as_ref() {
+                        account_rotation::mark_account_unavailable(
+                            conn,
+                            err_status,
+                            &err_msg,
+                            &upstream.provider_id,
+                            Some(&target.model_id),
+                            None,
+                        )
+                        .await
+                    } else {
+                        account_rotation::check_fallback_error(err_status, &err_msg, 0, &upstream.provider_id)
+                    };
+                    if decision.should_fallback
+                        || err_status == 429
+                        || err_status >= 500
+                        || matches!(err_status, 401 | 402 | 403 | 404)
+                    {
+                        last_capacity_failure = Some(FailedAttempt {
+                            status: err_status,
+                            message: err_msg.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
+                        last_error = Some(err_msg);
+                        continue;
+                    }
+                    if first_request_defect.is_none() {
+                        first_request_defect = Some(FailedAttempt {
+                            status: err_status,
+                            message: err_msg.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
+                    }
+                    last_error = Some(err_msg);
+                    break;
+                }
+
+                if let Some(conn) = upstream.connection.as_ref() {
+                    account_rotation::record_account_success(conn, &upstream.provider_id, Some(&target.model_id)).await;
+                }
+
                 let streamed = Streamed::channel(move |sender| async move {
                     use futures::StreamExt;
-                    let mut state = SseState::new();
-                    let mut upstream_stream = bytes_stream;
-                    let mut usage_prompt = 0i64;
-                    let mut usage_completion = 0i64;
-
-                    if transform.upstream == UpstreamFormat::Kiro {
-                        let mut kiro_state = kiro::KiroStreamState::new(&transform.model, est_prompt_tokens);
-                        while let Some(chunk) = upstream_stream.next().await {
-                            let Ok(chunk) = chunk else { break };
-                            if let Ok(chunks) = kiro_state.process_bytes(&chunk) {
+                    for frame in prebuffered_frames {
+                        sender.send(frame).await?;
+                    }
+                    if !eof_reached {
+                        if let Some(mut ks) = kiro_state {
+                            while let Some(chunk) = upstream_stream.next().await {
+                                let Ok(chunk) = chunk else { break };
+                                if let Ok(chunks) = ks.process_bytes(&chunk) {
+                                    for openai_chunk in chunks {
+                                        let out = transform_openai_payload(
+                                            &transform,
+                                            &openai_chunk,
+                                            &mut state,
+                                            &mut usage_prompt,
+                                            &mut usage_completion,
+                                        );
+                                        for frame in out {
+                                            sender.send(frame).await?;
+                                        }
+                                    }
+                                }
+                            }
+                            if let Ok(chunks) = ks.finish_chunks() {
                                 for openai_chunk in chunks {
                                     let out = transform_openai_payload(
                                         &transform,
@@ -2382,32 +2837,30 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     }
                                 }
                             }
-                        }
-                        if let Ok(chunks) = kiro_state.finish_chunks() {
-                            for openai_chunk in chunks {
-                                let out = transform_openai_payload(
-                                    &transform,
-                                    &openai_chunk,
-                                    &mut state,
-                                    &mut usage_prompt,
-                                    &mut usage_completion,
-                                );
-                                for frame in out {
-                                    sender.send(frame).await?;
+                            usage_prompt = ks.prompt_tokens;
+                            usage_completion = ks.completion_tokens;
+                        } else {
+                            while let Some(chunk) = upstream_stream.next().await {
+                                let Ok(chunk) = chunk else { break };
+                                buffer.push_str(&String::from_utf8_lossy(&chunk));
+                                while let Some(index) = buffer.find('\n') {
+                                    let line = buffer[..index].trim_end_matches('\r').to_string();
+                                    buffer.drain(..=index);
+                                    let out = transform_line_with_state(
+                                        &transform,
+                                        &line,
+                                        &mut state,
+                                        &mut resp_state,
+                                        &mut usage_prompt,
+                                        &mut usage_completion,
+                                    );
+                                    for frame in out {
+                                        sender.send(frame).await?;
+                                    }
                                 }
                             }
-                        }
-                        usage_prompt = kiro_state.prompt_tokens;
-                        usage_completion = kiro_state.completion_tokens;
-                    } else {
-                        let mut buffer = String::new();
-                        let mut resp_state = translator::ResponsesStreamState::default();
-                        while let Some(chunk) = upstream_stream.next().await {
-                            let Ok(chunk) = chunk else { break };
-                            buffer.push_str(&String::from_utf8_lossy(&chunk));
-                            while let Some(index) = buffer.find('\n') {
-                                let line = buffer[..index].trim_end_matches('\r').to_string();
-                                buffer.drain(..=index);
+                            if !buffer.is_empty() {
+                                let line = buffer.trim_end_matches('\r').to_string();
                                 let out = transform_line_with_state(
                                     &transform,
                                     &line,
@@ -2419,20 +2872,6 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 for frame in out {
                                     sender.send(frame).await?;
                                 }
-                            }
-                        }
-                        if !buffer.is_empty() {
-                            let line = buffer.trim_end_matches('\r').to_string();
-                            let out = transform_line_with_state(
-                                &transform,
-                                &line,
-                                &mut state,
-                                &mut resp_state,
-                                &mut usage_prompt,
-                                &mut usage_completion,
-                            );
-                            for frame in out {
-                                sender.send(frame).await?;
                             }
                         }
                     }
@@ -2517,6 +2956,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 target.provider_alias, target.model_id
                             );
                             crate::services::console_log::push(format!("[WARN] {msg}"));
+                            last_capacity_failure = Some(FailedAttempt {
+                                status: 502,
+                                message: msg.clone(),
+                                code: None,
+                                retry_after: None,
+                            });
                             last_error = Some(msg);
                             continue;
                         }
@@ -2532,16 +2977,29 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     target.provider_alias, target.model_id
                                 );
                                 crate::services::console_log::push(format!("[WARN] {msg}"));
+                                last_capacity_failure = Some(FailedAttempt {
+                                    status: 502,
+                                    message: msg.clone(),
+                                    code: None,
+                                    retry_after: None,
+                                });
                                 last_error = Some(msg);
                                 continue;
                             }
                         }
                     } else {
                         let Ok(json_val) = serde_json::from_slice::<Value>(&raw_bytes) else {
-                            last_error = Some(format!(
+                            let msg = format!(
                                 "Upstream returned non-JSON body for {}/{}",
                                 target.provider_alias, target.model_id
-                            ));
+                            );
+                            last_capacity_failure = Some(FailedAttempt {
+                                status: 502,
+                                message: msg.clone(),
+                                code: None,
+                                retry_after: None,
+                            });
+                            last_error = Some(msg);
                             continue;
                         };
                         translator::responses_json_to_openai_response(&json_val, &model_name)
@@ -2552,26 +3010,63 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         match translator::collect_openai_sse_to_response(&raw_bytes, &model_name, false) {
                             Ok(val) => val,
                             Err(err) => {
-                                last_error = Some(format!(
+                                let msg = format!(
                                     "Upstream SSE error for {}/{}: {err}",
                                     target.provider_alias, target.model_id
-                                ));
+                                );
+                                last_capacity_failure = Some(FailedAttempt {
+                                    status: 502,
+                                    message: msg.clone(),
+                                    code: None,
+                                    retry_after: None,
+                                });
+                                last_error = Some(msg);
                                 continue;
                             }
                         }
                     } else {
                         let Ok(json_val) = serde_json::from_slice::<Value>(&raw_bytes) else {
-                            last_error = Some(format!(
+                            let msg = format!(
                                 "Upstream returned non-JSON body for {}/{}",
                                 target.provider_alias, target.model_id
-                            ));
+                            );
+                            last_capacity_failure = Some(FailedAttempt {
+                                status: 502,
+                                message: msg.clone(),
+                                code: None,
+                                retry_after: None,
+                            });
+                            last_error = Some(msg);
                             continue;
                         };
                         if json_val.get("error").is_some() {
-                            last_error = Some(format!(
-                                "Upstream returned error payload for {}/{}",
-                                target.provider_alias, target.model_id
-                            ));
+                            let err_text = detect_stream_error_payload(&json_val)
+                                .map(|(_, m)| m)
+                                .unwrap_or_else(|| {
+                                    format!(
+                                        "Upstream returned error payload for {}/{}",
+                                        target.provider_alias, target.model_id
+                                    )
+                                });
+                            if is_context_overflow_error(&err_text) {
+                                if first_window_rejection.is_none() {
+                                    first_window_rejection = Some(FailedAttempt {
+                                        status: 400,
+                                        message: err_text.clone(),
+                                        code: Some("context_length_exceeded"),
+                                        retry_after: None,
+                                    });
+                                }
+                                last_error = Some(err_text);
+                                break;
+                            }
+                            last_capacity_failure = Some(FailedAttempt {
+                                status: 502,
+                                message: err_text.clone(),
+                                code: None,
+                                retry_after: None,
+                            });
+                            last_error = Some(err_text);
                             continue;
                         }
                         json_val
@@ -2579,17 +3074,47 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 }
                 UpstreamFormat::Antigravity => {
                     let Ok(json_val) = serde_json::from_slice::<Value>(&raw_bytes) else {
-                        last_error = Some(format!(
+                        let msg = format!(
                             "Upstream returned non-JSON body for {}/{}",
                             target.provider_alias, target.model_id
-                        ));
+                        );
+                        last_capacity_failure = Some(FailedAttempt {
+                            status: 502,
+                            message: msg.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
+                        last_error = Some(msg);
                         continue;
                     };
                     if json_val.get("error").is_some() {
-                        last_error = Some(format!(
-                            "Upstream returned error payload for {}/{}",
-                            target.provider_alias, target.model_id
-                        ));
+                        let err_text = detect_stream_error_payload(&json_val)
+                            .map(|(_, m)| m)
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "Upstream returned error payload for {}/{}",
+                                    target.provider_alias, target.model_id
+                                )
+                            });
+                        if is_context_overflow_error(&err_text) {
+                            if first_window_rejection.is_none() {
+                                first_window_rejection = Some(FailedAttempt {
+                                    status: 400,
+                                    message: err_text.clone(),
+                                    code: Some("context_length_exceeded"),
+                                    retry_after: None,
+                                });
+                            }
+                            last_error = Some(err_text);
+                            break;
+                        }
+                        last_capacity_failure = Some(FailedAttempt {
+                            status: 502,
+                            message: err_text.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
+                        last_error = Some(err_text);
                         continue;
                     }
                     let inner = json_val.get("response").unwrap_or(&json_val);
@@ -2602,16 +3127,44 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             target.provider_alias, target.model_id
                         );
                         crate::services::console_log::push(format!("[WARN] {msg}"));
+                        last_capacity_failure = Some(FailedAttempt {
+                            status: 502,
+                            message: msg.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
                         last_error = Some(msg);
                         continue;
                     };
                     if upstream_json.get("error").is_some() {
-                        let msg = format!(
-                            "Upstream returned error payload for {}/{}",
-                            target.provider_alias, target.model_id
-                        );
-                        crate::services::console_log::push(format!("[WARN] {msg}"));
-                        last_error = Some(msg);
+                        let err_text = detect_stream_error_payload(&upstream_json)
+                            .map(|(_, m)| m)
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "Upstream returned error payload for {}/{}",
+                                    target.provider_alias, target.model_id
+                                )
+                            });
+                        crate::services::console_log::push(format!("[WARN] {err_text}"));
+                        if is_context_overflow_error(&err_text) {
+                            if first_window_rejection.is_none() {
+                                first_window_rejection = Some(FailedAttempt {
+                                    status: 400,
+                                    message: err_text.clone(),
+                                    code: Some("context_length_exceeded"),
+                                    retry_after: None,
+                                });
+                            }
+                            last_error = Some(err_text);
+                            break;
+                        }
+                        last_capacity_failure = Some(FailedAttempt {
+                            status: 502,
+                            message: err_text.clone(),
+                            code: None,
+                            retry_after: None,
+                        });
+                        last_error = Some(err_text);
                         continue;
                     }
                     match upstream.format {
@@ -2633,6 +3186,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     target.provider_alias, target.model_id
                 );
                 crate::services::console_log::push(format!("[WARN] {msg}"));
+                last_capacity_failure = Some(FailedAttempt {
+                    status: 502,
+                    message: msg.clone(),
+                    code: None,
+                    retry_after: None,
+                });
                 last_error = Some(msg);
                 continue;
             }
@@ -2705,6 +3264,46 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         }
     }
 
+    if let Some(defect) = first_request_defect {
+        return Ok(error_response_with_code(
+            client,
+            defect.status,
+            &defect.message,
+            defect.code,
+        ));
+    }
+    if let Some(cap) = last_capacity_failure {
+        let status = if cap.status == 429 || cap.status >= 500 {
+            cap.status
+        } else if is_combo || first_window_rejection.is_some() {
+            503
+        } else if cap.status == 0 {
+            502
+        } else {
+            cap.status
+        };
+        let mut msg = cap.message;
+        if first_window_rejection.is_some() {
+            msg.push_str(" (other combo members rejected the prompt for exceeding their context window)");
+        }
+        if let Some(ref retry) = earliest_retry_after
+            && !msg.contains("reset after")
+        {
+            let hint = account_rotation::format_retry_after(retry);
+            if !hint.is_empty() {
+                msg.push_str(&format!(" ({hint})"));
+            }
+        }
+        return Ok(error_response_with_code(client, status, &msg, cap.code));
+    }
+    if let Some(wr) = first_window_rejection {
+        return Ok(error_response_with_code(
+            client,
+            wr.status,
+            &wr.message,
+            wr.code.or(Some("context_length_exceeded")),
+        ));
+    }
     Ok(error_response(
         client,
         502,
@@ -2743,23 +3342,374 @@ fn format_vpn_rotate_detail(rot: &super::vpn_rotation::VpnRotateResult) -> Strin
     }
 }
 
-fn error_response(client: ClientFormat, status: u16, message: &str) -> Response {
+struct FailedAttempt {
+    status: u16,
+    message: String,
+    code: Option<&'static str>,
+    #[allow(dead_code)]
+    retry_after: Option<String>,
+}
+
+const CONTEXT_OVERFLOW_PATTERNS: &[&str] = &[
+    "only answers up to",
+    "context_length_exceeded",
+    "context length exceeded",
+    "maximum context length",
+    "prompt is too long",
+    "input is too long",
+    "too many tokens",
+    "reduce the length of the messages",
+    "exceeds the maximum number of tokens",
+    "exceeds the context window",
+    "exceeded the context window",
+];
+
+/// Returns true when the error wording indicates the prompt did not fit this member's context window.
+/// Deliberately excludes output-length complaints such as `max_tokens exceeds the model's maximum output capacity`.
+pub fn is_context_overflow_error(error_text: &str) -> bool {
+    let lower = error_text.to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    CONTEXT_OVERFLOW_PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+fn extract_error_message(raw: &str) -> Option<String> {
+    if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+        if let Some(msg) = parsed
+            .pointer("/error/message")
+            .or_else(|| parsed.get("message"))
+            .or_else(|| parsed.get("error").filter(|v| v.is_string()))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(msg.to_string());
+        }
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn detect_stream_error_payload(payload: &Value) -> Option<(u16, String)> {
+    let err_val = if let Some(e) = payload.get("error").filter(|v| !v.is_null()) {
+        Some(e)
+    } else if payload.get("type").and_then(Value::as_str) == Some("error") {
+        payload.get("error").or(Some(payload))
+    } else if payload.get("type").and_then(Value::as_str) == Some("response.failed") {
+        payload
+            .pointer("/response/error")
+            .or_else(|| payload.get("error"))
+            .or(Some(payload))
+    } else {
+        None
+    }?;
+
+    let msg = err_val
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| err_val.as_str())
+        .or_else(|| payload.get("message").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| err_val.to_string());
+
+    let explicit_status = err_val
+        .get("status")
+        .or_else(|| err_val.get("status_code"))
+        .or_else(|| err_val.get("code"))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+        })
+        .filter(|&c| (400..=599).contains(&c))
+        .map(|c| c as u16);
+
+    let status = if let Some(st) = explicit_status {
+        st
+    } else if is_rate_limit_or_quota(0, &msg) || msg.to_ascii_lowercase().contains("overloaded") {
+        429
+    } else if is_context_overflow_error(&msg) {
+        400
+    } else {
+        502
+    };
+
+    Some((status, msg))
+}
+
+fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bool, bool, bool) {
+    let mut usable = false;
+    let mut reasoning_only = false;
+    let mut no_retry_finish = false;
+
+    match upstream_fmt {
+        UpstreamFormat::OpenAi | UpstreamFormat::Ollama | UpstreamFormat::Kiro => {
+            if let Some(choice) = payload
+                .get("choices")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+            {
+                if let Some(finish) = choice.get("finish_reason").and_then(Value::as_str)
+                    && matches!(finish.to_ascii_lowercase().as_str(), "content_filter" | "refusal")
+                {
+                    no_retry_finish = true;
+                }
+                for field in ["delta", "message"] {
+                    if let Some(obj) = choice.get(field) {
+                        if obj
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty())
+                            || obj
+                                .get("content")
+                                .and_then(Value::as_array)
+                                .is_some_and(|a| !a.is_empty())
+                            || obj
+                                .get("tool_calls")
+                                .and_then(Value::as_array)
+                                .is_some_and(|a| !a.is_empty())
+                            || obj.get("function_call").is_some_and(Value::is_object)
+                        {
+                            usable = true;
+                        }
+                        if obj
+                            .get("reasoning_content")
+                            .or_else(|| obj.get("reasoning"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty())
+                        {
+                            reasoning_only = true;
+                        }
+                    }
+                }
+            }
+            if upstream_fmt == UpstreamFormat::Ollama
+                && let Some(msg) = payload.get("message")
+            {
+                if msg
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+                    || msg
+                        .get("tool_calls")
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+                {
+                    usable = true;
+                }
+            }
+        }
+        UpstreamFormat::Claude => {
+            match payload.get("type").and_then(Value::as_str) {
+                Some("content_block_delta") => {
+                    if let Some(delta) = payload.get("delta") {
+                        match delta.get("type").and_then(Value::as_str) {
+                            Some("text_delta") => {
+                                if delta
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|s| !s.is_empty())
+                                {
+                                    usable = true;
+                                }
+                            }
+                            Some("input_json_delta") => {
+                                if delta
+                                    .get("partial_json")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|s| !s.is_empty())
+                                {
+                                    usable = true;
+                                }
+                            }
+                            Some("thinking_delta") => {
+                                if delta
+                                    .get("thinking")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|s| !s.is_empty())
+                                {
+                                    reasoning_only = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some("content_block_start") => {
+                    if let Some(cb) = payload.get("content_block") {
+                        match cb.get("type").and_then(Value::as_str) {
+                            Some("tool_use") => usable = true,
+                            Some("text")
+                                if cb
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|s| !s.is_empty()) =>
+                            {
+                                usable = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some("message_delta") => {
+                    if payload
+                        .pointer("/delta/stop_reason")
+                        .and_then(Value::as_str)
+                        == Some("refusal")
+                    {
+                        no_retry_finish = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        UpstreamFormat::Gemini | UpstreamFormat::Vertex | UpstreamFormat::Antigravity => {
+            let inner = if upstream_fmt == UpstreamFormat::Antigravity {
+                payload.get("response").unwrap_or(payload)
+            } else {
+                payload
+            };
+            if let Some(cand) = inner
+                .get("candidates")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+            {
+                if let Some(reason) = cand.get("finishReason").and_then(Value::as_str)
+                    && matches!(
+                        reason.to_ascii_uppercase().as_str(),
+                        "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII"
+                    )
+                {
+                    no_retry_finish = true;
+                }
+                if let Some(parts) = cand.pointer("/content/parts").and_then(Value::as_array) {
+                    for part in parts {
+                        if part
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty())
+                            || part.get("functionCall").is_some_and(Value::is_object)
+                        {
+                            usable = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        UpstreamFormat::OpenAiResponses => match payload.get("type").and_then(Value::as_str) {
+            Some(
+                "response.output_text.delta"
+                | "response.function_call_arguments.delta"
+                | "response.custom_tool_call_input.delta",
+            ) => {
+                if payload
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    usable = true;
+                }
+            }
+            Some("response.output_text.done") => {
+                if payload
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    usable = true;
+                }
+            }
+            Some("response.output_item.added" | "response.output_item.done") => {
+                if let Some(t) = payload.pointer("/item/type").and_then(Value::as_str)
+                    && matches!(t, "function_call" | "custom_tool_call")
+                {
+                    usable = true;
+                }
+            }
+            Some("response.incomplete") => {
+                if payload
+                    .pointer("/response/incomplete_details/reason")
+                    .and_then(Value::as_str)
+                    == Some("content_filter")
+                {
+                    no_retry_finish = true;
+                }
+            }
+            _ => {}
+        },
+    }
+
+    (usable, reasoning_only, no_retry_finish)
+}
+
+fn empty_peek_deadline_ms(has_fallback: bool) -> u64 {
+    std::env::var("EMPTY_PEEK_DEADLINE_MS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(if has_fallback { 15_000 } else { 45_000 })
+}
+
+fn record_earliest_retry_after(slot: &mut Option<String>, candidate: &str) {
+    match slot {
+        Some(existing) if existing.as_str() <= candidate => {}
+        _ => *slot = Some(candidate.to_string()),
+    }
+}
+
+fn error_response_with_code(client: ClientFormat, status: u16, message: &str, code: Option<&str>) -> Response {
+    let openai_type = if status == 429 {
+        "rate_limit_error"
+    } else if status >= 500 {
+        "server_error"
+    } else {
+        "invalid_request_error"
+    };
+    let claude_type = if status == 429 {
+        "rate_limit_error"
+    } else if status == 400 {
+        "invalid_request_error"
+    } else {
+        "api_error"
+    };
     let body = match client {
         ClientFormat::Claude => json!({
             "type": "error",
-            "error": { "type": "api_error", "message": message },
+            "error": { "type": claude_type, "message": message },
         }),
-        ClientFormat::Responses => json!({
-            "error": { "message": message, "type": "server_error" },
-        }),
-        ClientFormat::OpenAi => json!({
-            "error": { "message": message, "type": "invalid_request_error" },
-        }),
+        ClientFormat::Responses => {
+            let mut err = json!({
+                "message": message,
+                "type": if status == 429 { "rate_limit_error" } else if status >= 500 { "server_error" } else { "invalid_request_error" },
+            });
+            if let Some(c) = code {
+                err["code"] = json!(c);
+            }
+            json!({ "error": err })
+        }
+        ClientFormat::OpenAi => {
+            let mut err = json!({ "message": message, "type": openai_type });
+            if let Some(c) = code {
+                err["code"] = json!(c);
+            }
+            json!({ "error": err })
+        }
         ClientFormat::Gemini => json!({
-            "error": { "code": status, "message": message, "status": "INVALID_ARGUMENT" },
+            "error": { "code": status, "message": message, "status": if status == 429 { "RESOURCE_EXHAUSTED" } else if status >= 500 { "INTERNAL" } else { "INVALID_ARGUMENT" } },
         }),
     };
     Response::new(Json(body)).with_status(status)
+}
+
+fn error_response(client: ClientFormat, status: u16, message: &str) -> Response {
+    error_response_with_code(client, status, message, None)
 }
 
 struct StreamContext {
