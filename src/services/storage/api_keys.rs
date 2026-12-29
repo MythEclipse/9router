@@ -99,6 +99,51 @@ pub async fn find_by_key(key: &str) -> laravel::Result<Option<Value>> {
     row.as_ref().map(row_to_json).transpose()
 }
 
+fn extract_access_columns(input: &Value) -> (i64, String) {
+    if let Some(access) = input.get("access").and_then(Value::as_object) {
+        let restricted = access.get("restricted").and_then(Value::as_bool) == Some(true);
+        let allow = if restricted {
+            match access.get("allow") {
+                Some(Value::Array(items)) => json!(
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                )
+                .to_string(),
+                Some(Value::String(s)) => s.clone(),
+                _ => "[]".to_string(),
+            }
+        } else {
+            "[]".to_string()
+        };
+        return (if restricted { 1 } else { 0 }, allow);
+    }
+    let access_restricted = if input.get("accessRestricted").and_then(Value::as_bool) == Some(true)
+        || input.get("accessRestricted").and_then(Value::as_i64) == Some(1)
+    {
+        1
+    } else {
+        0
+    };
+    let access_allow = match input.get("accessAllow") {
+        Some(Value::Array(items)) => json!(
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+        )
+        .to_string(),
+        Some(Value::String(s)) => s.clone(),
+        _ => "[]".to_string(),
+    };
+    (access_restricted, access_allow)
+}
+
 pub async fn create(input: &Value) -> laravel::Result<Value> {
     let id = input
         .get("id")
@@ -132,12 +177,7 @@ pub async fn create(input: &Value) -> laravel::Result<Value> {
     let limit_kind = input.get("limitKind").and_then(Value::as_str).unwrap_or("tokens");
     let request_limit = input.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
     let daily_cost_limit = input.get("dailyCostLimit").and_then(Value::as_f64).unwrap_or(0.0);
-    let access_restricted = if input.get("accessRestricted").and_then(Value::as_bool) == Some(true) {
-        1
-    } else {
-        0
-    };
-    let access_allow = input.get("accessAllow").and_then(Value::as_str).unwrap_or("[]");
+    let (access_restricted, access_allow) = extract_access_columns(input);
 
     db::query!(
         "INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt, tokenLimit, usedTokens, resetInterval, allowedModels, allowedEndpoints, rpmLimit, tpmLimit, ipWhitelist, expiresAt, systemPrompt, permissions, createdBy, limitKind, requestLimit, usedRequests, dailyCostLimit, costSpent, costDay, accessRestricted, accessAllow) VALUES ({id}, {key}, {name}, {machine_id}, {is_active}, {created_at}, {token_limit}, 0, {reset_interval}, {allowed_models}, {allowed_endpoints}, {rpm_limit}, {tpm_limit}, {ip_whitelist}, {expires_at}, {system_prompt}, {permissions}, {created_by}, {limit_kind}, {request_limit}, 0, {daily_cost_limit}, 0.0, '', {access_restricted}, {access_allow})"
@@ -177,12 +217,14 @@ pub async fn update(id: &str, patch: &Value) -> laravel::Result<Option<Value>> {
     let limit_kind = merged.get("limitKind").and_then(Value::as_str).unwrap_or("tokens");
     let request_limit = merged.get("requestLimit").and_then(Value::as_i64).unwrap_or(0);
     let daily_cost_limit = merged.get("dailyCostLimit").and_then(Value::as_f64).unwrap_or(0.0);
-    let access_restricted = if merged.get("accessRestricted").and_then(Value::as_bool) == Some(true) {
-        1
+    let (access_restricted, access_allow) = if patch.get("access").is_some()
+        || patch.get("accessRestricted").is_some()
+        || patch.get("accessAllow").is_some()
+    {
+        extract_access_columns(patch)
     } else {
-        0
+        extract_access_columns(&merged)
     };
-    let access_allow = merged.get("accessAllow").and_then(Value::as_str).unwrap_or("[]");
 
     db::query!(
         "UPDATE apiKeys SET name = {name}, isActive = {is_active}, tokenLimit = {token_limit}, resetInterval = {reset_interval}, allowedModels = {allowed_models}, allowedEndpoints = {allowed_endpoints}, rpmLimit = {rpm_limit}, tpmLimit = {tpm_limit}, ipWhitelist = {ip_whitelist}, expiresAt = {expires_at}, systemPrompt = {system_prompt}, permissions = {permissions}, limitKind = {limit_kind}, requestLimit = {request_limit}, dailyCostLimit = {daily_cost_limit}, accessRestricted = {access_restricted}, accessAllow = {access_allow} WHERE id = {id}"
@@ -220,8 +262,64 @@ pub async fn add_cost(id: &str, cost: f64) -> laravel::Result<()> {
 
 /// Reset usage counters and daily spend for an API key.
 pub async fn reset_usage(id: &str) -> laravel::Result<()> {
-    db::query!("UPDATE apiKeys SET usedTokens = 0, usedRequests = 0, costSpent = 0.0, costDay = '' WHERE id = {id}")
+    let now = now_iso();
+    db::query!("UPDATE apiKeys SET usedTokens = 0, usedRequests = 0, costSpent = 0.0, costDay = '', lastResetAt = {now} WHERE id = {id}")
         .update()
         .await?;
     Ok(())
+}
+
+/// Automatically reset `usedTokens` and `usedRequests` when `resetInterval` has elapsed.
+pub async fn maybe_reset_window(record: &mut Value) -> laravel::Result<bool> {
+    use chrono::{DateTime, Datelike, Duration, Utc};
+
+    let interval = record
+        .get("resetInterval")
+        .and_then(Value::as_str)
+        .unwrap_or("never")
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(interval.as_str(), "" | "never") {
+        return Ok(false);
+    }
+    let Some(id) = record
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return Ok(false);
+    };
+    let anchor_raw = record
+        .get("lastResetAt")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| record.get("createdAt").and_then(Value::as_str));
+    let Some(anchor) = anchor_raw
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+    else {
+        return Ok(false);
+    };
+    let now = Utc::now();
+    let due = match interval.as_str() {
+        "hourly" => now - anchor >= Duration::hours(1),
+        "daily" => now.date_naive() > anchor.date_naive(),
+        "weekly" => now - anchor >= Duration::days(7),
+        "monthly" => (now.year(), now.month()) != (anchor.year(), anchor.month()),
+        _ => false,
+    };
+    if !due {
+        return Ok(false);
+    }
+    let now_str = now_iso();
+    db::query!("UPDATE apiKeys SET usedTokens = 0, usedRequests = 0, lastResetAt = {now_str} WHERE id = {id}")
+        .update()
+        .await?;
+    if let Some(map) = record.as_object_mut() {
+        map.insert("usedTokens".into(), json!(0));
+        map.insert("usedRequests".into(), json!(0));
+        map.insert("lastResetAt".into(), json!(now_str));
+    }
+    Ok(true)
 }

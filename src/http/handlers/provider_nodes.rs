@@ -12,12 +12,7 @@ async fn validate_node_base_url(body: &Value) -> Result<(), String> {
     let Some(base_url) = body.get("baseUrl").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
         return Ok(());
     };
-    if std::env::var("APP_ENV").as_deref() == Ok("testing")
-        && (base_url.starts_with("http://127.0.0.1:") || base_url.starts_with("http://localhost:"))
-    {
-        return Ok(());
-    }
-    crate::services::gateway::proxy::validate_public_url(base_url)
+    crate::services::gateway::proxy::validate_provider_endpoint_url(base_url)
         .await
         .map(|_| ())
 }
@@ -95,9 +90,7 @@ pub async fn validate(request: Request) -> laravel::Result<Json<Value>> {
             json!({ "ok": false, "valid": false, "errors": [msg], "error": msg }),
         ));
     }
-    let allow_loopback = std::env::var("APP_ENV").as_deref() == Ok("testing")
-        && (base_url.starts_with("http://127.0.0.1:") || base_url.starts_with("http://localhost:"));
-    if !allow_loopback && let Err(message) = crate::services::gateway::proxy::validate_public_url(base_url).await {
+    if let Err(message) = crate::services::gateway::proxy::validate_provider_endpoint_url(base_url).await {
         return Ok(Json(
             json!({ "ok": false, "valid": false, "errors": [message], "error": message }),
         ));

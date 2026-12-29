@@ -31,19 +31,7 @@ pub async fn require_dashboard_auth(auth_guard: Auth<User>, request: Request, ne
     let started = std::time::Instant::now();
     let method = request.method().to_string();
     let path = request.path().to_string();
-    let ip = request
-        .header("x-real-ip")
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            request
-                .header("x-forwarded-for")
-                .and_then(|value| value.rsplit(',').next())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
-        .unwrap_or("127.0.0.1")
-        .to_string();
+    let ip = auth::client_ip(&request);
     let authorized = is_authorized(&auth_guard, &request).await;
     let response = if authorized {
         next.run(request).await

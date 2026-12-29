@@ -755,14 +755,10 @@ async fn run_dashboard_job(id: String, kind: String, payload: Value) {
             let alive_count = alive.load(std::sync::atomic::Ordering::SeqCst);
             let done_count = done.load(std::sync::atomic::Ordering::SeqCst);
             let dead_list = dead_ids.lock().await.clone();
-            let cancelled = kv::get("dashboard_jobs", &id)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|c| {
-                    c.get("cancelRequested").and_then(Value::as_bool) == Some(true)
-                        || c.get("status").and_then(Value::as_str) == Some("cancelled")
-                });
+            let cancelled = kv::get("dashboard_jobs", &id).await.ok().flatten().is_some_and(|c| {
+                c.get("cancelRequested").and_then(Value::as_bool) == Some(true)
+                    || c.get("status").and_then(Value::as_str) == Some("cancelled")
+            });
             if cancelled {
                 update_dashboard_job(
                     &id,
@@ -1039,4 +1035,15 @@ pub async fn providers_test_batch(request: Request) -> laravel::Result<Json<Valu
         },
         "results": results,
     })))
+}
+
+/// `POST /api/tunnel/tailscale-install` — server builds do not auto-install OS packages.
+pub async fn tunnel_tailscale_install() -> Response {
+    let payload = json!({
+        "error": "Automatic Tailscale installation from the dashboard is disabled on server builds. Install Tailscale on the host (e.g. curl -fsSL https://tailscale.com/install.sh | sh) and refresh.",
+    });
+    let body = format!("event: error\ndata: {payload}\n\n");
+    Response::new(body)
+        .with_header("content-type", "text/event-stream")
+        .with_header("cache-control", "no-cache")
 }

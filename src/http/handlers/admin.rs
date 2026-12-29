@@ -587,7 +587,12 @@ async fn oauth_callback(provider: &str, body: &Value) -> laravel::Result<Respons
     let redirect_uri = stored.get("redirectUri").and_then(Value::as_str).unwrap_or("");
     let client_id = stored.get("clientId").and_then(Value::as_str).unwrap_or("");
     let client_secret = stored.get("clientSecret").and_then(Value::as_str).unwrap_or("");
-    let response = match reqwest::Client::new()
+    let response = match reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_default()
         .post(token_url)
         .form(&[
             ("grant_type", "authorization_code"),
@@ -676,7 +681,12 @@ async fn oauth_refresh(provider: &str, body: &Value) -> laravel::Result<Response
     if let Err(error) = validate_oauth_token_url(&config.token_url).await {
         return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400));
     }
-    let response = match reqwest::Client::new()
+    let response = match reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_default()
         .post(&config.token_url)
         .form(&[
             ("grant_type", "refresh_token"),

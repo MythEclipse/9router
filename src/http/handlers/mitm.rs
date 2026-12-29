@@ -55,3 +55,81 @@ pub async fn cert_host_path(Params(host): Params<String>) -> laravel::Result<Res
         Err(error) => Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(400)),
     }
 }
+
+async fn cli_status_payload() -> laravel::Result<Value> {
+    let status = mitm::status().await?;
+    let enabled = status.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let cert_exists = status.pointer("/ca/exists").and_then(Value::as_bool).unwrap_or(false);
+    Ok(json!({
+        "running": enabled,
+        "enabled": enabled,
+        "port": status.get("port"),
+        "certExists": cert_exists,
+        "isWin": cfg!(windows),
+        "hasCachedPassword": false,
+        "needsSudoPassword": false,
+        "ca": status.get("ca"),
+    }))
+}
+
+/// `GET /api/cli-tools/antigravity-mitm` — dashboard MITM status card.
+pub async fn cli_status() -> laravel::Result<Json<Value>> {
+    Ok(Json(cli_status_payload().await?))
+}
+
+/// `POST /api/cli-tools/antigravity-mitm` — ensure CA cert and enable MITM.
+pub async fn cli_start() -> laravel::Result<Response> {
+    if let Err(error) = mitm::ensure_ca() {
+        return Ok(Response::new(Json(json!({ "ok": false, "error": error }))).with_status(500));
+    }
+    let _ = mitm::update(&json!({ "enabled": true })).await?;
+    Ok(Response::new(Json(cli_status_payload().await?)))
+}
+
+/// `DELETE /api/cli-tools/antigravity-mitm` — disable MITM.
+pub async fn cli_stop() -> laravel::Result<Json<Value>> {
+    let _ = mitm::update(&json!({ "enabled": false })).await?;
+    Ok(Json(cli_status_payload().await?))
+}
+
+/// `GET /api/cli-tools/antigravity-mitm/alias` — fetch saved MITM model alias mappings.
+pub async fn alias_index(request: Request) -> laravel::Result<Json<Value>> {
+    let tool = request
+        .uri()
+        .query()
+        .and_then(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .find(|(k, _)| k == "tool")
+                .map(|(_, v)| v.into_owned())
+        })
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "antigravity".to_string());
+    let aliases = crate::services::storage::kv::get("mitmAliases", &tool)
+        .await?
+        .unwrap_or_else(|| json!({}));
+    Ok(Json(json!({ "tool": tool, "aliases": aliases })))
+}
+
+/// `PUT`/`POST /api/cli-tools/antigravity-mitm/alias` — persist MITM model alias mappings.
+pub async fn alias_update(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let tool = body
+        .get("tool")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("antigravity")
+        .to_string();
+    let mappings = body
+        .get("mappings")
+        .or_else(|| body.get("aliases"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !mappings.is_object() {
+        return Ok(Response::new(Json(json!({ "error": "mappings must be a JSON object" }))).with_status(400));
+    }
+    crate::services::storage::kv::put("mitmAliases", &tool, &mappings).await?;
+    Ok(Response::new(Json(
+        json!({ "ok": true, "tool": tool, "aliases": mappings }),
+    )))
+}

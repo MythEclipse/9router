@@ -1,12 +1,28 @@
 //! Provider-aware OAuth token refresh for gateway connections.
 
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, USER_AGENT};
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 use crate::services::gateway::kiro;
 
 const EXPIRY_LEAD_SECS: i64 = 300;
 const CODEBUDDY_UA: &str = "CLI/2.192.0 CodeBuddy/2.192.0";
+
+fn refresh_locks() -> &'static Mutex<HashMap<String, Arc<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+async fn connection_refresh_lock(connection_id: &str) -> Arc<Mutex<()>> {
+    let mut map = refresh_locks().lock().await;
+    map.entry(connection_id.to_string())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 fn parse_expiry(value: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     if let Some(raw) = value.as_str() {
@@ -345,10 +361,7 @@ async fn refresh_claude(
     ))
 }
 
-async fn refresh_nous(
-    client: &crate::services::gateway::proxy::RelayClient,
-    refresh_token: &str,
-) -> Option<Value> {
+async fn refresh_nous(client: &crate::services::gateway::proxy::RelayClient, refresh_token: &str) -> Option<Value> {
     let response = client
         .post("https://portal.nousresearch.com/api/oauth/token")
         .header(ACCEPT, "application/json")
@@ -388,10 +401,7 @@ async fn refresh_nous(
     ))
 }
 
-async fn refresh_cline(
-    client: &crate::services::gateway::proxy::RelayClient,
-    refresh_token: &str,
-) -> Option<Value> {
+async fn refresh_cline(client: &crate::services::gateway::proxy::RelayClient, refresh_token: &str) -> Option<Value> {
     let response = client
         .post("https://api.cline.bot/api/v1/auth/refresh")
         .header(CONTENT_TYPE, "application/json")
@@ -429,13 +439,18 @@ async fn refresh_generic(
     refresh_token: &str,
 ) -> Option<Value> {
     let oauth = entry.and_then(|e| e.get("oauth"));
-    let token_url = oauth
+    let (token_url, from_env) = match oauth
         .and_then(|o| o.get("tokenUrl").or_else(|| o.get("refreshUrl")))
         .and_then(Value::as_str)
         .map(str::to_string)
-        .or_else(|| provider_env(provider_id, "TOKEN_URL"))?;
+    {
+        Some(url) => (url, false),
+        None => (provider_env(provider_id, "TOKEN_URL")?, true),
+    };
     let parsed_token_url = reqwest::Url::parse(&token_url).ok()?;
-    if parsed_token_url.scheme() != "https" {
+    let allow_http_loopback = (from_env || std::env::var("APP_ENV").as_deref() == Ok("testing"))
+        && (token_url.starts_with("http://127.0.0.1:") || token_url.starts_with("http://localhost:"));
+    if parsed_token_url.scheme() != "https" && !allow_http_loopback {
         return None;
     }
     let client_id = oauth
@@ -483,6 +498,7 @@ async fn refresh_generic(
 
 /// Refresh an OAuth connection if expired (or when `force` is true after a 401),
 /// persist the new tokens to SQLite, and return the updated connection object.
+/// Uses a per-connection single-flight lock so concurrent requests never burn rotating refresh tokens.
 pub async fn refresh_if_needed(
     provider_id: &str,
     entry: Option<&Value>,
@@ -493,17 +509,41 @@ pub async fn refresh_if_needed(
     if connection.get("authType").and_then(Value::as_str) != Some("oauth") {
         return None;
     }
-    let refresh_token = connection
-        .get("refreshToken")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())?;
+    let connection_id = connection.get("id").and_then(Value::as_str)?;
     if !force && !is_expiring(connection) {
         return None;
     }
 
+    let lock = connection_refresh_lock(connection_id).await;
+    let _guard = lock.lock().await;
+
+    let latest = crate::services::storage::providers::get(connection_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| connection.clone());
+
+    if !force && !is_expiring(&latest) {
+        return Some(latest);
+    }
+    if force
+        && latest.get("accessToken") != connection.get("accessToken")
+        && latest
+            .get("accessToken")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    {
+        return Some(latest);
+    }
+
+    let refresh_token = latest
+        .get("refreshToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+
     let client = build_client(proxy);
     let patch = match provider_id {
-        "kiro" => refresh_kiro(&client, connection, refresh_token).await,
+        "kiro" => refresh_kiro(&client, &latest, refresh_token).await,
         "codex" => refresh_codex(&client, entry, refresh_token).await,
         "antigravity" | "gemini" => refresh_google(&client, entry, refresh_token).await,
         "codebuddy-intl" | "codebuddy-cn" => refresh_codebuddy(&client, provider_id, entry, refresh_token).await,
@@ -513,7 +553,6 @@ pub async fn refresh_if_needed(
         _ => refresh_generic(&client, provider_id, entry, refresh_token).await,
     }?;
 
-    let connection_id = connection.get("id").and_then(Value::as_str)?;
     crate::services::storage::providers::update(connection_id, &patch)
         .await
         .ok()

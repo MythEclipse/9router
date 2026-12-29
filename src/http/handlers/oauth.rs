@@ -9,6 +9,15 @@ use crate::services::oauth::{
 };
 use crate::services::storage::{kv, now_iso, providers as provider_store};
 
+fn oauth_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_default()
+}
+
 pub async fn status(Params(provider): Params<String>) -> laravel::Result<Json<Value>> {
     Ok(Json(oauth_status_for(&provider)))
 }
@@ -106,13 +115,32 @@ pub async fn get_action(
     let q = query_map(&request);
     match action.as_str() {
         "authorize" => {
+            let default_cb = default_callback_url();
             let redirect_uri = q
                 .get("redirect_uri")
-                .cloned()
-                .unwrap_or_else(default_callback_url);
+                .map(String::as_str)
+                .unwrap_or(&default_cb)
+                .to_string();
+            if let Err(err) = validate_redirect_uri(&redirect_uri) {
+                return Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400));
+            }
             let meta = Value::Object(q.into_iter().map(|(k, v)| (k, Value::String(v))).collect());
             match providers::generate_auth_data(&provider, &redirect_uri, &meta).await {
-                Ok(data) => Ok(Response::new(Json(data))),
+                Ok(data) => {
+                    let state = data.get("state").and_then(Value::as_str).unwrap_or("");
+                    if !state.is_empty() {
+                        let record = json!({
+                            "provider": provider,
+                            "redirectUri": redirect_uri,
+                            "clientId": meta.get("clientId").cloned().unwrap_or_else(|| json!(oauth::resolve_client_id(&provider).unwrap_or_default())),
+                            "clientSecret": meta.get("clientSecret").cloned().unwrap_or_else(|| json!(oauth::resolve_client_secret(&provider))),
+                            "codeVerifier": data.get("codeVerifier"),
+                            "createdAt": now_iso(),
+                        });
+                        kv::put("oauthStates", state, &record).await?;
+                    }
+                    Ok(Response::new(Json(data)))
+                }
                 Err(err) => Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400)),
             }
         }
@@ -139,10 +167,10 @@ pub async fn get_action(
         "auto-import" => Ok(Response::new(Json(json!({ "found": false, "email": null })))),
         "social-authorize" => {
             let social = q.get("provider").map(String::as_str).unwrap_or("google");
-            let redirect_uri = q
-                .get("redirect_uri")
-                .cloned()
-                .unwrap_or_else(default_callback_url);
+            let redirect_uri = q.get("redirect_uri").cloned().unwrap_or_else(default_callback_url);
+            if let Err(err) = validate_redirect_uri(&redirect_uri) {
+                return Ok(Response::new(Json(json!({ "ok": false, "error": err }))).with_status(400));
+            }
             let pkce = oauth::generate_pkce(32);
             let auth_url = format!(
                 "https://prod.us-east-1.auth.desktop.kiro.dev/login?idp={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}",
@@ -151,6 +179,14 @@ pub async fn get_action(
                 oauth::urlencode(&pkce.code_challenge),
                 oauth::urlencode(&pkce.state),
             );
+            let record = json!({
+                "provider": provider,
+                "redirectUri": redirect_uri,
+                "codeVerifier": pkce.code_verifier,
+                "socialProvider": social,
+                "createdAt": now_iso(),
+            });
+            kv::put("oauthStates", &pkce.state, &record).await?;
             Ok(Response::new(Json(json!({
                 "authUrl": auth_url,
                 "authorizeUrl": auth_url,
@@ -179,7 +215,7 @@ pub async fn post_action(
 
     let is_import = matches!(
         action.as_str(),
-        "import" | "import-token" | "import-cli-proxy" | "api-key" | "pat" | "cookie" | "auto-import" | "bulk-import"
+        "import" | "import-token" | "import-cli-proxy" | "api-key" | "pat" | "cookie" | "auto-import"
     );
     if is_import {
         let auth_type = if body.get("apiKey").and_then(Value::as_str).is_some()
@@ -256,6 +292,128 @@ pub async fn post_action(
             });
             Ok(Response::new(Json(json!({ "success": true }))))
         }
+        "bulk-import" => {
+            let Some(accounts) = body
+                .get("accounts")
+                .and_then(Value::as_array)
+                .or_else(|| body.as_array())
+            else {
+                return Ok(Response::new(Json(json!({
+                    "ok": false,
+                    "error": "accounts must be a non-empty array",
+                })))
+                .with_status(400));
+            };
+            if accounts.is_empty() {
+                return Ok(Response::new(Json(json!({
+                    "ok": false,
+                    "error": "accounts must be a non-empty array",
+                })))
+                .with_status(400));
+            }
+            if accounts.len() > 500 {
+                return Ok(Response::new(Json(json!({
+                    "ok": false,
+                    "error": "accounts exceeds max batch size (500)",
+                })))
+                .with_status(400));
+            }
+            let mut success = 0usize;
+            let mut failed = 0usize;
+            let mut results = Vec::with_capacity(accounts.len());
+            for (index, raw) in accounts.iter().enumerate() {
+                let Some(obj) = raw.as_object() else {
+                    failed += 1;
+                    results.push(json!({
+                        "index": index,
+                        "ok": false,
+                        "email": Value::Null,
+                        "error": "Account entry must be a JSON object",
+                    }));
+                    continue;
+                };
+                let mut item = obj.clone();
+                for (snake, camel) in [
+                    ("access_token", "accessToken"),
+                    ("refresh_token", "refreshToken"),
+                    ("id_token", "idToken"),
+                    ("expires_in", "expiresIn"),
+                    ("expires_at", "expiresAt"),
+                    ("api_key", "apiKey"),
+                ] {
+                    if !item.contains_key(camel)
+                        && let Some(val) = item.get(snake).cloned()
+                    {
+                        item.insert(camel.to_string(), val);
+                    }
+                }
+                let has_access = item
+                    .get("accessToken")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                let has_refresh = item
+                    .get("refreshToken")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                let has_api_key = item
+                    .get("apiKey")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                let email = item.get("email").cloned().unwrap_or(Value::Null);
+                if !has_access && !has_refresh && !has_api_key {
+                    failed += 1;
+                    results.push(json!({
+                        "index": index,
+                        "ok": false,
+                        "email": email,
+                        "error": "Missing credentials (accessToken, refreshToken, or apiKey)",
+                    }));
+                    continue;
+                }
+                let auth_type = if has_api_key && !has_access && !has_refresh {
+                    "apikey"
+                } else {
+                    "oauth"
+                };
+                item.insert("provider".into(), json!(provider));
+                item.entry("authType").or_insert_with(|| json!(auth_type));
+                if !item.contains_key("name") {
+                    let default_name = email
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("{provider} #{}", index + 1));
+                    item.insert("name".into(), json!(default_name));
+                }
+                match save_connection(&provider, auth_type, Value::Object(item)).await {
+                    Ok(conn) => {
+                        success += 1;
+                        results.push(json!({
+                            "index": index,
+                            "ok": true,
+                            "id": conn.get("id").cloned().unwrap_or(Value::Null),
+                            "email": email,
+                        }));
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        results.push(json!({
+                            "index": index,
+                            "ok": false,
+                            "email": email,
+                            "error": err.to_string(),
+                        }));
+                    }
+                }
+            }
+            Ok(Response::new(Json(json!({
+                "ok": failed == 0,
+                "success": success,
+                "failed": failed,
+                "total": accounts.len(),
+                "results": results,
+            }))))
+        }
         "exchange" | "callback" | "social-exchange" => {
             let code = body.get("code").and_then(Value::as_str).unwrap_or("");
             let state = body.get("state").and_then(Value::as_str).unwrap_or("");
@@ -264,12 +422,15 @@ pub async fn post_action(
                     Response::new(Json(json!({ "ok": false, "error": "Missing authorization code" }))).with_status(400),
                 );
             }
+            let allow_stateless_paste = state.is_empty()
+                && matches!(canonical_oauth_id(&provider), "trae" | "windsurf")
+                && body.get("tokenUrl").is_none();
             let stored = if state.is_empty() {
                 None
             } else {
                 kv::get("oauthStates", state).await?
             };
-            if stored.is_none() {
+            if stored.is_none() && !allow_stateless_paste {
                 return Ok(
                     Response::new(Json(json!({ "ok": false, "error": "Unknown or expired OAuth state" })))
                         .with_status(400),
@@ -311,7 +472,7 @@ pub async fn post_action(
                 }
                 let cid = meta.get("clientId").and_then(Value::as_str).unwrap_or("");
                 let csec = meta.get("clientSecret").and_then(Value::as_str).unwrap_or("");
-                let resp = reqwest::Client::new()
+                let resp = oauth_http_client()
                     .post(custom_token_url)
                     .form(&[
                         ("grant_type", "authorization_code"),
@@ -437,7 +598,7 @@ pub async fn post_action(
                 }
                 let cid = body.get("clientId").and_then(Value::as_str).unwrap_or("");
                 let csec = body.get("clientSecret").and_then(Value::as_str).unwrap_or("");
-                let resp = reqwest::Client::new()
+                let resp = oauth_http_client()
                     .post(custom_token_url)
                     .form(&[
                         ("grant_type", "refresh_token"),
@@ -485,8 +646,17 @@ pub async fn post_action(
                 }
             }
             let entry = oauth::registry_entry(&provider);
-            match crate::services::gateway::oauth_refresh::refresh_if_needed(&provider, entry, &connection, true, None)
-                .await
+            let proxy_res =
+                crate::services::gateway::proxy::resolve_proxy_for_request(&provider, Some(&connection), None, &[])
+                    .await;
+            match crate::services::gateway::oauth_refresh::refresh_if_needed(
+                &provider,
+                entry,
+                &connection,
+                true,
+                proxy_res.as_ref(),
+            )
+            .await
             {
                 Some(updated) => Ok(Response::new(Json(
                     json!({ "ok": true, "connection": strip_connection_secrets(updated) }),

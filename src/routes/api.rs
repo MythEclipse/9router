@@ -118,6 +118,10 @@ pub fn routes(route: &mut Router) {
                 route.post("/providers", providers::store);
                 route.get("/providers/client", providers::client);
                 route.get("/providers/suggested-models", providers::suggested_models);
+                route.get("/providers/kilo/free-models", providers::kilo_free_models);
+                route.get("/providers/web-login", providers::web_login_status);
+                route.post("/providers/web-login", providers::web_login_start);
+                route.delete("/providers/web-login", providers::web_login_cancel);
                 route.post("/providers/validate", providers::validate);
                 route.post("/providers/test", providers::test);
                 route.post("/providers/test-batch", extras::providers_test_batch);
@@ -294,8 +298,24 @@ pub fn routes(route: &mut Router) {
                 route.post("/tunnel/disable", extras::tunnel_stop);
                 route.get("/tunnel/tailscale-check", extras::tunnel_tailscale_check);
                 route.post("/tunnel/tailscale-check", extras::tunnel_tailscale_check);
+                route.post("/tunnel/tailscale-install", extras::tunnel_tailscale_install);
                 route.post("/tunnel/tailscale-enable", extras::tunnel_start);
                 route.post("/tunnel/tailscale-disable", extras::tunnel_stop);
+                route.get("/cli-tools/antigravity-mitm", crate::http::handlers::mitm::cli_status);
+                route.post("/cli-tools/antigravity-mitm", crate::http::handlers::mitm::cli_start);
+                route.delete("/cli-tools/antigravity-mitm", crate::http::handlers::mitm::cli_stop);
+                route.get(
+                    "/cli-tools/antigravity-mitm/alias",
+                    crate::http::handlers::mitm::alias_index,
+                );
+                route.put(
+                    "/cli-tools/antigravity-mitm/alias",
+                    crate::http::handlers::mitm::alias_update,
+                );
+                route.post(
+                    "/cli-tools/antigravity-mitm/alias",
+                    crate::http::handlers::mitm::alias_update,
+                );
                 route.post("/cli-tools/{tool}/configure", extras::cli_tool_configure);
                 route.get("/cli-tools/{tool}/config", extras::cli_tool_config);
                 route.get("/cli-tools/{tool}", cli_tools::show);

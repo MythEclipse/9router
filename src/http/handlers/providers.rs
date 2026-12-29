@@ -50,12 +50,7 @@ async fn validate_provider_base_urls(body: &Value) -> Result<(), String> {
     .flatten()
     .filter(|s| !s.trim().is_empty())
     {
-        if std::env::var("APP_ENV").as_deref() == Ok("testing")
-            && (candidate.starts_with("http://127.0.0.1:") || candidate.starts_with("http://localhost:"))
-        {
-            continue;
-        }
-        crate::services::gateway::proxy::validate_public_url(candidate).await?;
+        crate::services::gateway::proxy::validate_provider_endpoint_url(candidate).await?;
     }
     Ok(())
 }
@@ -403,7 +398,7 @@ pub async fn test(request: Request) -> laravel::Result<Json<Value>> {
         return Ok(Json(result));
     }
     Ok(Json(json!({
-        "ok": known || configured,
+        "ok": false,
         "valid": false,
         "provider": provider,
         "known": known,
@@ -411,6 +406,58 @@ pub async fn test(request: Request) -> laravel::Result<Json<Value>> {
         "connections": connections.len(),
         "error": if configured { "No active connection" } else { "No connection configured" },
     })))
+}
+
+fn is_zero_price(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|v| v == 0.0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().is_ok_and(|v| v == 0.0),
+        _ => false,
+    }
+}
+
+/// `GET /api/providers/kilo/free-models` — list free models for the Kilo Code provider.
+pub async fn kilo_free_models() -> Json<Value> {
+    let mut models = Vec::new();
+    if let Some(entry) = registry::find("kilocode") {
+        for model in crate::services::gateway::model_catalog::models_or_seed(entry).await {
+            let id = model.get("id").and_then(Value::as_str).unwrap_or("");
+            let is_free = model.get("isFree").and_then(Value::as_bool) == Some(true)
+                || id.ends_with(":free")
+                || model
+                    .get("pricing")
+                    .and_then(Value::as_object)
+                    .is_some_and(|p| is_zero_price(p.get("prompt")) && is_zero_price(p.get("completion")));
+            if is_free {
+                models.push(model);
+            }
+        }
+    }
+    Json(json!({ "models": models }))
+}
+
+/// `GET /api/providers/web-login` — report browser web-login availability.
+pub async fn web_login_status() -> Json<Value> {
+    Json(json!({
+        "profiles": ["default"],
+        "status": "idle",
+        "supported": false,
+    }))
+}
+
+/// `POST /api/providers/web-login` — unsupported on headless server builds.
+pub async fn web_login_start() -> Response {
+    Response::new(Json(json!({
+        "ok": false,
+        "status": "error",
+        "error": "Interactive browser web-login is not available on headless server builds. Use OAuth or API key login instead.",
+    })))
+    .with_status(501)
+}
+
+/// `DELETE /api/providers/web-login` — cancel stub.
+pub async fn web_login_cancel() -> Json<Value> {
+    Json(json!({ "ok": true, "status": "cancelled" }))
 }
 
 /// `GET /api/providers/{id}/models` — live cached models available for a connection.
@@ -435,15 +482,13 @@ pub async fn models(Params(id): Params<String>, request: Request) -> laravel::Re
 /// `POST /api/providers/{id}/test` — probe a stored connection using the real upstream client payload.
 pub async fn test_connection(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
     let Some(connection) = providers::get(&id).await? else {
-        return Ok(
-            Response::new(Json(json!({
-                "ok": false,
-                "valid": false,
-                "error": "Provider connection not found",
-                "diagnosis": { "type": "not_found", "message": "Provider connection not found" },
-            })))
-            .with_status(404),
-        );
+        return Ok(Response::new(Json(json!({
+            "ok": false,
+            "valid": false,
+            "error": "Provider connection not found",
+            "diagnosis": { "type": "not_found", "message": "Provider connection not found" },
+        })))
+        .with_status(404));
     };
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let model = body.get("model").and_then(Value::as_str);

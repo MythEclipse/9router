@@ -74,7 +74,10 @@ pub fn create_token(claims: &serde_json::Value) -> String {
     payload.insert("authenticated".into(), serde_json::Value::Bool(true));
     payload.insert("userId".into(), serde_json::Value::String("dashboard".into()));
     payload.insert("iat".into(), serde_json::Value::from(now_secs()));
-    payload.insert("exp".into(), serde_json::Value::from(now_secs() + session_max_age_sec()));
+    payload.insert(
+        "exp".into(),
+        serde_json::Value::from(now_secs() + session_max_age_sec()),
+    );
     if let Some(object) = claims.as_object() {
         for (key, value) in object {
             payload.insert(key.clone(), value.clone());
@@ -203,4 +206,23 @@ pub async fn login_required() -> bool {
         return require_login;
     }
     dashboard_enabled()
+}
+
+/// Resolve the caller's IP address using the framework's trusted-proxy middleware.
+/// Untrusted `X-Real-IP` / `X-Forwarded-For` headers from non-loopback peers are ignored.
+pub fn client_ip(request: &laravel::http::Request) -> String {
+    let peer = request.ip();
+    if peer.is_unspecified() {
+        return "127.0.0.1".to_string();
+    }
+    if peer.is_loopback()
+        && request.header("x-forwarded-for").is_none()
+        && let Some(real_ip) = request
+            .header("x-real-ip")
+            .map(str::trim)
+            .and_then(|value| value.parse::<std::net::IpAddr>().ok())
+    {
+        return real_ip.to_string();
+    }
+    peer.to_string()
 }

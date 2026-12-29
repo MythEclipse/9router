@@ -26,19 +26,7 @@ fn login_window_secs() -> i64 {
 }
 
 fn client_ip(request: &Request) -> String {
-    request
-        .header("x-real-ip")
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            request
-                .header("x-forwarded-for")
-                .and_then(|value| value.rsplit(',').next())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
-        .unwrap_or("local")
-        .to_string()
+    auth::client_ip(request)
 }
 
 async fn login_blocked(ip: &str) -> bool {

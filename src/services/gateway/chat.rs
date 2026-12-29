@@ -1425,11 +1425,32 @@ fn wildcard_match(pattern: &str, value: &str) -> bool {
 }
 
 pub fn model_allowed(record: &Value, model: &str) -> bool {
+    let normalized = strip_marker(model.trim());
+    if record.get("accessRestricted").and_then(Value::as_bool) == Some(true) {
+        let allow: Vec<String> = match record.get("accessAllow") {
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Some(Value::String(raw)) => serde_json::from_str::<Vec<String>>(raw)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        };
+        if allow.is_empty() || !allow.iter().any(|pattern| wildcard_match(pattern, normalized)) {
+            return false;
+        }
+    }
     let raw = record.get("allowedModels").and_then(Value::as_str).unwrap_or("*");
     if raw.trim().is_empty() || raw.trim() == "*" {
         return true;
     }
-    let normalized = strip_marker(model.trim());
     raw.split(',').any(|pattern| wildcard_match(pattern, normalized))
 }
 
@@ -1586,19 +1607,7 @@ fn expiry_passed(record: &Value) -> bool {
 }
 
 fn client_ip(request: &Request) -> String {
-    request
-        .header("x-real-ip")
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            request
-                .header("x-forwarded-for")
-                .and_then(|value| value.rsplit(',').next())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
-        .unwrap_or("127.0.0.1")
-        .to_string()
+    crate::auth::client_ip(request)
 }
 
 /// Public gateway authentication gate used by `/v1/*` and `/api/v1/*` handlers.
@@ -1733,7 +1742,7 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
         ));
     }
     match api_keys::find_by_key(&key).await {
-        Ok(Some(record)) => {
+        Ok(Some(mut record)) => {
             let active = record.get("isActive").and_then(Value::as_bool).unwrap_or(true);
             if !active {
                 return Err(deny(401, "API key is inactive.", "invalid_api_key"));
@@ -1764,6 +1773,7 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
                     "endpoint_not_allowed",
                 ));
             }
+            let _ = api_keys::maybe_reset_window(&mut record).await;
             let id = record.get("id").and_then(Value::as_str).unwrap_or("");
             let used_tokens = record.get("usedTokens").and_then(Value::as_i64).unwrap_or(0);
             let token_limit = record.get("tokenLimit").and_then(Value::as_i64).unwrap_or(0);
@@ -2044,7 +2054,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         last_error = Some(err);
                         continue;
                     }
-                    reqwest::Client::new()
+                    shared_client().as_ref().clone()
                 }
             };
 
@@ -2140,10 +2150,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         .proxy
                                         .as_ref()
                                         .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
-                                    proxy_redacted = upstream
-                                        .proxy
-                                        .as_ref()
-                                        .map(|p| super::proxy::redact_proxy_url(&p.url));
+                                    proxy_redacted =
+                                        upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
                                     proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
                                     if let Ok(fresh) =
                                         super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
@@ -2318,10 +2326,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         .proxy
                                         .as_ref()
                                         .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
-                                    proxy_redacted = upstream
-                                        .proxy
-                                        .as_ref()
-                                        .map(|p| super::proxy::redact_proxy_url(&p.url));
+                                    proxy_redacted =
+                                        upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
                                     proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
                                     vpn_rotated_this_attempt = false;
                                     if let Ok(fresh) =
@@ -2520,9 +2526,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                             );
                                             upstream.opencode_session = Some(fresh_ses);
                                         }
-                                        if let Ok(fresh) =
-                                            super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
-                                        {
+                                        if let Ok(fresh) = super::proxy::build_http_client_for_resolution(
+                                            upstream.proxy.as_ref(),
+                                            None,
+                                        ) {
                                             client_http = fresh;
                                         }
                                         crate::services::console_log::push(format!(
@@ -2578,10 +2585,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         .proxy
                                         .as_ref()
                                         .map(|p| p.pool_name.clone().unwrap_or_else(|| p.source.to_string()));
-                                    proxy_redacted = upstream
-                                        .proxy
-                                        .as_ref()
-                                        .map(|p| super::proxy::redact_proxy_url(&p.url));
+                                    proxy_redacted =
+                                        upstream.proxy.as_ref().map(|p| super::proxy::redact_proxy_url(&p.url));
                                     proxy_pool_id = upstream.proxy.as_ref().and_then(|p| p.pool_id.clone());
                                     vpn_rotated_this_attempt = false;
                                     if upstream.opencode_session.is_some() {
@@ -2751,7 +2756,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 let mut state = SseState::new();
                 let mut usage_prompt = 0i64;
                 let mut usage_completion = 0i64;
-                let mut buffer = String::new();
+                let mut buffer: Vec<u8> = Vec::new();
                 let mut resp_state = translator::ResponsesStreamState::default();
                 let mut kiro_state = if transform.upstream == UpstreamFormat::Kiro {
                     Some(kiro::KiroStreamState::new(&transform.model, est_prompt_tokens))
@@ -2857,10 +2862,15 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     ));
                                 }
                             } else {
-                                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                                while let Some(index) = buffer.find('\n') {
-                                    let line = buffer[..index].trim_end_matches('\r').to_string();
-                                    buffer.drain(..=index);
+                                buffer.extend_from_slice(&chunk);
+                                while let Some(index) = buffer.iter().position(|&b| b == b'\n') {
+                                    let raw_line: Vec<u8> = buffer.drain(..=index).collect();
+                                    let trimmed_bytes = raw_line
+                                        .strip_suffix(b"\n")
+                                        .unwrap_or(&raw_line)
+                                        .strip_suffix(b"\r")
+                                        .unwrap_or(raw_line.strip_suffix(b"\n").unwrap_or(&raw_line));
+                                    let line = String::from_utf8_lossy(trimmed_bytes).into_owned();
                                     if let Some(err) = inspect_json_line(
                                         &line,
                                         &mut saw_usable_content,
@@ -2880,16 +2890,18 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     );
                                     prebuffered_frames.extend(out);
                                 }
-                                if peek_error.is_none()
-                                    && buffer.trim_start().starts_with('{')
-                                    && let Some(err) = inspect_json_line(
-                                        &buffer,
-                                        &mut saw_usable_content,
-                                        &mut saw_reasoning,
-                                        &mut saw_no_retry_finish,
-                                    )
-                                {
-                                    peek_error = Some(err);
+                                if peek_error.is_none() {
+                                    let remainder = String::from_utf8_lossy(&buffer);
+                                    if remainder.trim_start().starts_with('{')
+                                        && let Some(err) = inspect_json_line(
+                                            &remainder,
+                                            &mut saw_usable_content,
+                                            &mut saw_reasoning,
+                                            &mut saw_no_retry_finish,
+                                        )
+                                    {
+                                        peek_error = Some(err);
+                                    }
                                 }
                                 if peek_error.is_none()
                                     && state.finished
@@ -2991,12 +3003,16 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
 
                 let streamed = Streamed::channel(move |sender| async move {
                     use futures::StreamExt;
+                    let mut client_disconnected = false;
                     for frame in prebuffered_frames {
-                        sender.send(frame).await?;
+                        if sender.send(frame).await.is_err() {
+                            client_disconnected = true;
+                            break;
+                        }
                     }
-                    if !eof_reached {
+                    if !client_disconnected && !eof_reached {
                         if let Some(mut ks) = kiro_state {
-                            while let Some(chunk) = upstream_stream.next().await {
+                            'kiro: while let Some(chunk) = upstream_stream.next().await {
                                 let Ok(chunk) = chunk else { break };
                                 if let Ok(chunks) = ks.process_bytes(&chunk) {
                                     for openai_chunk in chunks {
@@ -3008,13 +3024,16 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                             &mut usage_completion,
                                         );
                                         for frame in out {
-                                            sender.send(frame).await?;
+                                            if sender.send(frame).await.is_err() {
+                                                client_disconnected = true;
+                                                break 'kiro;
+                                            }
                                         }
                                     }
                                 }
                             }
-                            if let Ok(chunks) = ks.finish_chunks() {
-                                for openai_chunk in chunks {
+                            if !client_disconnected && let Ok(chunks) = ks.finish_chunks() {
+                                'kiro_fin: for openai_chunk in chunks {
                                     let out = transform_openai_payload(
                                         &transform,
                                         &openai_chunk,
@@ -3023,19 +3042,27 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         &mut usage_completion,
                                     );
                                     for frame in out {
-                                        sender.send(frame).await?;
+                                        if sender.send(frame).await.is_err() {
+                                            client_disconnected = true;
+                                            break 'kiro_fin;
+                                        }
                                     }
                                 }
                             }
                             usage_prompt = ks.prompt_tokens;
                             usage_completion = ks.completion_tokens;
                         } else {
-                            while let Some(chunk) = upstream_stream.next().await {
+                            'sse: while let Some(chunk) = upstream_stream.next().await {
                                 let Ok(chunk) = chunk else { break };
-                                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                                while let Some(index) = buffer.find('\n') {
-                                    let line = buffer[..index].trim_end_matches('\r').to_string();
-                                    buffer.drain(..=index);
+                                buffer.extend_from_slice(&chunk);
+                                while let Some(index) = buffer.iter().position(|&b| b == b'\n') {
+                                    let raw_line: Vec<u8> = buffer.drain(..=index).collect();
+                                    let trimmed_bytes = raw_line
+                                        .strip_suffix(b"\n")
+                                        .unwrap_or(&raw_line)
+                                        .strip_suffix(b"\r")
+                                        .unwrap_or(raw_line.strip_suffix(b"\n").unwrap_or(&raw_line));
+                                    let line = String::from_utf8_lossy(trimmed_bytes).into_owned();
                                     let out = transform_line_with_state(
                                         &transform,
                                         &line,
@@ -3045,12 +3072,16 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         &mut usage_completion,
                                     );
                                     for frame in out {
-                                        sender.send(frame).await?;
+                                        if sender.send(frame).await.is_err() {
+                                            client_disconnected = true;
+                                            break 'sse;
+                                        }
                                     }
                                 }
                             }
-                            if !buffer.is_empty() {
-                                let line = buffer.trim_end_matches('\r').to_string();
+                            if !client_disconnected && !buffer.is_empty() {
+                                let trimmed_bytes = buffer.strip_suffix(b"\r").unwrap_or(&buffer);
+                                let line = String::from_utf8_lossy(trimmed_bytes).into_owned();
                                 let out = transform_line_with_state(
                                     &transform,
                                     &line,
@@ -3060,24 +3091,44 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     &mut usage_completion,
                                 );
                                 for frame in out {
-                                    sender.send(frame).await?;
+                                    if sender.send(frame).await.is_err() {
+                                        client_disconnected = true;
+                                        break;
+                                    }
                                 }
                             }
                         }
                     }
-                    let tail = finish_stream(&transform, &mut state, usage_prompt, usage_completion);
-                    for frame in tail {
-                        sender.send(frame).await?;
+                    if !client_disconnected {
+                        let tail = finish_stream(&transform, &mut state, usage_prompt, usage_completion);
+                        for frame in tail {
+                            if sender.send(frame).await.is_err() {
+                                client_disconnected = true;
+                                break;
+                            }
+                        }
                     }
+                    if usage_prompt == 0 && est_prompt_tokens > 0 {
+                        usage_prompt = est_prompt_tokens;
+                    }
+                    let req_status = if client_disconnected { "aborted" } else { "success" };
                     let latency_ms = transform.started.elapsed().as_millis() as i64;
+                    let cost = estimate_request_cost(
+                        &transform.provider,
+                        transform.model.split('/').nth(1).unwrap_or(&transform.model),
+                        usage_prompt,
+                        usage_completion,
+                    )
+                    .await;
                     let proxy_suffix = proxy_label
                         .as_deref()
                         .map(|n| format!(" · proxy={n}"))
                         .unwrap_or_default();
                     let vpn_suffix = if vpn_rotated_any { " · vpn-rotated" } else { "" };
                     crate::services::console_log::push(format!(
-                        "[INFO] [CHAT] {prov_upper} | {} | ✓ DONE {latency_ms}ms · {} · IN {usage_prompt} · OUT {usage_completion}{proxy_suffix}{vpn_suffix}",
+                        "[INFO] [CHAT] {prov_upper} | {} | ✓ {} {latency_ms}ms · {} · IN {usage_prompt} · OUT {usage_completion}{proxy_suffix}{vpn_suffix}",
                         transform.model.split('/').nth(1).unwrap_or(&transform.model),
+                        if client_disconnected { "ABORTED" } else { "DONE" },
                         transform.model
                     ));
                     let _ = crate::services::storage::observability::insert_request_detail(&json!({
@@ -3085,7 +3136,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         "provider": transform.provider,
                         "model": transform.model,
                         "connectionId": transform.connection_id,
-                        "status": "success",
+                        "status": req_status,
                         "endpoint": transform.endpoint,
                         "client": match transform.client { ClientFormat::OpenAi => "openai", ClientFormat::Claude => "claude", ClientFormat::Responses => "responses", ClientFormat::Gemini => "gemini" },
                         "promptTokens": usage_prompt,
@@ -3108,8 +3159,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         prompt_tokens: usage_prompt,
                         completion_tokens: usage_completion,
                         cached_tokens: state.cached_tokens,
-                        cost: 0.0,
-                        status: "success",
+                        cost,
+                        status: req_status,
                         request_id: &state.request_id,
                         latency_ms: Some(latency_ms),
                         ttft_ms: state.ttft_ms,
@@ -3119,6 +3170,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     .await;
                     if let Some(key_id) = &transform.api_key_id {
                         let _ = api_keys::add_usage(key_id, usage_prompt + usage_completion, 1).await;
+                        if cost > 0.0 {
+                            let _ = api_keys::add_cost(key_id, cost).await;
+                        }
                     }
                     Ok(())
                 });
@@ -3403,6 +3457,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 "[INFO] [CHAT] {prov_upper} | {} | ✓ DONE {latency_ms}ms · {model_name} · IN {prompt_tokens} · OUT {completion_tokens}{proxy_suffix}{vpn_suffix}",
                 target.model_id
             ));
+            let req_cost = estimate_request_cost(
+                &target.provider_alias,
+                &target.model_id,
+                prompt_tokens,
+                completion_tokens,
+            )
+            .await;
             let _ = usage::record(&usage::UsageEntry {
                 provider: &target.provider_alias,
                 model: &model_name,
@@ -3414,7 +3475,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 prompt_tokens,
                 completion_tokens,
                 cached_tokens,
-                cost: 0.0,
+                cost: req_cost,
                 status: "success",
                 request_id: &request_id,
                 latency_ms: Some(latency_ms),
@@ -3444,7 +3505,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             .await;
             if let Some(key_id) = &api_key_id {
                 let _ = api_keys::add_usage(key_id, prompt_tokens + completion_tokens, 1).await;
-                let _ = api_keys::add_cost(key_id, 0.0).await;
+                if req_cost > 0.0 {
+                    let _ = api_keys::add_cost(key_id, req_cost).await;
+                }
             }
 
             if let Some(conn) = upstream.connection.as_ref() {
@@ -4757,8 +4820,87 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
     }
 }
 
+fn parse_pricing_rate(value: Option<&Value>, per_1m: bool) -> f64 {
+    let raw = match value {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+        _ => 0.0,
+    };
+    if !raw.is_finite() || raw <= 0.0 {
+        return 0.0;
+    }
+    if per_1m { raw / 1_000_000.0 } else { raw }
+}
+
+fn rates_from_pricing_object(pricing: &serde_json::Map<String, Value>) -> Option<(f64, f64)> {
+    if pricing.contains_key("prompt") || pricing.contains_key("completion") {
+        let input = parse_pricing_rate(pricing.get("prompt"), false);
+        let output = parse_pricing_rate(pricing.get("completion"), false);
+        return Some((input, output));
+    }
+    if pricing.contains_key("inputPer1M") || pricing.contains_key("outputPer1M") {
+        let input = parse_pricing_rate(pricing.get("inputPer1M"), true);
+        let output = parse_pricing_rate(pricing.get("outputPer1M"), true);
+        return Some((input, output));
+    }
+    if pricing.contains_key("input") || pricing.contains_key("output") {
+        let raw_in = parse_pricing_rate(pricing.get("input"), false);
+        let raw_out = parse_pricing_rate(pricing.get("output"), false);
+        let is_per_1m = raw_in > 0.01 || raw_out > 0.01;
+        return Some(if is_per_1m {
+            (raw_in / 1_000_000.0, raw_out / 1_000_000.0)
+        } else {
+            (raw_in, raw_out)
+        });
+    }
+    None
+}
+
+async fn estimate_request_cost(
+    provider_alias: &str,
+    model_id: &str,
+    prompt_tokens: i64,
+    completion_tokens: i64,
+) -> f64 {
+    let full_key = format!("{provider_alias}/{model_id}");
+    if let Ok(stored) = settings::read().await
+        && let Some(overrides) = stored.get("customPricing").and_then(Value::as_object)
+        && let Some(pricing) = overrides
+            .get(&full_key)
+            .or_else(|| overrides.get(model_id))
+            .and_then(Value::as_object)
+        && let Some((in_rate, out_rate)) = rates_from_pricing_object(pricing)
+    {
+        return (prompt_tokens.max(0) as f64 * in_rate + completion_tokens.max(0) as f64 * out_rate).max(0.0);
+    }
+    if let Some(entry) = providers::find(provider_alias) {
+        let models = crate::services::gateway::model_catalog::models_or_seed(entry).await;
+        if let Some(pricing) = models
+            .iter()
+            .find(|m| m.get("id").and_then(Value::as_str) == Some(model_id))
+            .and_then(|m| m.get("pricing"))
+            .and_then(Value::as_object)
+            && let Some((in_rate, out_rate)) = rates_from_pricing_object(pricing)
+        {
+            return (prompt_tokens.max(0) as f64 * in_rate + completion_tokens.max(0) as f64 * out_rate).max(0.0);
+        }
+    }
+    0.0
+}
+
 pub fn shared_client() -> Arc<reqwest::Client> {
-    Arc::new(reqwest::Client::new())
+    static CLIENT: std::sync::OnceLock<Arc<reqwest::Client>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .timeout(std::time::Duration::from_secs(300))
+                .build()
+                .unwrap_or_default();
+            Arc::new(client)
+        })
+        .clone()
 }
 
 /// Generic JSON passthrough for OpenAI-compatible auxiliary endpoints (embeddings, image

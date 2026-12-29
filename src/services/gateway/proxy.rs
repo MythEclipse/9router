@@ -1118,6 +1118,23 @@ pub async fn validate_public_url(raw: &str) -> Result<url::Url, String> {
     resolve_and_validate_public_url(raw).await.map(|(url, _)| url)
 }
 
+/// Validate a provider endpoint URL: allows local loopback servers (Ollama, vLLM, LM Studio)
+/// in all environments while blocking link-local/metadata and private LAN addresses.
+pub async fn validate_provider_endpoint_url(raw: &str) -> Result<url::Url, String> {
+    let parsed = url::Url::parse(raw.trim()).map_err(|err| format!("Invalid URL: {err}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("URL must use http:// or https://".to_string());
+    }
+    if let Some(host) = parsed.host_str() {
+        let bare = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+        let is_loopback = bare == "localhost" || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        if is_loopback && parsed.port() != Some(0) {
+            return Ok(parsed);
+        }
+    }
+    validate_public_url(raw).await
+}
+
 /// Validate an IPv4 or IPv6 literal (with optional surrounding `[...]`).
 pub fn is_ip_address(value: &str) -> bool {
     let trimmed = value.trim();
