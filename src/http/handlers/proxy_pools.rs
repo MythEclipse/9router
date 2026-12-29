@@ -3,15 +3,58 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::services::gateway::{proxy, vpn_rotation};
+use crate::services::relay_deploy;
 use crate::services::storage::{now_iso, providers as provider_store, proxy_pools as store};
 
-fn redact_pool(mut pool: Value) -> Value {
+pub fn redact_pool(mut pool: Value) -> Value {
+    let relay_type = relay_deploy::pool_relay_type(&pool);
+    let has_deploy_token = pool
+        .get("relayDeployConfig")
+        .and_then(|c| c.get("token"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let can_redeploy = relay_deploy::can_redeploy(&pool);
+    let update_available = relay_deploy::is_relay_outdated(&pool);
+    let cfg_project = pool
+        .get("relayDeployConfig")
+        .and_then(|c| c.get("projectName"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let cfg_account = pool
+        .get("relayDeployConfig")
+        .and_then(|c| c.get("accountId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let cfg_transport = pool
+        .get("relayDeployConfig")
+        .and_then(|c| c.get("transport"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
     if let Some(map) = pool.as_object_mut() {
         map.remove("relaySecret");
+        map.remove("relayDeployConfig");
+        map.remove("deployToken");
         for field in ["proxyUrl", "url", "proxy"] {
             if let Some(raw) = map.get(field).and_then(Value::as_str).map(str::to_string) {
                 let redacted = proxy::redact_proxy_url(&raw);
                 map.insert(field.to_string(), json!(redacted));
+            }
+        }
+        if let Some(kind) = relay_type {
+            map.entry("type").or_insert_with(|| json!(kind));
+            map.insert("hasDeployToken".into(), json!(has_deploy_token));
+            map.insert("canRedeploy".into(), json!(can_redeploy));
+            map.insert("relayUpdateAvailable".into(), json!(update_available));
+            map.insert("relayLatestVersion".into(), json!(relay_deploy::RELAY_CODE_VERSION));
+            if let Some(p) = cfg_project {
+                map.entry("relayProjectName").or_insert_with(|| json!(p));
+            }
+            if let Some(a) = cfg_account {
+                map.entry("relayAccountId").or_insert_with(|| json!(a));
+            }
+            if let Some(t) = cfg_transport {
+                map.entry("relayTransport").or_insert_with(|| json!(t));
             }
         }
     }
@@ -68,7 +111,19 @@ pub async fn index(request: Request) -> laravel::Result<Json<Value>> {
 }
 
 pub async fn store(request: Request) -> laravel::Result<Response> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    if let Some(map) = body.as_object_mut() {
+        let missing_type = map
+            .get("type")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty());
+        if missing_type
+            && let Some(raw_url) = map.get("proxyUrl").and_then(Value::as_str)
+            && let Some(inferred) = proxy::infer_serverless_relay_type(raw_url)
+        {
+            map.insert("type".into(), json!(inferred));
+        }
+    }
     if let Some(id) = body.get("id").and_then(Value::as_str)
         && let Some(updated) = store::update(id, &body).await?
     {
@@ -86,11 +141,88 @@ pub async fn show(Params(id): Params<String>) -> laravel::Result<Response> {
 }
 
 pub async fn update(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
-    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
-    match store::update(&id, &body).await? {
-        Some(pool) => Ok(Response::new(Json(redact_pool(pool)))),
-        None => Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404)),
+    let mut body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let Some(existing) = store::get(&id).await? else {
+        return Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404));
+    };
+    let should_redeploy = body.get("redeploy").and_then(Value::as_bool) == Some(true);
+
+    if let Some(map) = body.as_object_mut() {
+        map.remove("relaySecret");
+        map.remove("relayDeployConfig");
+        map.remove("redeploy");
+
+        let deploy_token = map.remove("deployToken").and_then(|v| v.as_str().map(str::to_string));
+        let clear_token = map.remove("clearDeployToken").and_then(|v| v.as_bool()) == Some(true);
+        let project_name = map
+            .get("relayProjectName")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_string());
+        let account_id = map
+            .get("relayAccountId")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_string());
+        let transport = map
+            .get("relayTransport")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_string());
+
+        let has_cfg_change = deploy_token.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || clear_token
+            || project_name.is_some()
+            || account_id.is_some()
+            || transport.is_some();
+
+        if has_cfg_change {
+            let mut cfg = existing
+                .get("relayDeployConfig")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(kind) = relay_deploy::pool_relay_type(&existing) {
+                cfg.entry("provider").or_insert_with(|| json!(kind));
+            }
+            if clear_token {
+                cfg.remove("token");
+            } else if let Some(tok) = deploy_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                cfg.insert("token".into(), json!(tok));
+            }
+            if let Some(ref p) = project_name {
+                cfg.insert("projectName".into(), json!(p));
+            }
+            if let Some(ref a) = account_id {
+                cfg.insert("accountId".into(), json!(a));
+            }
+            if let Some(ref t) = transport {
+                cfg.insert("transport".into(), json!(t));
+            }
+            map.insert("relayDeployConfig".into(), Value::Object(cfg));
+        }
     }
+
+    let Some(updated) = store::update(&id, &body).await? else {
+        return Ok(Response::new(Json(json!({ "error": "Proxy pool not found" }))).with_status(404));
+    };
+
+    if should_redeploy {
+        return match relay_deploy::redeploy_pool(&id, None).await {
+            Ok(res) => {
+                let mut pool_json = redact_pool(res.proxy_pool);
+                if let Some(map) = pool_json.as_object_mut() {
+                    map.insert("redeployed".into(), json!(true));
+                    map.insert("deployUrl".into(), json!(res.deploy_url));
+                }
+                Ok(Response::new(Json(pool_json)))
+            }
+            Err(err) => Ok(Response::new(Json(json!({
+                "error": err.message,
+                "proxyPool": redact_pool(updated),
+            })))
+            .with_status(err.status)),
+        };
+    }
+
+    Ok(Response::new(Json(redact_pool(updated))))
 }
 
 pub async fn destroy(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
@@ -172,12 +304,10 @@ pub async fn netlify_deploy(request: Request) -> laravel::Result<Response> {
     let requested_name = body
         .get("projectName")
         .or_else(|| body.get("siteName"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let name = sanitize_netlify_name(requested_name);
-    match crate::services::netlify_relay::deploy(token, &name).await {
+        .and_then(Value::as_str);
+    match relay_deploy::deploy_netlify(token, requested_name, None, None, None).await {
         Ok(deployment) => Ok(Response::new(Json(json!({
-            "proxyPool": deployment.proxy_pool,
+            "proxyPool": redact_pool(deployment.proxy_pool),
             "deployUrl": deployment.deploy_url,
         })))
         .with_status(201)),
@@ -185,25 +315,70 @@ pub async fn netlify_deploy(request: Request) -> laravel::Result<Response> {
     }
 }
 
-fn sanitize_netlify_name(raw: &str) -> String {
-    let cleaned = raw
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '-' {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    let cleaned = cleaned.trim_matches('-').to_string();
-    if cleaned.is_empty() {
-        format!("relay-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
-    } else {
-        cleaned
+pub async fn vercel_deploy(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let token = body.get("vercelToken").and_then(Value::as_str).unwrap_or("").trim();
+    if token.is_empty() {
+        return Ok(Response::new(Json(json!({ "error": "Vercel API token is required" }))).with_status(400));
     }
+    let project_name = body.get("projectName").and_then(Value::as_str);
+    let transport = body.get("transport").and_then(Value::as_str);
+    match relay_deploy::deploy_vercel(token, project_name, transport, None, None).await {
+        Ok(deployment) => Ok(Response::new(Json(json!({
+            "proxyPool": redact_pool(deployment.proxy_pool),
+            "deployUrl": deployment.deploy_url,
+        })))
+        .with_status(201)),
+        Err(error) => Ok(Response::new(Json(json!({ "error": error.message }))).with_status(error.status)),
+    }
+}
+
+pub async fn cloudflare_deploy(request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let account_id = body.get("accountId").and_then(Value::as_str).unwrap_or("").trim();
+    if account_id.is_empty() {
+        return Ok(Response::new(Json(json!({ "error": "Cloudflare Account ID is required" }))).with_status(400));
+    }
+    let token = body.get("apiToken").and_then(Value::as_str).unwrap_or("").trim();
+    if token.is_empty() {
+        return Ok(Response::new(Json(json!({ "error": "API token is required" }))).with_status(400));
+    }
+    let project_name = body.get("projectName").and_then(Value::as_str);
+    match relay_deploy::deploy_cloudflare(account_id, token, project_name, None, None).await {
+        Ok(deployment) => Ok(Response::new(Json(json!({
+            "proxyPool": redact_pool(deployment.proxy_pool),
+            "deployUrl": deployment.deploy_url,
+        })))
+        .with_status(201)),
+        Err(error) => Ok(Response::new(Json(json!({ "error": error.message }))).with_status(error.status)),
+    }
+}
+
+/// `POST /api/proxy-pools/{id}/redeploy` — redeploy a serverless relay using saved credentials.
+pub async fn redeploy(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
+    let overrides = if body.as_object().is_some_and(|m| !m.is_empty()) {
+        Some(&body)
+    } else {
+        None
+    };
+    match relay_deploy::redeploy_pool(&id, overrides).await {
+        Ok(deployment) => Ok(Response::new(Json(json!({
+            "ok": true,
+            "proxyPool": redact_pool(deployment.proxy_pool),
+            "deployUrl": deployment.deploy_url,
+        })))),
+        Err(error) => Ok(Response::new(Json(json!({
+            "ok": false,
+            "error": error.message,
+        })))
+        .with_status(error.status)),
+    }
+}
+
+/// `POST /api/proxy-pools/redeploy-outdated` — redeploy all active outdated relays with saved keys.
+pub async fn redeploy_outdated() -> laravel::Result<Json<Value>> {
+    Ok(Json(relay_deploy::redeploy_outdated_pools().await))
 }
 
 /// `POST /api/proxy-pools/{id}/test` — test a stored proxy pool URL against an

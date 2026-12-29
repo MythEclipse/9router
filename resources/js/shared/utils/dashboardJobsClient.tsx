@@ -8,6 +8,8 @@
 export const DASHBOARD_JOB_KEYS = {
 	"health-check": "9r:job-health-check",
 	"deploy-relay": "9r:job-deploy-relay",
+	"redeploy-relay": "9r:job-redeploy-relay",
+	"redeploy-outdated": "9r:job-redeploy-outdated",
 }
 
 const TERMINAL = ["done", "error", "cancelled"]

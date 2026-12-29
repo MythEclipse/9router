@@ -22,6 +22,11 @@ pub fn configure() -> ApplicationBuilder {
                 .name("auto-backup")
                 .when(|host| host.is_server())
                 .immediately();
+            ticks
+                .every(5.minutes(), crate::services::relay_deploy::auto_redeploy_tick)
+                .name("relay-auto-redeploy")
+                .when(|host| host.is_server())
+                .immediately();
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();

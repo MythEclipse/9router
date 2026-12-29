@@ -35,11 +35,9 @@ fn is_expiring(connection: &Value) -> bool {
     expires <= chrono::Utc::now() + chrono::Duration::seconds(EXPIRY_LEAD_SECS)
 }
 
-fn build_client(proxy: Option<&str>) -> reqwest::Client {
-    match proxy.and_then(|url| reqwest::Proxy::all(url).ok()) {
-        Some(p) => reqwest::Client::builder().proxy(p).build().unwrap_or_default(),
-        None => reqwest::Client::new(),
-    }
+fn build_client(proxy: Option<&crate::services::gateway::proxy::ProxyResolution>) -> reqwest::Client {
+    crate::services::gateway::proxy::build_http_client_for_resolution(proxy, Some(std::time::Duration::from_secs(20)))
+        .unwrap_or_default()
 }
 
 fn provider_env(provider_id: &str, suffix: &str) -> Option<String> {
@@ -466,7 +464,7 @@ pub async fn refresh_if_needed(
     entry: Option<&Value>,
     connection: &Value,
     force: bool,
-    proxy: Option<&str>,
+    proxy: Option<&crate::services::gateway::proxy::ProxyResolution>,
 ) -> Option<Value> {
     if connection.get("authType").and_then(Value::as_str) != Some("oauth") {
         return None;

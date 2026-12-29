@@ -774,7 +774,13 @@ pub fn estimate_deepai_code_tokens(body: &Value) -> usize {
             if let Some(content) = m.get("content") {
                 total += estimate_deepai_content_tokens(content);
             }
-            for field in ["tool_calls", "function_call", "tool_use", "tool_result", "reasoning_details"] {
+            for field in [
+                "tool_calls",
+                "function_call",
+                "tool_use",
+                "tool_result",
+                "reasoning_details",
+            ] {
                 if let Some(val) = m.get(field) {
                     total += estimate_deepai_content_tokens(val);
                 }
@@ -878,7 +884,10 @@ pub fn prepare_deepai_code_body(body: &mut Value) {
                     obj.insert("role".into(), json!("system"));
                 }
                 if obj.get("role").and_then(Value::as_str) == Some("assistant")
-                    && obj.get("tool_calls").and_then(Value::as_array).is_some_and(|t| !t.is_empty())
+                    && obj
+                        .get("tool_calls")
+                        .and_then(Value::as_array)
+                        .is_some_and(|t| !t.is_empty())
                     && !obj.get("reasoning_content").is_some_and(Value::is_string)
                 {
                     obj.insert("reasoning_content".into(), json!(""));
@@ -891,10 +900,7 @@ pub fn prepare_deepai_code_body(body: &mut Value) {
             .and_then(Value::as_str)
             .unwrap_or("");
         if first_role != "system" {
-            messages.insert(
-                0,
-                json!({ "role": "system", "content": DEEPAI_CODE_SYSTEM_FILLER }),
-            );
+            messages.insert(0, json!({ "role": "system", "content": DEEPAI_CODE_SYSTEM_FILLER }));
         }
         return;
     }
@@ -1002,14 +1008,8 @@ async fn build_upstream_for_connection(
     .await;
     let mut connection = initial_connection;
     if let Some(current) = &connection
-        && let Some(refreshed) = oauth_refresh::refresh_if_needed(
-            &provider_id,
-            entry,
-            current,
-            false,
-            proxy.as_ref().map(|p| p.url.as_str()),
-        )
-        .await
+        && let Some(refreshed) =
+            oauth_refresh::refresh_if_needed(&provider_id, entry, current, false, proxy.as_ref()).await
     {
         connection = Some(refreshed);
     }
@@ -2012,7 +2012,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     super::proxy::redact_proxy_url(&p.url),
                 ));
             }
-            let mut client_http = match super::proxy::build_http_client(upstream.proxy_url(), None) {
+            let mut client_http = match super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None) {
                 Ok(c) => c,
                 Err(err) => {
                     crate::services::console_log::push(format!(
@@ -2077,20 +2077,34 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     let mut url_response: Option<UpstreamResponse> = None;
                     let mut fallback_next_url = false;
                     while attempt <= max_retries {
+                        let mut attempt_headers = req_headers.clone();
+                        let (effective_url, bun_proxy_url) = match upstream.proxy.as_ref() {
+                            Some(p) if p.is_serverless_relay() => {
+                                match p.rewrite_request_for_relay(url_candidate, &mut attempt_headers) {
+                                    Ok(relay_url) => (relay_url, None),
+                                    Err(err) => {
+                                        last_transport_error = Some(err.clone());
+                                        last_error = Some(err);
+                                        break;
+                                    }
+                                }
+                            }
+                            _ => (url_candidate.to_string(), upstream.proxy_url()),
+                        };
                         let send_res = if upstream.use_bun_transport {
                             opencode::send_via_bun(
-                                url_candidate,
-                                &req_headers,
+                                &effective_url,
+                                &attempt_headers,
                                 &upstream_body,
-                                upstream.proxy_url(),
+                                bun_proxy_url,
                                 None,
                             )
                             .await
                             .map(|r| UpstreamResponse::Bun(Box::new(r)))
                         } else {
                             client_http
-                                .post(url_candidate)
-                                .headers(req_headers.clone())
+                                .post(&effective_url)
+                                .headers(attempt_headers)
                                 .json(&upstream_body)
                                 .send()
                                 .await
@@ -2108,7 +2122,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         target.provider_entry,
                                         &current_conn,
                                         true,
-                                        upstream.proxy_url(),
+                                        upstream.proxy.as_ref(),
                                     )
                                     .await
                                     && let Some(rebuilt) = build_upstream_for_connection(
@@ -2232,7 +2246,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     "[WARN] [FALLBACK] {prov_upper} | {} | ⇄ ACC:{conn_label} LIMIT (0) → VPN EXIT ROTATED{detail}, pool kept",
                                     target.model_id
                                 ));
-                                if let Ok(fresh) = super::proxy::build_http_client(upstream.proxy_url(), None) {
+                                if let Ok(fresh) =
+                                    super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
+                                {
                                     client_http = fresh;
                                 }
                                 continue 'vpn_retry;
@@ -2358,7 +2374,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     );
                                     upstream.opencode_session = Some(fresh_ses);
                                 }
-                                if let Ok(fresh) = super::proxy::build_http_client(upstream.proxy_url(), None) {
+                                if let Ok(fresh) =
+                                    super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None)
+                                {
                                     client_http = fresh;
                                 }
                                 continue 'vpn_retry;
@@ -2592,8 +2610,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                             peek_error = Some(err);
                                             break;
                                         }
-                                        let (u, r, nr) =
-                                            line_has_usable_content(UpstreamFormat::OpenAi, &openai_chunk);
+                                        let (u, r, nr) = line_has_usable_content(UpstreamFormat::OpenAi, &openai_chunk);
                                         if u {
                                             saw_usable_content = true;
                                         }
@@ -3001,14 +3018,15 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             continue;
                         };
                         if json_val.get("error").is_some() {
-                            let err_text = detect_stream_error_payload(&json_val)
-                                .map(|(_, m)| m)
-                                .unwrap_or_else(|| {
-                                    format!(
-                                        "Upstream returned error payload for {}/{}",
-                                        target.provider_alias, target.model_id
-                                    )
-                                });
+                            let err_text =
+                                detect_stream_error_payload(&json_val)
+                                    .map(|(_, m)| m)
+                                    .unwrap_or_else(|| {
+                                        format!(
+                                            "Upstream returned error payload for {}/{}",
+                                            target.provider_alias, target.model_id
+                                        )
+                                    });
                             if is_context_overflow_error(&err_text) {
                                 if first_window_rejection.is_none() {
                                     first_window_rejection = Some(FailedAttempt {
@@ -3384,10 +3402,7 @@ fn detect_stream_error_payload(payload: &Value) -> Option<(u16, String)> {
         .get("status")
         .or_else(|| err_val.get("status_code"))
         .or_else(|| err_val.get("code"))
-        .and_then(|v| {
-            v.as_u64()
-                .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
-        })
+        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())))
         .filter(|&c| (400..=599).contains(&c))
         .map(|c| c as u16);
 
@@ -3466,70 +3481,55 @@ fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bo
                 }
             }
         }
-        UpstreamFormat::Claude => {
-            match payload.get("type").and_then(Value::as_str) {
-                Some("content_block_delta") => {
-                    if let Some(delta) = payload.get("delta") {
-                        match delta.get("type").and_then(Value::as_str) {
-                            Some("text_delta") => {
-                                if delta
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|s| !s.is_empty())
-                                {
-                                    usable = true;
-                                }
+        UpstreamFormat::Claude => match payload.get("type").and_then(Value::as_str) {
+            Some("content_block_delta") => {
+                if let Some(delta) = payload.get("delta") {
+                    match delta.get("type").and_then(Value::as_str) {
+                        Some("text_delta") => {
+                            if delta.get("text").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+                                usable = true;
                             }
-                            Some("input_json_delta") => {
-                                if delta
-                                    .get("partial_json")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|s| !s.is_empty())
-                                {
-                                    usable = true;
-                                }
-                            }
-                            Some("thinking_delta") => {
-                                if delta
-                                    .get("thinking")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|s| !s.is_empty())
-                                {
-                                    reasoning_only = true;
-                                }
-                            }
-                            _ => {}
                         }
-                    }
-                }
-                Some("content_block_start") => {
-                    if let Some(cb) = payload.get("content_block") {
-                        match cb.get("type").and_then(Value::as_str) {
-                            Some("tool_use") => usable = true,
-                            Some("text")
-                                if cb
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|s| !s.is_empty()) =>
+                        Some("input_json_delta") => {
+                            if delta
+                                .get("partial_json")
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.is_empty())
                             {
                                 usable = true;
                             }
-                            _ => {}
                         }
+                        Some("thinking_delta") => {
+                            if delta
+                                .get("thinking")
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.is_empty())
+                            {
+                                reasoning_only = true;
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                Some("message_delta") => {
-                    if payload
-                        .pointer("/delta/stop_reason")
-                        .and_then(Value::as_str)
-                        == Some("refusal")
-                    {
-                        no_retry_finish = true;
-                    }
-                }
-                _ => {}
             }
-        }
+            Some("content_block_start") => {
+                if let Some(cb) = payload.get("content_block") {
+                    match cb.get("type").and_then(Value::as_str) {
+                        Some("tool_use") => usable = true,
+                        Some("text") if cb.get("text").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) => {
+                            usable = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("message_delta") => {
+                if payload.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("refusal") {
+                    no_retry_finish = true;
+                }
+            }
+            _ => {}
+        },
         UpstreamFormat::Gemini | UpstreamFormat::Vertex | UpstreamFormat::Antigravity => {
             let inner = if upstream_fmt == UpstreamFormat::Antigravity {
                 payload.get("response").unwrap_or(payload)
@@ -3551,10 +3551,7 @@ fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bo
                 }
                 if let Some(parts) = cand.pointer("/content/parts").and_then(Value::as_array) {
                     for part in parts {
-                        if part
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| !s.is_empty())
+                        if part.get("text").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
                             || part.get("functionCall").is_some_and(Value::is_object)
                         {
                             usable = true;
@@ -4615,13 +4612,24 @@ async fn passthrough_inner(request: Request, suffix: &str, track_video: bool) ->
         if let Some(map) = forward.as_object_mut() {
             map.insert("model".into(), json!(target.upstream_model));
         }
-        let proxy_client = match super::proxy::build_http_client(upstream.proxy_url(), None) {
+        let proxy_client = match super::proxy::build_http_client_for_resolution(upstream.proxy.as_ref(), None) {
             Ok(c) if upstream.proxy.is_some() => c,
             _ => (*shared_client()).clone(),
         };
+        let mut passthrough_headers = upstream.headers;
+        let passthrough_url = match upstream.proxy.as_ref() {
+            Some(p) if p.is_serverless_relay() => match p.rewrite_request_for_relay(&url, &mut passthrough_headers) {
+                Ok(u) => u,
+                Err(err) => {
+                    last_error = Some(err);
+                    continue;
+                }
+            },
+            _ => url,
+        };
         match proxy_client
-            .post(&url)
-            .headers(upstream.headers)
+            .post(&passthrough_url)
+            .headers(passthrough_headers)
             .json(&forward)
             .send()
             .await
@@ -4869,14 +4877,16 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
         &downstream,
     );
 
-    let client_http =
-        match super::proxy::build_http_client(upstream.proxy_url(), Some(std::time::Duration::from_secs(20))) {
-            Ok(c) => c,
-            Err(err) => {
-                persist_probe_status(connection_id, false, Some(&err)).await;
-                return make_err(0, "proxy_error", err, started.elapsed().as_millis() as u64);
-            }
-        };
+    let client_http = match super::proxy::build_http_client_for_resolution(
+        upstream.proxy.as_ref(),
+        Some(std::time::Duration::from_secs(20)),
+    ) {
+        Ok(c) => c,
+        Err(err) => {
+            persist_probe_status(connection_id, false, Some(&err)).await;
+            return make_err(0, "proxy_error", err, started.elapsed().as_millis() as u64);
+        }
+    };
 
     let mut refreshed_once = false;
     let mut current_url = upstream.url.clone();
@@ -4889,13 +4899,24 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
             req_headers = kiro::build_kiro_headers(conn, &secret, &current_url);
         }
 
+        let (effective_url, bun_proxy_url) = match upstream.proxy.as_ref() {
+            Some(p) if p.is_serverless_relay() => match p.rewrite_request_for_relay(&current_url, &mut req_headers) {
+                Ok(relay_url) => (relay_url, None),
+                Err(err) => {
+                    persist_probe_status(connection_id, false, Some(&err)).await;
+                    return make_err(0, "proxy_error", err, started.elapsed().as_millis() as u64);
+                }
+            },
+            _ => (current_url.clone(), upstream.proxy_url()),
+        };
+
         let send_res = if upstream.use_bun_transport {
-            opencode::send_via_bun(&current_url, &req_headers, &upstream_body, upstream.proxy_url(), None)
+            opencode::send_via_bun(&effective_url, &req_headers, &upstream_body, bun_proxy_url, None)
                 .await
                 .map(|r| UpstreamResponse::Bun(Box::new(r)))
         } else {
             client_http
-                .post(&current_url)
+                .post(&effective_url)
                 .headers(req_headers)
                 .json(&upstream_body)
                 .send()
@@ -4916,7 +4937,7 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
                         target.provider_entry,
                         &current_conn,
                         true,
-                        upstream.proxy_url(),
+                        upstream.proxy.as_ref(),
                     )
                     .await
                     && let Some(rebuilt) =

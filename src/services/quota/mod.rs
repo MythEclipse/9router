@@ -140,14 +140,9 @@ pub fn is_usage_eligible(provider: &str, auth_type: &str, node: Option<&Value>) 
     supports_usage && (auth_type == "oauth" || supports_apikey)
 }
 
-pub fn build_client(proxy: Option<&str>) -> reqwest::Client {
-    let builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(25));
-    match proxy.and_then(|url| reqwest::Proxy::all(url).ok()) {
-        Some(p) => builder.proxy(p).build().unwrap_or_default(),
-        None => builder.build().unwrap_or_default(),
-    }
+pub fn build_client(proxy: Option<&crate::services::gateway::proxy::ProxyResolution>) -> reqwest::Client {
+    crate::services::gateway::proxy::build_http_client_for_resolution(proxy, Some(Duration::from_secs(25)))
+        .unwrap_or_default()
 }
 
 async fn dispatch_fetch(
@@ -238,18 +233,17 @@ pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel
             })
         })
         .or_else(|| entry.and_then(registry::base_url));
-    let proxy: Option<String> =
+    let proxy =
         crate::services::gateway::proxy::resolve_proxy_for_request(&provider, Some(&connection), target_hint, &[])
-            .await
-            .map(|r| r.url);
+            .await;
     if auth_type == "oauth"
         && let Some(refreshed) =
-            oauth_refresh::refresh_if_needed(&provider, entry, &connection, false, proxy.as_deref()).await
+            oauth_refresh::refresh_if_needed(&provider, entry, &connection, false, proxy.as_ref()).await
     {
         connection = refreshed;
     }
 
-    let client = build_client(proxy.as_deref());
+    let client = build_client(proxy.as_ref());
     let (mut status, mut payload) = match dispatch_fetch(&provider, &connection, node.as_ref(), &client).await {
         Ok(res) => res,
         Err(err) => {
@@ -265,7 +259,7 @@ pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel
             .and_then(Value::as_str)
             .is_some_and(|s| !s.is_empty())
         && let Some(refreshed) =
-            oauth_refresh::refresh_if_needed(&provider, entry, &connection, true, proxy.as_deref()).await
+            oauth_refresh::refresh_if_needed(&provider, entry, &connection, true, proxy.as_ref()).await
         && let Ok(retry_res) = dispatch_fetch(&provider, &refreshed, node.as_ref(), &client).await
     {
         status = retry_res.0;

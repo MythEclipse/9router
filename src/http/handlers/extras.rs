@@ -450,24 +450,315 @@ pub async fn media_providers_update(request: Request) -> laravel::Result<Json<Va
     Ok(Json(json!({ "settings": value })))
 }
 
-/// `GET /api/dashboard-jobs` — recorded dashboard jobs.
-pub async fn dashboard_jobs_index() -> laravel::Result<Json<Value>> {
-    let jobs = kv::list("dashboard_jobs").await?;
-    Ok(Json(json!({ "jobs": jobs })))
+#[laravel::query]
+pub struct DashboardJobQuery {
+    id: Option<String>,
 }
 
-/// `POST /api/dashboard-jobs` — record a dashboard job.
+/// `GET /api/dashboard-jobs` — list dashboard jobs, or fetch one by `?id=`.
+pub async fn dashboard_jobs_index(Query(query): Query<DashboardJobQuery>) -> laravel::Result<Response> {
+    if let Some(id) = query.id.filter(|s| !s.trim().is_empty()) {
+        return match kv::get("dashboard_jobs", &id).await? {
+            Some(job) => Ok(Response::new(Json(json!({ "job": job })))),
+            None => Ok(Response::new(Json(json!({ "error": "Job not found" }))).with_status(404)),
+        };
+    }
+    let mut jobs = kv::list("dashboard_jobs").await?;
+    jobs.sort_by(|left, right| {
+        right
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .cmp(&left.get("createdAt").and_then(Value::as_str))
+    });
+    jobs.truncate(20);
+    Ok(Response::new(Json(json!({ "jobs": jobs, "pollMs": 1000 }))))
+}
+
+/// `POST /api/dashboard-jobs` — start a background dashboard job (secrets in `payload` are never persisted).
 pub async fn dashboard_jobs_store(request: Request) -> laravel::Result<Response> {
     let body: Value = request.parse::<Value>().unwrap_or_else(|_| json!({}));
     let id = format!("job-{}", uuid::Uuid::new_v4().simple());
-    let mut record = body.clone();
+    let kind = body
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let title = body
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| kind.clone());
+    let payload = body.get("payload").cloned().unwrap_or_else(|| json!({}));
+    let created_at = now_iso();
+
+    let mut record = if kind.is_empty() {
+        body.clone()
+    } else {
+        json!({
+            "kind": kind,
+            "title": title,
+            "progress": 0,
+            "message": "Starting",
+            "result": Value::Null,
+            "error": Value::Null,
+            "cancelRequested": false,
+            "pollMs": 1000,
+        })
+    };
     if let Some(map) = record.as_object_mut() {
+        map.remove("payload");
         map.insert("id".into(), json!(id));
+        map.insert("jobId".into(), json!(id));
         map.entry("status").or_insert_with(|| json!("queued"));
-        map.entry("createdAt").or_insert_with(|| json!(now_iso()));
+        map.entry("createdAt").or_insert_with(|| json!(created_at));
+        map.entry("updatedAt").or_insert_with(|| json!(created_at));
     }
     kv::put("dashboard_jobs", &id, &record).await?;
+
+    if matches!(
+        kind.as_str(),
+        "deploy-relay" | "redeploy-relay" | "redeploy-outdated" | "health-check"
+    ) {
+        let job_id = id.clone();
+        let kind_bg = kind.clone();
+        let _ = laravel::task::background(async move {
+            run_dashboard_job(job_id, kind_bg, payload).await;
+            Ok(())
+        });
+    }
+
     Ok(Response::new(Json(record)).with_status(201))
+}
+
+async fn update_dashboard_job(id: &str, patch: Value) -> Option<Value> {
+    let mut current = kv::get("dashboard_jobs", id).await.ok().flatten()?;
+    if let (Some(target), Some(source)) = (current.as_object_mut(), patch.as_object()) {
+        for (k, v) in source {
+            target.insert(k.clone(), v.clone());
+        }
+        target.insert("updatedAt".into(), json!(now_iso()));
+    }
+    let _ = kv::put("dashboard_jobs", id, &current).await;
+    Some(current)
+}
+
+async fn run_dashboard_job(id: String, kind: String, payload: Value) {
+    update_dashboard_job(
+        &id,
+        json!({ "status": "running", "progress": 10, "message": "Running" }),
+    )
+    .await;
+
+    match kind.as_str() {
+        "deploy-relay" => {
+            let provider = payload.get("provider").and_then(Value::as_str).unwrap_or("").trim();
+            let form = payload.get("form").cloned().unwrap_or_else(|| json!({}));
+            let res = match provider {
+                "vercel" => {
+                    let token = form.get("vercelToken").and_then(Value::as_str).unwrap_or("");
+                    let name = form.get("projectName").and_then(Value::as_str);
+                    let transport = form.get("transport").and_then(Value::as_str);
+                    crate::services::relay_deploy::deploy_vercel(token, name, transport, None, None).await
+                }
+                "cloudflare" => {
+                    let account_id = form.get("accountId").and_then(Value::as_str).unwrap_or("");
+                    let token = form.get("apiToken").and_then(Value::as_str).unwrap_or("");
+                    let name = form.get("projectName").and_then(Value::as_str);
+                    crate::services::relay_deploy::deploy_cloudflare(account_id, token, name, None, None).await
+                }
+                "netlify" => {
+                    let token = form.get("netlifyToken").and_then(Value::as_str).unwrap_or("");
+                    let name = form
+                        .get("projectName")
+                        .or_else(|| form.get("siteName"))
+                        .and_then(Value::as_str);
+                    crate::services::relay_deploy::deploy_netlify(token, name, None, None, None).await
+                }
+                _ => Err(crate::services::relay_deploy::DeployError::new(
+                    400,
+                    "Unknown relay provider",
+                )),
+            };
+            match res {
+                Ok(deployed) => {
+                    let redacted = crate::http::handlers::proxy_pools::redact_pool(deployed.proxy_pool);
+                    update_dashboard_job(
+                        &id,
+                        json!({
+                            "status": "done",
+                            "progress": 100,
+                            "message": format!("Deployed: {}", deployed.deploy_url),
+                            "result": { "deployUrl": deployed.deploy_url, "proxyPool": redacted },
+                        }),
+                    )
+                    .await;
+                }
+                Err(err) => {
+                    update_dashboard_job(
+                        &id,
+                        json!({
+                            "status": "error",
+                            "progress": 100,
+                            "message": err.message,
+                            "error": err.message,
+                        }),
+                    )
+                    .await;
+                }
+            }
+        }
+        "redeploy-relay" => {
+            let pool_id = payload.get("poolId").and_then(Value::as_str).unwrap_or("").trim();
+            let overrides = payload.get("overrides");
+            match crate::services::relay_deploy::redeploy_pool(pool_id, overrides).await {
+                Ok(deployed) => {
+                    let redacted = crate::http::handlers::proxy_pools::redact_pool(deployed.proxy_pool);
+                    update_dashboard_job(
+                        &id,
+                        json!({
+                            "status": "done",
+                            "progress": 100,
+                            "message": format!("Redeployed: {}", deployed.deploy_url),
+                            "result": { "deployUrl": deployed.deploy_url, "proxyPool": redacted },
+                        }),
+                    )
+                    .await;
+                }
+                Err(err) => {
+                    update_dashboard_job(
+                        &id,
+                        json!({
+                            "status": "error",
+                            "progress": 100,
+                            "message": err.message,
+                            "error": err.message,
+                        }),
+                    )
+                    .await;
+                }
+            }
+        }
+        "redeploy-outdated" => {
+            let summary = crate::services::relay_deploy::redeploy_outdated_pools().await;
+            let attempted = summary.get("attempted").and_then(Value::as_u64).unwrap_or(0);
+            let succeeded = summary.get("succeeded").and_then(Value::as_u64).unwrap_or(0);
+            let failed = summary.get("failed").and_then(Value::as_u64).unwrap_or(0);
+            let msg = if attempted == 0 {
+                "All relays are up to date".to_string()
+            } else {
+                format!("Redeployed {succeeded}/{attempted} relays ({failed} failed)")
+            };
+            update_dashboard_job(
+                &id,
+                json!({
+                    "status": "done",
+                    "progress": 100,
+                    "message": msg,
+                    "result": summary,
+                }),
+            )
+            .await;
+        }
+        "health-check" => {
+            let pool_ids: Vec<String> = payload
+                .get("poolIds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            let total = pool_ids.len();
+            if total == 0 {
+                update_dashboard_job(
+                    &id,
+                    json!({
+                        "status": "done",
+                        "progress": 100,
+                        "message": "Nothing to test",
+                        "result": { "alive": 0, "dead": 0, "deadIds": [], "total": 0 },
+                    }),
+                )
+                .await;
+                return;
+            }
+            let target = std::env::var("PROXY_TEST_URL")
+                .ok()
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                .unwrap_or_else(|| "https://google.com/".to_string());
+            let mut alive = 0usize;
+            let mut dead_ids = Vec::new();
+            let mut done = 0usize;
+            for pid in pool_ids {
+                if let Some(current) = kv::get("dashboard_jobs", &id).await.ok().flatten()
+                    && (current.get("cancelRequested").and_then(Value::as_bool) == Some(true)
+                        || current.get("status").and_then(Value::as_str) == Some("cancelled"))
+                {
+                    update_dashboard_job(
+                        &id,
+                        json!({
+                            "status": "cancelled",
+                            "message": format!("Stopped after {done}/{total}"),
+                            "result": { "alive": alive, "dead": dead_ids.len(), "deadIds": dead_ids, "total": total },
+                        }),
+                    )
+                    .await;
+                    return;
+                }
+                let ok = if let Ok(Some(pool)) = crate::services::storage::proxy_pools::get(&pid).await
+                    && let Some(url) = crate::services::gateway::proxy::pool_proxy_url(&pool)
+                {
+                    let outcome =
+                        crate::services::gateway::proxy::probe_relay_pool(&pool, &url, &target, None, None).await;
+                    let patch = json!({
+                        "testStatus": if outcome.ok { "active" } else { "error" },
+                        "lastTestedAt": now_iso(),
+                        "lastError": if outcome.ok { Value::Null } else { json!(outcome.error.clone().unwrap_or_else(|| "Proxy test failed".to_string())) },
+                        "egressIp": outcome.egress_ip,
+                        "egressChanged": outcome.egress_changed,
+                        "lastLatencyMs": outcome.elapsed_ms,
+                        "latencyMs": outcome.elapsed_ms,
+                        "isActive": outcome.ok,
+                    });
+                    if outcome.ok {
+                        crate::services::gateway::proxy::record_proxy_latency(&pid, outcome.elapsed_ms);
+                    }
+                    let _ = crate::services::storage::proxy_pools::update(&pid, &patch).await;
+                    outcome.ok
+                } else {
+                    false
+                };
+                if ok {
+                    alive += 1;
+                } else {
+                    dead_ids.push(pid);
+                }
+                done += 1;
+                let progress = (done * 100 / total) as u64;
+                update_dashboard_job(
+                    &id,
+                    json!({
+                        "progress": progress,
+                        "message": format!("{done}/{total} proxies tested"),
+                    }),
+                )
+                .await;
+            }
+            update_dashboard_job(
+                &id,
+                json!({
+                    "status": "done",
+                    "progress": 100,
+                    "message": format!("Alive: {alive}, Dead: {}", dead_ids.len()),
+                    "result": { "alive": alive, "dead": dead_ids.len(), "deadIds": dead_ids, "total": total },
+                }),
+            )
+            .await;
+        }
+        _ => {}
+    }
 }
 
 #[laravel::query]
@@ -475,7 +766,7 @@ pub struct DashboardJobDeleteQuery {
     id: Option<String>,
 }
 
-/// `DELETE /api/dashboard-jobs` — delete a dashboard job by `?id=` or JSON `{ id }`.
+/// `DELETE /api/dashboard-jobs` — cancel a running job or delete a finished job by `?id=` or JSON `{ id }`.
 pub async fn dashboard_jobs_destroy(
     Query(query): Query<DashboardJobDeleteQuery>,
     request: Request,
@@ -486,7 +777,24 @@ pub async fn dashboard_jobs_destroy(
         .or_else(|| body.get("id").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
     if !id.is_empty() {
-        let _ = kv::delete("dashboard_jobs", &id).await;
+        if let Some(current) = kv::get("dashboard_jobs", &id).await?
+            && matches!(
+                current.get("status").and_then(Value::as_str),
+                Some("queued" | "running")
+            )
+        {
+            update_dashboard_job(
+                &id,
+                json!({
+                    "status": "cancelled",
+                    "cancelRequested": true,
+                    "message": "Cancelled",
+                }),
+            )
+            .await;
+        } else {
+            let _ = kv::delete("dashboard_jobs", &id).await;
+        }
     }
     Ok(Json(json!({ "ok": true })))
 }

@@ -148,11 +148,17 @@ pub fn routes(route: &mut Router) {
                 route.post("/proxy-pools/import-jobs", proxy_import_jobs::store);
                 route.delete("/proxy-pools/import-jobs", proxy_import_jobs::destroy);
                 route.post("/proxy-pools/netlify-deploy", proxy_pools::netlify_deploy);
+                route.post("/proxy-pools/vercel-deploy", proxy_pools::vercel_deploy);
+                route.post("/proxy-pools/cloudflare-deploy", proxy_pools::cloudflare_deploy);
+                route.post("/proxy-pools/redeploy-outdated", proxy_pools::redeploy_outdated);
                 route.get("/proxy-pools/{id}", proxy_pools::show);
                 route.patch("/proxy-pools/{id}", proxy_pools::update);
                 route.put("/proxy-pools/{id}", proxy_pools::update);
                 route.delete("/proxy-pools/{id}", proxy_pools::destroy);
                 route.post("/proxy-pools/{id}/test", proxy_pools::test);
+                route
+                    .post("/proxy-pools/{id}/redeploy", proxy_pools::redeploy)
+                    .middleware(laravel::http::middleware::Timeout::after(2.minutes()));
                 route
                     .post("/proxy-pools/{id}/rotate", proxy_pools::rotate)
                     .middleware(laravel::http::middleware::Timeout::after(2.minutes()));

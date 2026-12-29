@@ -113,6 +113,12 @@ export interface ProxyPoolFormData {
 	vpnRotateUrl: string
 	isActive: boolean
 	strictProxy: boolean
+	type: string
+	deployToken: string
+	relayProjectName: string
+	relayAccountId: string
+	relayTransport: "wreq" | "https"
+	redeployOnSave: boolean
 }
 
 /**
@@ -129,6 +135,10 @@ export function normalizeFormData(
 		vpnRotateUrl?: string
 		isActive?: boolean
 		strictProxy?: boolean
+		type?: string
+		relayProjectName?: string
+		relayAccountId?: string
+		relayTransport?: string
 	} = {},
 ): ProxyPoolFormData {
 	return {
@@ -138,5 +148,11 @@ export function normalizeFormData(
 		vpnRotateUrl: data.vpnRotateUrl || "",
 		isActive: data.isActive !== false,
 		strictProxy: data.strictProxy === true,
+		type: data.type || "",
+		deployToken: "",
+		relayProjectName: data.relayProjectName || "",
+		relayAccountId: data.relayAccountId || "",
+		relayTransport: data.relayTransport === "https" ? "https" : "wreq",
+		redeployOnSave: false,
 	}
 }

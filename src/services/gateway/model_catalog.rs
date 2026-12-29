@@ -95,9 +95,7 @@ fn is_within_stale(entry: &CachedCatalog) -> bool {
 }
 
 fn is_in_error_backoff(entry: &CachedCatalog) -> bool {
-    entry
-        .error_at
-        .is_some_and(|at| now_secs() - at < error_backoff_secs())
+    entry.error_at.is_some_and(|at| now_secs() - at < error_backoff_secs())
 }
 
 async fn read_cache(key: &str) -> Option<CachedCatalog> {
@@ -257,16 +255,8 @@ pub fn derive_models_url(entry: Option<&Value>, connection: Option<&Value>) -> O
     None
 }
 
-fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(15));
-    if let Some(p_url) = proxy_url
-        && let Ok(p) = reqwest::Proxy::all(p_url)
-    {
-        builder = builder.proxy(p);
-    }
-    builder.build().unwrap_or_default()
+fn build_http_client(proxy: Option<&proxy::ProxyResolution>) -> reqwest::Client {
+    proxy::build_http_client_for_resolution(proxy, Some(Duration::from_secs(15))).unwrap_or_default()
 }
 
 fn build_headers(entry: Option<&Value>, connection: Option<&Value>, needs_auth: bool) -> HeaderMap {
@@ -441,13 +431,11 @@ async fn fetch_and_cache(
     url: &str,
     kind: &str,
     headers: HeaderMap,
-    proxy_url: Option<&str>,
+    proxy: Option<&proxy::ProxyResolution>,
     force: bool,
 ) -> CatalogResult {
     // Fast path without taking single-flight lock.
-    if !force
-        && let Some(cached) = read_cache(cache_key).await
-    {
+    if !force && let Some(cached) = read_cache(cache_key).await {
         if is_fresh(&cached) {
             return CatalogResult {
                 models: cached.models,
@@ -475,9 +463,7 @@ async fn fetch_and_cache(
 
     // Re-check after acquiring lock in case another caller just refreshed it.
     let existing = read_cache(cache_key).await;
-    if !force
-        && let Some(cached) = existing.as_ref()
-    {
+    if !force && let Some(cached) = existing.as_ref() {
         if is_fresh(cached) {
             return CatalogResult {
                 models: cached.models.clone(),
@@ -504,21 +490,25 @@ async fn fetch_and_cache(
         }
     }
 
-    let client = build_http_client(proxy_url);
+    let client = build_http_client(proxy);
+    let mut req_headers = headers;
+    let effective_url = match proxy {
+        Some(p) if p.is_serverless_relay() => p
+            .rewrite_request_for_relay(url, &mut req_headers)
+            .unwrap_or_else(|_| url.to_string()),
+        _ => url.to_string(),
+    };
     let fetch_res = async {
         let resp = client
-            .get(url)
-            .headers(headers)
+            .get(&effective_url)
+            .headers(req_headers)
             .send()
             .await
             .map_err(|e| format!("Models request failed: {e}"))?;
         if !resp.status().is_success() {
             return Err(format!("Models endpoint returned HTTP {}", resp.status().as_u16()));
         }
-        let payload: Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("Invalid models JSON: {e}"))?;
+        let payload: Value = resp.json().await.map_err(|e| format!("Invalid models JSON: {e}"))?;
         let models = parse_models_payload(&payload, kind);
         if models.is_empty() {
             return Err("Models endpoint returned an empty list".to_string());
@@ -630,11 +620,9 @@ pub async fn get_models_for_connection(connection: &Value, force: bool) -> Catal
         format!("provider:{canonical_id}")
     };
 
-    let proxy_url = proxy::resolve_proxy_for_request(canonical_id, Some(connection), Some(&url), &[])
-        .await
-        .map(|r| r.url);
+    let proxy = proxy::resolve_proxy_for_request(canonical_id, Some(connection), Some(&url), &[]).await;
     let headers = build_headers(entry, Some(connection), needs_auth);
-    let mut res = fetch_and_cache(&cache_key, &url, &kind, headers, proxy_url.as_deref(), force).await;
+    let mut res = fetch_and_cache(&cache_key, &url, &kind, headers, proxy.as_ref(), force).await;
 
     // Also mirror successful connection-level fetch under the shared provider key when empty/stale.
     if res.source == "live" && !res.models.is_empty() && needs_auth {

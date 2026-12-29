@@ -239,18 +239,12 @@ async fn resolve_connections(target: &MediaTarget, pinned_id: Option<&str>, conf
             &[],
         )
         .await;
-        let proxy_url = p.map(|r| r.url);
-        if let Some(refreshed) = oauth_refresh::refresh_if_needed(
-            &target.provider_id,
-            target.provider_entry,
-            &conn,
-            false,
-            proxy_url.as_deref(),
-        )
-        .await
+        if let Some(refreshed) =
+            oauth_refresh::refresh_if_needed(&target.provider_id, target.provider_entry, &conn, false, p.as_ref()).await
         {
             conn = refreshed;
         }
+        let proxy_url = p.map(|r| r.url);
         let secret = chat::connection_secret_of(&conn).or_else(|| chat::env_key_for(&target.provider_id));
         out.push(ResolvedConn {
             connection: Some(conn),

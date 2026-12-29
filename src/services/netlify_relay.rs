@@ -5,19 +5,35 @@ use sha2::{Digest, Sha256};
 
 use crate::services::storage::proxy_pools;
 
-const API: &str = "https://api.netlify.com/api/v1";
+const DEFAULT_API: &str = "https://api.netlify.com/api/v1";
 const FUNCTION_NAME: &str = "relay";
+
+fn api_base() -> String {
+    std::env::var("NETLIFY_API_BASE")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_API.to_string())
+}
+
 fn relay_code(secret: &str) -> String {
     format!(
         r##"const crypto = require("crypto");
 const RELAY_SECRET = {secret_json};
+const DROP_REQUEST = [
+  "x-relay-target", "x-relay-path", "x-relay-secret", "host",
+  "connection", "keep-alive", "proxy-connection", "te", "trailer",
+  "transfer-encoding", "upgrade", "forwarded", "x-invocation-id"
+];
+const DROP_PREFIX = ["x-vercel-", "x-forwarded-", "x-real-ip", "x-nf-", "cf-"];
+const DROP_RESPONSE = ["content-encoding", "content-length", "connection", "keep-alive", "transfer-encoding"];
 exports.handler = async (event) => {{
   const headers = {{}};
   for (const [key, value] of Object.entries(event.headers || {{}})) headers[key.toLowerCase()] = value;
   const provided = String(headers["x-relay-secret"] || "");
   const a = Buffer.from(provided);
   const b = Buffer.from(RELAY_SECRET);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {{
+  if (RELAY_SECRET && (a.length !== b.length || !crypto.timingSafeEqual(a, b))) {{
     return {{ statusCode: 401, headers: {{ "content-type": "application/json" }}, body: JSON.stringify({{ error: "Unauthorized relay request" }}) }};
   }}
   const target = headers["x-relay-target"];
@@ -25,10 +41,11 @@ exports.handler = async (event) => {{
   if (!target) return {{ statusCode: 400, headers: {{ "content-type": "application/json" }}, body: JSON.stringify({{ error: "Missing x-relay-target header" }}) }};
   if (!/^https?:\/\//i.test(target)) return {{ statusCode: 400, headers: {{ "content-type": "application/json" }}, body: JSON.stringify({{ error: "Invalid target scheme" }}) }};
   const targetUrl = target.replace(/\/$/, "") + relayPath;
-  const forwardHeaders = {{ ...event.headers }};
-  for (const key of Object.keys(forwardHeaders)) {{
+  const forwardHeaders = {{}};
+  for (const [key, value] of Object.entries(event.headers || {{}})) {{
     const lower = key.toLowerCase();
-    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "x-relay-secret" || lower === "host") delete forwardHeaders[key];
+    if (DROP_REQUEST.includes(lower) || DROP_PREFIX.some((p) => lower.startsWith(p))) continue;
+    forwardHeaders[key] = value;
   }}
   try {{
     const upstream = await fetch(targetUrl, {{
@@ -39,7 +56,9 @@ exports.handler = async (event) => {{
         : undefined,
     }});
     const responseHeaders = {{}};
-    upstream.headers.forEach((value, key) => {{ responseHeaders[key] = value; }});
+    upstream.headers.forEach((value, key) => {{
+      if (!DROP_RESPONSE.includes(key.toLowerCase())) responseHeaders[key] = value;
+    }});
     const contentType = upstream.headers.get("content-type") || "";
     const isText = /^(text\/|[^;]*json|[^;]*event-stream|[^;]*javascript|[^;]*xml|[^;]*urlencoded)/i.test(contentType);
     const rawBody = Buffer.from(await upstream.arrayBuffer());
@@ -69,8 +88,21 @@ pub struct DeployResult {
     pub deploy_url: String,
 }
 
-pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError> {
+pub struct DeployedSite {
+    pub site_id: String,
+    pub deploy_url: String,
+    pub relay_secret: String,
+}
+
+pub async fn deploy_with_options(
+    token: &str,
+    name: &str,
+    existing_site_id: Option<&str>,
+    existing_secret: Option<&str>,
+) -> Result<DeployedSite, DeployError> {
+    let api = api_base();
     let client = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(internal_error)?;
@@ -81,40 +113,66 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
             .header("Content-Type", "application/json")
     };
 
-    let site_response = headers(client.post(format!("{API}/sites")))
-        .json(&json!({ "name": name }))
-        .send()
-        .await
-        .map_err(internal_error)?;
-    if !site_response.status().is_success() {
-        let mut error = upstream_error(site_response, "Failed to create Netlify site").await;
-        if error.status == 422 {
-            error.status = 409;
-            error.message = format!(
-                "{} Site name \"{name}\" may already be taken; choose another name.",
-                error.message
-            );
+    let (site_id, site_url) = if let Some(sid) = existing_site_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let site_response = headers(client.get(format!("{api}/sites/{sid}")))
+            .send()
+            .await
+            .map_err(internal_error)?;
+        if !site_response.status().is_success() {
+            return Err(upstream_error(site_response, "Failed to fetch Netlify site").await);
         }
-        return Err(error);
-    }
-    let site: Value = site_response.json().await.map_err(internal_error)?;
-    let site_id = site
-        .get("id")
-        .or_else(|| site.get("site_id"))
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| failure(502, "Netlify did not return a site id"))?;
-    let site_url = site
-        .get("ssl_url")
-        .or_else(|| site.get("url"))
-        .and_then(Value::as_str)
-        .filter(|url| !url.is_empty())
-        .ok_or_else(|| failure(502, "Netlify created a site without returning its URL"))?;
+        let site: Value = site_response.json().await.map_err(internal_error)?;
+        let url = site
+            .get("ssl_url")
+            .or_else(|| site.get("url"))
+            .and_then(Value::as_str)
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| failure(502, "Netlify site has no URL"))?
+            .to_string();
+        (sid.to_string(), url)
+    } else {
+        let site_response = headers(client.post(format!("{api}/sites")))
+            .json(&json!({ "name": name }))
+            .send()
+            .await
+            .map_err(internal_error)?;
+        if !site_response.status().is_success() {
+            let mut error = upstream_error(site_response, "Failed to create Netlify site").await;
+            if error.status == 422 {
+                error.status = 409;
+                error.message = format!(
+                    "{} Site name \"{name}\" may already be taken; choose another name.",
+                    error.message
+                );
+            }
+            return Err(error);
+        }
+        let site: Value = site_response.json().await.map_err(internal_error)?;
+        let sid = site
+            .get("id")
+            .or_else(|| site.get("site_id"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failure(502, "Netlify did not return a site id"))?
+            .to_string();
+        let url = site
+            .get("ssl_url")
+            .or_else(|| site.get("url"))
+            .and_then(Value::as_str)
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| failure(502, "Netlify created a site without returning its URL"))?
+            .to_string();
+        (sid, url)
+    };
 
-    let relay_secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let relay_secret = existing_secret
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
     let zip = relay_zip(&relay_secret);
     let hash = hex::encode(Sha256::digest(&zip));
-    let deploy_response = headers(client.post(format!("{API}/sites/{site_id}/deploys")))
+    let deploy_response = headers(client.post(format!("{api}/sites/{site_id}/deploys")))
         .json(&json!({ "functions": { FUNCTION_NAME: hash } }))
         .send()
         .await
@@ -135,7 +193,7 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
     if required {
         let upload_response = client
             .put(format!(
-                "{API}/deploys/{deploy_id}/functions/{FUNCTION_NAME}?runtime=js"
+                "{api}/deploys/{deploy_id}/functions/{FUNCTION_NAME}?runtime=js"
             ))
             .bearer_auth(token)
             .header("User-Agent", "9Router")
@@ -149,10 +207,11 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
         }
     }
 
+    let interval = crate::services::relay_deploy::poll_interval();
     let started = tokio::time::Instant::now();
     loop {
         let response = client
-            .get(format!("{API}/deploys/{deploy_id}"))
+            .get(format!("{api}/deploys/{deploy_id}"))
             .bearer_auth(token)
             .header("User-Agent", "9Router")
             .send()
@@ -172,25 +231,46 @@ pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError
                 return Err(failure(502, message));
             }
             _ if started.elapsed() < Duration::from_secs(120) => {
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                tokio::time::sleep(interval).await;
             }
             _ => return Err(failure(504, "Netlify deploy timed out")),
         }
     }
 
     let deploy_url = format!("{}/.netlify/functions/relay", site_url.trim_end_matches('/'));
+    Ok(DeployedSite {
+        site_id,
+        deploy_url,
+        relay_secret,
+    })
+}
+
+pub async fn deploy(token: &str, name: &str) -> Result<DeployResult, DeployError> {
+    let deployed = deploy_with_options(token, name, None, None).await?;
     let proxy_pool = proxy_pools::create(&json!({
         "name": name,
-        "proxyUrl": deploy_url,
-        "relaySecret": relay_secret,
+        "proxyUrl": deployed.deploy_url,
+        "relaySecret": deployed.relay_secret,
+        "relayProjectName": name,
+        "relaySiteId": deployed.site_id,
         "type": "netlify",
         "noProxy": "",
         "isActive": true,
         "strictProxy": false,
+        "relayCodeVersion": crate::services::relay_deploy::RELAY_CODE_VERSION,
+        "relayDeployConfig": {
+            "provider": "netlify",
+            "token": token,
+            "projectName": name,
+            "siteId": deployed.site_id,
+        },
     }))
     .await
     .map_err(|error| failure(500, &error.to_string()))?;
-    Ok(DeployResult { proxy_pool, deploy_url })
+    Ok(DeployResult {
+        proxy_pool,
+        deploy_url: deployed.deploy_url,
+    })
 }
 
 fn relay_zip(secret: &str) -> Vec<u8> {

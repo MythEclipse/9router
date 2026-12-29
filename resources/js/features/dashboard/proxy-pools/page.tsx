@@ -47,6 +47,9 @@ const PROXY_IMPORT_TASK = "proxy-pools-import"
 // lighter `https` hop stays available for an operator who only needs new IPs.
 const VERCEL_FORM_DEFAULTS = { vercelToken: "", projectName: "vercel-relay", transport: "wreq" }
 
+const isRelayPool = (pool) =>
+	pool?.type === "vercel" || pool?.type === "cloudflare" || pool?.type === "netlify"
+
 // One task id per operation kind, so the banner, the bell, and a reloaded page
 // all talk about the same run.
 const dashboardTaskId = (kind) => `dashboard-job-${kind}`
@@ -185,9 +188,12 @@ export default function ProxyPoolsPage() {
 		setShowFormModal(true)
 	}
 
-	const openEditModal = (proxyPool) => {
+	const openEditModal = (proxyPool, options: { redeployOnSave?: boolean } = {}) => {
 		setEditingProxyPool(proxyPool)
-		setFormData(normalizeFormData(proxyPool))
+		setFormData({
+			...normalizeFormData(proxyPool),
+			redeployOnSave: options.redeployOnSave === true,
+		})
 		setShowFormModal(true)
 	}
 
@@ -196,8 +202,77 @@ export default function ProxyPoolsPage() {
 		resetForm()
 	}
 
+	const runRelayRedeploy = async (pool) => {
+		if (!pool.canRedeploy) {
+			notify.info("Enter and save your relay API token to enable redeploy.")
+			openEditModal(pool, { redeployOnSave: true })
+			return
+		}
+		setDeployLabel(`Redeploying ${pool.name}`)
+		setDeploying(true)
+		try {
+			const { jobId, pollMs } = await startDashboardJob(
+				"redeploy-relay",
+				{ poolId: pool.id },
+				`Redeploying ${pool.name}`,
+			)
+			await followDashboardJob("redeploy-relay", jobId, {
+				title: `Redeploying ${pool.name}`,
+				pollMs,
+				onFinal: async (job) => {
+					await fetchProxyPools()
+					if (job.status === "done") {
+						notify.success(job.message || "Relay redeployed")
+					} else if (job.status === "cancelled") {
+						notify.info(job.message || "Redeploy cancelled")
+					} else {
+						notify.error(job.error || job.message || "Redeploy failed")
+					}
+				},
+			})
+		} catch (error) {
+			notify.error(error?.message || "Redeploy failed")
+		} finally {
+			setDeploying(false)
+			setDeployLabel(null)
+		}
+	}
+
+	const runRedeployOutdated = async () => {
+		setDeployLabel("Redeploying outdated relays")
+		setDeploying(true)
+		try {
+			const { jobId, pollMs } = await startDashboardJob(
+				"redeploy-outdated",
+				{},
+				"Redeploying outdated relays",
+			)
+			await followDashboardJob("redeploy-outdated", jobId, {
+				title: "Redeploying outdated relays",
+				pollMs,
+				onFinal: async (job) => {
+					await fetchProxyPools()
+					if (job.status === "done") {
+						notify.success(job.message || "Outdated relays redeployed")
+					} else if (job.status === "cancelled") {
+						notify.info(job.message || "Redeploy cancelled")
+					} else {
+						notify.error(job.error || job.message || "Redeploy failed")
+					}
+				},
+			})
+		} catch (error) {
+			notify.error(error?.message || "Redeploy failed")
+		} finally {
+			setDeploying(false)
+			setDeployLabel(null)
+		}
+	}
+
 	const handleSave = async () => {
-		const payload = {
+		const isEdit = !!editingProxyPool
+		const editingRelay = isEdit && isRelayPool(editingProxyPool)
+		const payload: Record<string, unknown> = {
 			name: formData.name.trim(),
 			proxyUrl: formData.proxyUrl.trim(),
 			noProxy: formData.noProxy.trim(),
@@ -205,12 +280,32 @@ export default function ProxyPoolsPage() {
 			isActive: formData.isActive === true,
 			strictProxy: formData.strictProxy === true,
 		}
+		if (editingRelay) {
+			payload.redeploy = false
+			if (formData.deployToken.trim()) {
+				payload.deployToken = formData.deployToken.trim()
+			}
+			if (formData.relayProjectName.trim()) {
+				payload.relayProjectName = formData.relayProjectName.trim()
+			}
+			if (editingProxyPool.type === "cloudflare" && formData.relayAccountId.trim()) {
+				payload.relayAccountId = formData.relayAccountId.trim()
+			}
+			if (editingProxyPool.type === "vercel") {
+				payload.relayTransport = formData.relayTransport
+			}
+		}
 
 		if (!payload.name || !payload.proxyUrl) return
 
+		const shouldTriggerRedeploy =
+			editingRelay &&
+			formData.redeployOnSave &&
+			(editingProxyPool.hasDeployToken || formData.deployToken.trim().length > 0)
+		const savedPoolRef = editingProxyPool
+
 		setSaving(true)
 		try {
-			const isEdit = !!editingProxyPool
 			const res = await fetch(
 				isEdit ? `/api/proxy-pools/${editingProxyPool.id}` : "/api/proxy-pools",
 				{
@@ -221,9 +316,14 @@ export default function ProxyPoolsPage() {
 			)
 
 			if (res.ok) {
+				const data = await res.json().catch(() => ({}))
 				await fetchProxyPools()
 				closeFormModal()
 				notify.success(editingProxyPool ? "Proxy pool updated" : "Proxy pool created")
+				if (shouldTriggerRedeploy && savedPoolRef) {
+					const targetPool = data?.id ? data : { ...savedPoolRef, canRedeploy: true }
+					void runRelayRedeploy(targetPool)
+				}
 			} else {
 				const data = await res.json()
 				notify.error(data.error || "Failed to save proxy pool")
@@ -816,27 +916,11 @@ export default function ProxyPoolsPage() {
 
 	const handleNetlifyDeploy = async () => {
 		if (!netlifyForm.netlifyToken.trim()) return
-		setDeploying(true)
-		try {
-			const res = await fetch("/api/proxy-pools/netlify-deploy", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(netlifyForm),
-			})
-			const data = await res.json()
-			if (res.ok) {
-				await fetchProxyPools()
-				closeNetlifyModal()
-				notify.success(`Deployed: ${data.deployUrl}`)
-			} else {
-				notify.error(data.error || "Deploy failed")
-			}
-		} catch (error) {
-			console.log("Error deploying Netlify relay:", error)
-			notify.error("Deploy failed")
-		} finally {
-			setDeploying(false)
-		}
+		setShowNetlifyModal(false)
+		await runRelayDeploy("netlify", netlifyForm, {
+			label: "Deploying Netlify Relay",
+			onDone: closeNetlifyModal,
+		})
 	}
 
 	const handleBatchImport = async () => {
@@ -913,6 +997,11 @@ export default function ProxyPoolsPage() {
 
 	const activeCount = useMemo(
 		() => proxyPools.filter((pool) => pool.isActive === true).length,
+		[proxyPools],
+	)
+
+	const outdatedRedeployableCount = useMemo(
+		() => proxyPools.filter((pool) => pool.relayUpdateAvailable && pool.canRedeploy).length,
 		[proxyPools],
 	)
 
@@ -1004,6 +1093,17 @@ export default function ProxyPoolsPage() {
 					)}
 					<Badge variant="default">Total: {proxyPools.length}</Badge>
 					<Badge variant="success">Active: {activeCount}</Badge>
+					{outdatedRedeployableCount > 0 && (
+						<Button
+							size="sm"
+							variant="secondary"
+							icon="rocket_launch"
+							onClick={runRedeployOutdated}
+							disabled={deploying || bulkBusy || healthChecking}
+						>
+							Redeploy Outdated ({outdatedRedeployableCount})
+						</Button>
+					)}
 					{proxyPools.length > 0 && (
 						<Button
 							size="sm"
@@ -1192,6 +1292,21 @@ export default function ProxyPoolsPage() {
 													netlify relay
 												</Badge>
 											)}
+											{pool.type === "vercel" && pool.relayTransport && (
+												<Badge variant="default" size="sm">
+													{pool.relayTransport}
+												</Badge>
+											)}
+											{isRelayPool(pool) && pool.hasDeployToken && (
+												<Badge variant="info" size="sm">
+													key saved
+												</Badge>
+											)}
+											{isRelayPool(pool) && pool.relayUpdateAvailable && (
+												<Badge variant="warning" size="sm">
+													update available
+												</Badge>
+											)}
 											{pool.isDefault === true && (
 												<Badge variant="success" size="sm">
 													Default
@@ -1217,6 +1332,7 @@ export default function ProxyPoolsPage() {
 												? ` · Egress: ${pool.egressIp}${pool.egressChanged === false ? " (unchanged)" : ""}`
 												: ""}
 											{pool.lastError ? ` · ${pool.lastError}` : ""}
+											{pool.lastRedeployError ? ` · Redeploy error: ${pool.lastRedeployError}` : ""}
 										</p>
 									</div>
 								</div>
@@ -1241,6 +1357,16 @@ export default function ProxyPoolsPage() {
 													rotatingId === pool.id ? { animation: "spin 1s linear infinite" } : undefined
 												}
 											/>
+										</button>
+									)}
+									{isRelayPool(pool) && (
+										<button
+											onClick={() => runRelayRedeploy(pool)}
+											className="p-2 rounded hover:bg-surface-2 text-text-muted hover:text-primary"
+											title={pool.canRedeploy ? "Redeploy relay" : "Save API key to enable redeploy"}
+											disabled={deploying}
+										>
+											<Icon name="rocket_launch" size={18} />
 										</button>
 									)}
 									<button
@@ -1350,7 +1476,7 @@ export default function ProxyPoolsPage() {
 						placeholder="your-vercel-api-token"
 						hint={
 							<>
-								Token is used once for deployment and not stored.{" "}
+								Token is saved securely on this server so 9Router can redeploy automatically when updated.{" "}
 								<a
 									href="https://vercel.com/account/tokens"
 									target="_blank"
@@ -1513,7 +1639,7 @@ export default function ProxyPoolsPage() {
 						placeholder="nfp_xxxxxxxxxxxxxxxx"
 						hint={
 							<>
-								Token is used once for deployment and not stored.{" "}
+								Token is saved securely on this server so 9Router can redeploy automatically when updated.{" "}
 								<a
 									href="https://app.netlify.com/user/applications#personal-access-tokens"
 									target="_blank"
@@ -1606,6 +1732,80 @@ export default function ProxyPoolsPage() {
 							disabled={saving}
 						/>
 					</div>
+
+					{editingProxyPool && isRelayPool(editingProxyPool) && (
+						<div className="flex flex-col gap-3 rounded-lg border border-blue-500/20 bg-blue-500/5 p-3">
+							<div>
+								<p className="font-medium text-sm">Relay Deployment &amp; Auto-Update</p>
+								<p className="text-xs text-text-muted">
+									Save your API key here so 9Router can redeploy this relay automatically when updated.
+								</p>
+							</div>
+							<Input
+								label="Relay API Token"
+								type="password"
+								value={formData.deployToken}
+								onChange={(e) =>
+									setFormData((prev) => ({
+										...prev,
+										deployToken: e.target.value,
+										redeployOnSave: e.target.value.trim().length > 0 ? true : prev.redeployOnSave,
+									}))
+								}
+								placeholder={
+									editingProxyPool.hasDeployToken
+										? "Token saved (leave blank to keep)"
+										: "Enter API token to save & enable redeploy"
+								}
+							/>
+							<Input
+								label="Project / Worker / Site Name"
+								value={formData.relayProjectName}
+								onChange={(e) =>
+									setFormData((prev) => ({
+										...prev,
+										relayProjectName: e.target.value,
+										redeployOnSave: true,
+									}))
+								}
+								placeholder="vercel-relay"
+							/>
+							{editingProxyPool.type === "cloudflare" && (
+								<Input
+									label="Cloudflare Account ID"
+									value={formData.relayAccountId}
+									onChange={(e) =>
+										setFormData((prev) => ({
+											...prev,
+											relayAccountId: e.target.value,
+											redeployOnSave: true,
+										}))
+									}
+									placeholder="your-cloudflare-account-id"
+								/>
+							)}
+							{editingProxyPool.type === "vercel" && (
+								<Toggle
+									checked={formData.relayTransport === "wreq"}
+									onChange={(next) =>
+										setFormData((prev) => ({
+											...prev,
+											relayTransport: next ? "wreq" : "https",
+											redeployOnSave: true,
+										}))
+									}
+									label="Emulate the client's TLS fingerprint"
+									description="Uses wreq-js when enabled, or node:https when disabled."
+								/>
+							)}
+							<Toggle
+								checked={formData.redeployOnSave}
+								onChange={(next) => setFormData((prev) => ({ ...prev, redeployOnSave: next }))}
+								label="Redeploy relay after saving"
+								description="Automatically pushes the updated worker using your saved API key."
+							/>
+						</div>
+					)}
 
 					<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						<Button
