@@ -705,7 +705,7 @@ pub fn responses_request_to_openai(body: &Value, target_model: &str) -> Value {
                             "type": "function",
                             "function": {
                                 "name": item.get("name").and_then(Value::as_str).unwrap_or(""),
-                                "arguments": item.get("arguments").and_then(Value::as_str).unwrap_or("{}"),
+                                "arguments": tool_args_string(item.get("arguments")).unwrap_or_else(|| "{}".to_string()),
                             },
                         }],
                     })),
@@ -769,6 +769,41 @@ pub fn openai_response_to_responses(body: &Value, model: &str) -> Value {
         .unwrap_or_else(|| json!({}));
     let message = choice.get("message").cloned().unwrap_or_else(|| json!({}));
     let text = message.get("content").and_then(Value::as_str).unwrap_or("");
+    let mut output: Vec<Value> = Vec::new();
+    if !text.is_empty()
+        || message
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    {
+        output.push(json!({
+            "type": "message",
+            "id": format!("msg_{}", uuid::Uuid::new_v4().simple()),
+            "status": "completed",
+            "role": "assistant",
+            "content": [{ "type": "output_text", "text": text, "annotations": [] }],
+        }));
+    }
+    if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+        for (idx, call) in calls.iter().enumerate() {
+            let func = call.get("function").cloned().unwrap_or_else(|| json!({}));
+            let call_id = call
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("call_{idx}"));
+            let args = tool_args_string(func.get("arguments")).unwrap_or_else(|| "{}".to_string());
+            output.push(json!({
+                "type": "function_call",
+                "id": format!("fc_{}", uuid::Uuid::new_v4().simple()),
+                "call_id": call_id,
+                "name": func.get("name").and_then(Value::as_str).unwrap_or(""),
+                "arguments": args,
+                "status": "completed",
+            }));
+        }
+    }
     let usage = body.get("usage").cloned().unwrap_or_else(|| json!({}));
     let input_tokens = usage.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
     let output_tokens = usage.get("completion_tokens").and_then(Value::as_i64).unwrap_or(0);
@@ -778,13 +813,7 @@ pub fn openai_response_to_responses(body: &Value, model: &str) -> Value {
         "created_at": chrono::Utc::now().timestamp(),
         "status": "completed",
         "model": model,
-        "output": [{
-            "type": "message",
-            "id": format!("msg_{}", uuid::Uuid::new_v4().simple()),
-            "status": "completed",
-            "role": "assistant",
-            "content": [{ "type": "output_text", "text": text, "annotations": [] }],
-        }],
+        "output": output,
         "usage": {
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
@@ -829,14 +858,51 @@ pub fn openai_response_as_sse(body: &Value) -> String {
     let model = body.get("model").and_then(Value::as_str).unwrap_or("");
     let created = body.get("created").and_then(Value::as_i64).unwrap_or(0);
     let mut out = String::new();
-    if let Some(text) = message.get("content").and_then(Value::as_str) {
+    if let Some(text) = message.get("content").and_then(Value::as_str)
+        && !text.is_empty()
+    {
         let chunk = json!({
             "id": id, "object": "chat.completion.chunk", "created": created, "model": model,
             "choices": [{ "index": 0, "delta": { "role": "assistant", "content": text }, "finish_reason": null }],
         });
         out.push_str(&format!("data: {chunk}\n\n"));
     }
-    let finish = choice.get("finish_reason").and_then(Value::as_str).unwrap_or("stop");
+    if let Some(calls) = message.get("tool_calls").and_then(Value::as_array)
+        && !calls.is_empty()
+    {
+        let delta_calls: Vec<Value> = calls
+            .iter()
+            .enumerate()
+            .map(|(idx, call)| {
+                let func = call.get("function").cloned().unwrap_or_else(|| json!({}));
+                json!({
+                    "index": idx,
+                    "id": call.get("id").and_then(Value::as_str).unwrap_or(""),
+                    "type": "function",
+                    "function": {
+                        "name": func.get("name").and_then(Value::as_str).unwrap_or(""),
+                        "arguments": tool_args_string(func.get("arguments")).unwrap_or_else(|| "{}".to_string()),
+                    }
+                })
+            })
+            .collect();
+        let chunk = json!({
+            "id": id, "object": "chat.completion.chunk", "created": created, "model": model,
+            "choices": [{ "index": 0, "delta": { "role": "assistant", "tool_calls": delta_calls }, "finish_reason": null }],
+        });
+        out.push_str(&format!("data: {chunk}\n\n"));
+    }
+    let finish = choice.get("finish_reason").and_then(Value::as_str).unwrap_or_else(|| {
+        if message
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+        {
+            "tool_calls"
+        } else {
+            "stop"
+        }
+    });
     let final_chunk = json!({
         "id": id, "object": "chat.completion.chunk", "created": created, "model": model,
         "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }],
@@ -1395,7 +1461,7 @@ pub fn responses_json_to_openai_response(body: &Value, model: &str) -> Value {
                     "type": "function",
                     "function": {
                         "name": item.get("name").and_then(Value::as_str).unwrap_or(""),
-                        "arguments": item.get("arguments").and_then(Value::as_str).unwrap_or("{}"),
+                        "arguments": tool_args_string(item.get("arguments")).unwrap_or_else(|| "{}".to_string()),
                     }
                 }));
             }
@@ -1440,10 +1506,32 @@ pub fn responses_json_to_openai_response(body: &Value, model: &str) -> Value {
 #[derive(Default)]
 pub struct ResponsesStreamState {
     pub tool_indices: std::collections::HashMap<String, usize>,
+    pub output_tool_indices: std::collections::HashMap<usize, usize>,
     pub args_emitted: std::collections::HashSet<usize>,
     pub next_tool_index: usize,
     pub finish_sent: bool,
     pub saw_tool_call: bool,
+}
+
+fn tool_args_string(val: Option<&Value>) -> Option<String> {
+    match val {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(v @ (Value::Object(_) | Value::Array(_))) => serde_json::to_string(v).ok(),
+        _ => None,
+    }
+}
+
+fn lookup_responses_tool_index(payload: &Value, item: Option<&Value>, state: &ResponsesStreamState) -> usize {
+    item.and_then(|i| i.get("id").and_then(Value::as_str))
+        .or_else(|| payload.get("item_id").and_then(Value::as_str))
+        .and_then(|id| state.tool_indices.get(id).copied())
+        .or_else(|| {
+            payload
+                .get("output_index")
+                .and_then(Value::as_u64)
+                .and_then(|oi| state.output_tool_indices.get(&(oi as usize)).copied())
+        })
+        .unwrap_or_else(|| state.next_tool_index.saturating_sub(1))
 }
 
 /// Convert one OpenAI Responses API SSE `data:` JSON payload into an OpenAI chunk `Value`.
@@ -1488,6 +1576,9 @@ pub fn responses_sse_payload_to_openai_chunk(
             if let Some(item_id) = item.get("id").and_then(Value::as_str) {
                 state.tool_indices.insert(item_id.to_string(), idx);
             }
+            if let Some(output_index) = payload.get("output_index").and_then(Value::as_u64) {
+                state.output_tool_indices.insert(output_index as usize, idx);
+            }
             let call_id = item
                 .get("call_id")
                 .or_else(|| item.get("id"))
@@ -1511,15 +1602,10 @@ pub fn responses_sse_payload_to_openai_chunk(
             })))
         }
         "response.function_call_arguments.delta" | "response.custom_tool_call_input.delta" => {
-            let delta = payload.get("delta").and_then(Value::as_str).unwrap_or("");
-            if delta.is_empty() {
+            let Some(delta) = tool_args_string(payload.get("delta")).filter(|s| !s.is_empty()) else {
                 return Ok(None);
-            }
-            let idx = payload
-                .get("item_id")
-                .and_then(Value::as_str)
-                .and_then(|id| state.tool_indices.get(id).copied())
-                .unwrap_or_else(|| state.next_tool_index.saturating_sub(1));
+            };
+            let idx = lookup_responses_tool_index(payload, None, state);
             state.args_emitted.insert(idx);
             Ok(Some(json!({
                 "model": model,
@@ -1532,6 +1618,25 @@ pub fn responses_sse_payload_to_openai_chunk(
                 }],
             })))
         }
+        "response.function_call_arguments.done" => {
+            let idx = lookup_responses_tool_index(payload, None, state);
+            if let Some(full_args) = tool_args_string(payload.get("arguments")).filter(|s| !s.is_empty())
+                && !state.args_emitted.contains(&idx)
+            {
+                state.args_emitted.insert(idx);
+                return Ok(Some(json!({
+                    "model": model,
+                    "choices": [{
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{ "index": idx, "function": { "arguments": full_args } }]
+                        },
+                        "finish_reason": null,
+                    }],
+                })));
+            }
+            Ok(None)
+        }
         "response.output_item.done" => {
             let Some(item) = payload.get("item") else {
                 return Ok(None);
@@ -1540,15 +1645,8 @@ pub fn responses_sse_payload_to_openai_chunk(
             if item_type != "function_call" && item_type != "custom_tool_call" {
                 return Ok(None);
             }
-            let key = item
-                .get("id")
-                .or_else(|| payload.get("item_id"))
-                .and_then(Value::as_str);
-            let idx = key
-                .and_then(|id| state.tool_indices.get(id).copied())
-                .unwrap_or_else(|| state.next_tool_index.saturating_sub(1));
-            if let Some(full_args) = item.get("arguments").and_then(Value::as_str)
-                && !full_args.is_empty()
+            let idx = lookup_responses_tool_index(payload, Some(item), state);
+            if let Some(full_args) = tool_args_string(item.get("arguments")).filter(|s| !s.is_empty())
                 && !state.args_emitted.contains(&idx)
             {
                 state.args_emitted.insert(idx);
@@ -1694,23 +1792,39 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
                 }
                 if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
                     for tc in tcs {
-                        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let tc_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                        let tc_name = tc
+                            .get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty());
+                        let idx = if let Some(explicit) = tc.get("index").and_then(Value::as_u64) {
+                            explicit as usize
+                        } else if let Some(id) = tc_id
+                            && let Some(pos) = tools.iter().position(|(eid, _, _)| eid == id)
+                        {
+                            pos
+                        } else if (tc_id.is_some() || tc_name.is_some())
+                            && tools
+                                .last()
+                                .is_some_and(|(eid, ename, _)| !eid.is_empty() || !ename.is_empty())
+                        {
+                            tools.len()
+                        } else {
+                            tools.len().saturating_sub(1)
+                        };
                         while tools.len() <= idx {
                             tools.push((String::new(), String::new(), String::new()));
                         }
-                        if let Some(id) = tc.get("id").and_then(Value::as_str)
-                            && !id.is_empty()
-                        {
+                        if let Some(id) = tc_id {
                             tools[idx].0 = id.to_string();
                         }
                         if let Some(func) = tc.get("function") {
-                            if let Some(name) = func.get("name").and_then(Value::as_str)
-                                && !name.is_empty()
-                            {
+                            if let Some(name) = tc_name {
                                 tools[idx].1 = name.to_string();
                             }
-                            if let Some(args) = func.get("arguments").and_then(Value::as_str) {
-                                tools[idx].2.push_str(args);
+                            if let Some(args) = tool_args_string(func.get("arguments")) {
+                                tools[idx].2.push_str(&args);
                             }
                         }
                     }
@@ -1733,6 +1847,7 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
         let calls: Vec<Value> = tools
             .into_iter()
             .enumerate()
+            .filter(|(_, (id, name, args))| !id.is_empty() || !name.is_empty() || !args.is_empty())
             .map(|(i, (id, name, args))| {
                 json!({
                     "id": if id.is_empty() { format!("call_{i}") } else { id },
@@ -1744,7 +1859,9 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
                 })
             })
             .collect();
-        message.insert("tool_calls".into(), Value::Array(calls));
+        if !calls.is_empty() {
+            message.insert("tool_calls".into(), Value::Array(calls));
+        }
     }
     let fr = finish_reason.unwrap_or_else(|| {
         if message.contains_key("tool_calls") {
@@ -1896,5 +2013,77 @@ mod tests {
                 .unwrap()
                 .contains("You are Antigravity")
         );
+    }
+
+    #[test]
+    fn collect_openai_sse_separates_tool_calls_without_index_and_handles_object_args() {
+        let raw = concat!(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"skill_manage\",\"arguments\":\"{\\\"operations\\\":[{\\\"action\\\":\\\"patch\\\"\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"}]}\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"id\":\"call_b\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":{\"path\":\"SKILL.md\"}}}]}}]}\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let resp = collect_openai_sse_to_response(raw.as_bytes(), "oc/big-pickle", false).unwrap();
+        let calls = resp["choices"][0]["message"]["tool_calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["id"], "call_a");
+        let args0: Value = serde_json::from_str(calls[0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args0["operations"][0]["action"], "patch");
+        assert_eq!(calls[1]["id"], "call_b");
+        let args1: Value = serde_json::from_str(calls[1]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args1["path"], "SKILL.md");
+    }
+
+    #[test]
+    fn collect_responses_sse_handles_arguments_done_and_output_index() {
+        let raw = concat!(
+            "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"skill_manage\"}}\n\n",
+            "data: {\"type\":\"response.function_call_arguments.done\",\"output_index\":0,\"arguments\":\"{\\\"operations\\\":[{\\\"action\\\":\\\"patch\\\"}]}\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n\n",
+        );
+        let resp = collect_openai_sse_to_response(raw.as_bytes(), "oc/muse-ember-1.1-free", true).unwrap();
+        let calls = resp["choices"][0]["message"]["tool_calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "skill_manage");
+        let args: Value = serde_json::from_str(calls[0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args["operations"][0]["action"], "patch");
+    }
+
+    #[test]
+    fn openai_response_to_responses_and_sse_include_tool_calls() {
+        let body = json!({
+            "id": "chatcmpl-1",
+            "model": "oc/big-pickle",
+            "created": 1,
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "skill_manage",
+                            "arguments": { "operations": [{ "action": "patch" }] }
+                        }
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }],
+            "usage": { "prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8 }
+        });
+        let resp = openai_response_to_responses(&body, "oc/big-pickle");
+        assert_eq!(resp["output"][0]["type"], "function_call");
+        assert_eq!(resp["output"][0]["call_id"], "call_1");
+        assert_eq!(resp["output"][0]["name"], "skill_manage");
+        let parsed: Value = serde_json::from_str(resp["output"][0]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed["operations"][0]["action"], "patch");
+
+        let sse = openai_response_as_sse(&body);
+        assert!(sse.contains("\"tool_calls\""), "{sse}");
+        assert!(sse.contains("\"finish_reason\":\"tool_calls\""), "{sse}");
+        assert!(sse.contains("skill_manage"), "{sse}");
     }
 }

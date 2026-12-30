@@ -4021,12 +4021,28 @@ struct SseState {
     claude_active_block: Option<usize>,
     claude_next_block_index: usize,
     claude_tool_blocks: HashMap<usize, usize>,
+    claude_tool_ids: HashMap<String, usize>,
+    openai_tool_indices: HashMap<usize, usize>,
+    openai_next_tool_index: usize,
+    openai_saw_tool_call: bool,
     responses_started: bool,
+    responses_message_started: bool,
+    responses_next_output_index: usize,
+    responses_tool_blocks: HashMap<usize, ResponsesToolBlock>,
+    responses_tool_ids: HashMap<String, usize>,
     finished: bool,
     request_id: String,
     ttft_ms: Option<i64>,
     saw_text: bool,
     cached_tokens: i64,
+}
+
+struct ResponsesToolBlock {
+    item_id: String,
+    call_id: String,
+    name: String,
+    output_index: usize,
+    args: String,
 }
 
 impl SseState {
@@ -4040,13 +4056,29 @@ impl SseState {
             claude_active_block: None,
             claude_next_block_index: 0,
             claude_tool_blocks: HashMap::new(),
+            claude_tool_ids: HashMap::new(),
+            openai_tool_indices: HashMap::new(),
+            openai_next_tool_index: 0,
+            openai_saw_tool_call: false,
             responses_started: false,
+            responses_message_started: false,
+            responses_next_output_index: 0,
+            responses_tool_blocks: HashMap::new(),
+            responses_tool_ids: HashMap::new(),
             finished: false,
             request_id: uuid::Uuid::new_v4().to_string(),
             ttft_ms: None,
             saw_text: false,
             cached_tokens: 0,
         }
+    }
+}
+
+fn tool_args_string(val: Option<&Value>) -> Option<String> {
+    match val {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(v @ (Value::Object(_) | Value::Array(_))) => serde_json::to_string(v).ok(),
+        _ => None,
     }
 }
 
@@ -4276,8 +4308,19 @@ fn transform_openai_payload(
     match ctx.client {
         ClientFormat::Gemini => unreachable!(),
         ClientFormat::OpenAi => {
+            if let Some(calls) = delta.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                for tc in calls.iter_mut() {
+                    if let Some(fn_obj) = tc.get_mut("function").and_then(Value::as_object_mut)
+                        && let Some(raw_args) = fn_obj.get("arguments")
+                        && !raw_args.is_string()
+                        && let Some(s) = tool_args_string(Some(raw_args))
+                    {
+                        fn_obj.insert("arguments".into(), json!(s));
+                    }
+                }
+            }
             let mut out = Vec::new();
-            let cleaned = json!({
+            let mut cleaned = json!({
                 "id": state.id,
                 "object": "chat.completion.chunk",
                 "created": state.created,
@@ -4287,8 +4330,10 @@ fn transform_openai_payload(
                     "delta": delta,
                     "finish_reason": finish,
                 }],
-                "usage": payload.get("usage"),
             });
+            if let Some(usage) = payload.get("usage") {
+                cleaned["usage"] = usage.clone();
+            }
             out.push(format!("data: {cleaned}\n\n"));
             out
         }
@@ -4348,7 +4393,27 @@ fn transform_openai_payload(
             }
             if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
                 for tc in tool_calls {
-                    let tc_index = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let tc_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                    let tc_name = tc
+                        .get("function")
+                        .and_then(|f| f.get("name"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty());
+                    let tc_index = if let Some(explicit) = tc.get("index").and_then(Value::as_u64) {
+                        explicit as usize
+                    } else if let Some(id) = tc_id
+                        && let Some(&existing_block) = state.claude_tool_ids.get(id)
+                    {
+                        state
+                            .claude_tool_blocks
+                            .iter()
+                            .find_map(|(&k, &v)| (v == existing_block).then_some(k))
+                            .unwrap_or(0)
+                    } else if (tc_id.is_some() || tc_name.is_some()) && !state.claude_tool_blocks.is_empty() {
+                        state.claude_tool_blocks.keys().max().map_or(0, |m| m + 1)
+                    } else {
+                        state.claude_tool_blocks.keys().max().copied().unwrap_or(0)
+                    };
                     let block_idx = if let Some(&existing) = state.claude_tool_blocks.get(&tc_index) {
                         existing
                     } else {
@@ -4366,17 +4431,11 @@ fn transform_openai_payload(
                         if state.ttft_ms.is_none() {
                             state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
                         }
-                        let id = tc
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
+                        let id = tc_id
                             .map(str::to_string)
                             .unwrap_or_else(|| format!("toolu_{}_{tc_index}", state.id));
-                        let name = tc
-                            .get("function")
-                            .and_then(|f| f.get("name"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
+                        state.claude_tool_ids.insert(id.clone(), new_idx);
+                        let name = tc_name.unwrap_or("");
                         out.push(claude_event(
                             "content_block_start",
                             json!({
@@ -4392,11 +4451,8 @@ fn transform_openai_payload(
                         ));
                         new_idx
                     };
-                    if let Some(args) = tc
-                        .get("function")
-                        .and_then(|f| f.get("arguments"))
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
+                    if let Some(args) =
+                        tool_args_string(tc.get("function").and_then(|f| f.get("arguments"))).filter(|s| !s.is_empty())
                     {
                         out.push(claude_event(
                             "content_block_delta",
@@ -4459,21 +4515,29 @@ fn transform_openai_payload(
                         }
                     })
                 ));
-                out.push(format!(
-                    "data: {}\n\n",
-                    json!({
-                        "type": "response.output_item.added",
-                        "output_index": 0,
-                        "item": {
-                            "type": "message", "id": format!("msg_{}", state.id),
-                            "status": "in_progress", "role": "assistant", "content": [],
-                        }
-                    })
-                ));
             }
             if let Some(text) = delta.get("content").and_then(Value::as_str)
                 && !text.is_empty()
             {
+                if !state.responses_message_started {
+                    state.responses_message_started = true;
+                    let output_index = state.responses_next_output_index;
+                    state.responses_next_output_index += 1;
+                    out.push(format!(
+                        "data: {}\n\n",
+                        json!({
+                            "type": "response.output_item.added",
+                            "output_index": output_index,
+                            "item": {
+                                "type": "message", "id": format!("msg_{}", state.id),
+                                "status": "in_progress", "role": "assistant", "content": [],
+                            }
+                        })
+                    ));
+                }
+                if state.ttft_ms.is_none() {
+                    state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                }
                 out.push(format!(
                     "data: {}\n\n",
                     json!({
@@ -4485,7 +4549,105 @@ fn transform_openai_payload(
                     })
                 ));
             }
+            if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                for tc in tool_calls {
+                    let tc_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                    let tc_name = tc
+                        .get("function")
+                        .and_then(|f| f.get("name"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty());
+                    let tc_index = if let Some(explicit) = tc.get("index").and_then(Value::as_u64) {
+                        explicit as usize
+                    } else if let Some(id) = tc_id
+                        && let Some(&existing) = state.responses_tool_ids.get(id)
+                    {
+                        existing
+                    } else if (tc_id.is_some() || tc_name.is_some()) && !state.responses_tool_blocks.is_empty() {
+                        state.responses_tool_blocks.keys().max().map_or(0, |m| m + 1)
+                    } else {
+                        state.responses_tool_blocks.keys().max().copied().unwrap_or(0)
+                    };
+                    let (item_id, output_index) = if let Some(block) = state.responses_tool_blocks.get(&tc_index) {
+                        (block.item_id.clone(), block.output_index)
+                    } else {
+                        let output_index = state.responses_next_output_index;
+                        state.responses_next_output_index += 1;
+                        let call_id = tc_id
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("call_{}_{tc_index}", state.id));
+                        let item_id = format!("fc_{}_{tc_index}", state.id);
+                        let name = tc_name.unwrap_or("").to_string();
+                        state.responses_tool_ids.insert(call_id.clone(), tc_index);
+                        if state.ttft_ms.is_none() {
+                            state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                        }
+                        out.push(format!(
+                            "data: {}\n\n",
+                            json!({
+                                "type": "response.output_item.added",
+                                "output_index": output_index,
+                                "item": {
+                                    "type": "function_call",
+                                    "id": item_id,
+                                    "call_id": call_id,
+                                    "name": name,
+                                    "arguments": "",
+                                    "status": "in_progress",
+                                }
+                            })
+                        ));
+                        state.responses_tool_blocks.insert(
+                            tc_index,
+                            ResponsesToolBlock {
+                                item_id: item_id.clone(),
+                                call_id,
+                                name,
+                                output_index,
+                                args: String::new(),
+                            },
+                        );
+                        (item_id, output_index)
+                    };
+                    if let Some(args) =
+                        tool_args_string(tc.get("function").and_then(|f| f.get("arguments"))).filter(|s| !s.is_empty())
+                    {
+                        if let Some(block) = state.responses_tool_blocks.get_mut(&tc_index) {
+                            block.args.push_str(&args);
+                        }
+                        out.push(format!(
+                            "data: {}\n\n",
+                            json!({
+                                "type": "response.function_call_arguments.delta",
+                                "item_id": item_id,
+                                "output_index": output_index,
+                                "delta": args,
+                            })
+                        ));
+                    }
+                }
+            }
             if finish.is_some() {
+                state.finished = true;
+                let mut sorted_blocks: Vec<&ResponsesToolBlock> = state.responses_tool_blocks.values().collect();
+                sorted_blocks.sort_by_key(|b| b.output_index);
+                for block in sorted_blocks {
+                    out.push(format!(
+                        "data: {}\n\n",
+                        json!({
+                            "type": "response.output_item.done",
+                            "output_index": block.output_index,
+                            "item": {
+                                "type": "function_call",
+                                "id": block.item_id,
+                                "call_id": block.call_id,
+                                "name": block.name,
+                                "arguments": if block.args.is_empty() { "{}" } else { &block.args },
+                                "status": "completed",
+                            }
+                        })
+                    ));
+                }
                 out.push(format!(
                     "data: {}\n\n",
                     json!({
@@ -4569,6 +4731,48 @@ fn transform_claude_payload(
             }
             Vec::new()
         }
+        "content_block_start" => {
+            if ctx.client == ClientFormat::Claude {
+                return vec![claude_event(event_type, payload.clone())];
+            }
+            if matches!(ctx.client, ClientFormat::OpenAi | ClientFormat::Responses)
+                && let Some(block) = payload.get("content_block").and_then(Value::as_object)
+                && block.get("type").and_then(Value::as_str) == Some("tool_use")
+            {
+                let block_idx = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let tc_index = state.openai_next_tool_index;
+                state.openai_next_tool_index += 1;
+                state.openai_tool_indices.insert(block_idx, tc_index);
+                state.openai_saw_tool_call = true;
+                if state.ttft_ms.is_none() {
+                    state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                }
+                let id = block.get("id").and_then(Value::as_str).unwrap_or("");
+                let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+                let initial_args = block
+                    .get("input")
+                    .and_then(Value::as_object)
+                    .filter(|m| !m.is_empty())
+                    .and_then(|m| serde_json::to_string(m).ok())
+                    .unwrap_or_default();
+                let chunk = json!({
+                    "choices": [{
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{
+                                "index": tc_index,
+                                "id": id,
+                                "type": "function",
+                                "function": { "name": name, "arguments": initial_args },
+                            }]
+                        },
+                        "finish_reason": null,
+                    }]
+                });
+                return transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion);
+            }
+            Vec::new()
+        }
         "content_block_delta" => {
             let delta = payload.get("delta").cloned().unwrap_or_else(|| json!({}));
             match delta.get("type").and_then(Value::as_str) {
@@ -4578,23 +4782,50 @@ fn transform_claude_payload(
                         state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
                     }
                     match ctx.client {
-                        ClientFormat::OpenAi => {
-                            return vec![openai_chunk(state, &ctx.model, json!({ "content": text }), None)];
-                        }
                         ClientFormat::Claude => return vec![claude_event("content_block_delta", payload.clone())],
-                        ClientFormat::Responses => {
-                            return vec![format!(
-                                "data: {}\n\n",
-                                json!({
-                                    "type": "response.output_text.delta",
-                                    "item_id": format!("msg_{}", state.id),
-                                    "output_index": 0,
-                                    "content_index": 0,
-                                    "delta": text,
-                                })
-                            )];
+                        ClientFormat::OpenAi | ClientFormat::Responses => {
+                            let chunk = json!({
+                                "choices": [{ "index": 0, "delta": { "content": text }, "finish_reason": null }]
+                            });
+                            return transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion);
                         }
                         ClientFormat::Gemini => unreachable!(),
+                    }
+                }
+                Some("input_json_delta") if matches!(ctx.client, ClientFormat::OpenAi | ClientFormat::Responses) => {
+                    let partial = delta.get("partial_json").and_then(Value::as_str).unwrap_or("");
+                    if partial.is_empty() {
+                        return Vec::new();
+                    }
+                    let block_idx = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let tc_index = state
+                        .openai_tool_indices
+                        .get(&block_idx)
+                        .copied()
+                        .unwrap_or_else(|| state.openai_next_tool_index.saturating_sub(1));
+                    let chunk = json!({
+                        "choices": [{
+                            "index": 0,
+                            "delta": {
+                                "tool_calls": [{
+                                    "index": tc_index,
+                                    "function": { "arguments": partial },
+                                }]
+                            },
+                            "finish_reason": null,
+                        }]
+                    });
+                    return transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion);
+                }
+                Some("thinking_delta") if ctx.client == ClientFormat::OpenAi => {
+                    let thinking = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
+                    if !thinking.is_empty() {
+                        return vec![openai_chunk(
+                            state,
+                            &ctx.model,
+                            json!({ "reasoning_content": thinking }),
+                            None,
+                        )];
                     }
                 }
                 _ => {
@@ -4605,7 +4836,7 @@ fn transform_claude_payload(
             }
             Vec::new()
         }
-        "content_block_start" | "content_block_stop" | "ping" => {
+        "content_block_stop" | "ping" => {
             if ctx.client == ClientFormat::Claude {
                 return vec![claude_event(event_type, payload.clone())];
             }
@@ -4626,23 +4857,25 @@ fn transform_claude_payload(
             }
             match ctx.client {
                 ClientFormat::Claude => return vec![claude_event("message_delta", payload.clone())],
-                ClientFormat::OpenAi => {
+                ClientFormat::OpenAi | ClientFormat::Responses => {
                     let stop_reason = payload
                         .get("delta")
                         .and_then(|d| d.get("stop_reason"))
                         .and_then(Value::as_str);
                     let finish = match stop_reason {
-                        Some("max_tokens") => Some("length"),
-                        Some("tool_use") => Some("tool_calls"),
-                        _ => Some("stop"),
+                        Some("max_tokens") => "length",
+                        Some("tool_use") => "tool_calls",
+                        _ if state.openai_saw_tool_call => "tool_calls",
+                        _ => "stop",
                     };
                     state.finished = true;
-                    return vec![openai_chunk(state, &ctx.model, json!({}), finish)];
+                    let chunk = json!({
+                        "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }]
+                    });
+                    return transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion);
                 }
-                ClientFormat::Responses => {}
                 ClientFormat::Gemini => unreachable!(),
             }
-            Vec::new()
         }
         "message_stop" => {
             if ctx.client == ClientFormat::Claude {
@@ -4694,126 +4927,115 @@ fn transform_gemini_payload(
         .and_then(|l| l.first())
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let text: String = candidate
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    if let Some(parts) = candidate
         .get("content")
         .and_then(|c| c.get("parts"))
         .and_then(Value::as_array)
-        .map(|parts| {
-            parts
-                .iter()
-                .filter_map(|p| p.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .unwrap_or_default();
+    {
+        for part in parts {
+            let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
+            if let Some(t) = part.get("text").and_then(Value::as_str) {
+                if is_thought {
+                    reasoning.push_str(t);
+                } else {
+                    text.push_str(t);
+                }
+            }
+            if let Some(call) = part.get("functionCall") {
+                let tc_index = state.openai_next_tool_index;
+                state.openai_next_tool_index += 1;
+                state.openai_saw_tool_call = true;
+                let args = tool_args_string(call.get("args")).unwrap_or_else(|| "{}".to_string());
+                tool_calls.push(json!({
+                    "index": tc_index,
+                    "id": format!("call_{}_{tc_index}", state.id),
+                    "type": "function",
+                    "function": {
+                        "name": call.get("name").and_then(Value::as_str).unwrap_or(""),
+                        "arguments": args,
+                    }
+                }));
+            }
+        }
+    }
     let finish = candidate.get("finishReason").and_then(Value::as_str);
 
-    let mut out = Vec::new();
+    if ctx.client == ClientFormat::Gemini {
+        let mut out = Vec::new();
+        let mapped = finish.map(|reason| match reason {
+            "MAX_TOKENS" => "MAX_TOKENS",
+            "SAFETY" => "SAFETY",
+            _ => "STOP",
+        });
+        if !text.is_empty() || !tool_calls.is_empty() || mapped.is_some() {
+            if state.ttft_ms.is_none() && (!text.is_empty() || !tool_calls.is_empty()) {
+                state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+            }
+            if mapped.is_some() {
+                state.finished = true;
+            }
+            let parts = candidate
+                .get("content")
+                .and_then(|c| c.get("parts"))
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            let mut cand = json!({
+                "content": { "role": "model", "parts": parts },
+                "index": 0,
+            });
+            if let Some(r) = mapped {
+                cand["finishReason"] = json!(r);
+            }
+            let chunk = json!({ "candidates": [cand], "modelVersion": ctx.model });
+            out.push(format!("data: {chunk}\n\n"));
+        }
+        return out;
+    }
+
+    let mut delta = serde_json::Map::new();
     if !text.is_empty() {
-        if state.ttft_ms.is_none() {
-            state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
-        }
-        match ctx.client {
-            ClientFormat::OpenAi => out.push(openai_chunk(
-                state,
-                &ctx.model,
-                json!({ "role": "assistant", "content": text }),
-                None,
-            )),
-            ClientFormat::Claude => {
-                if !state.claude_started {
-                    state.claude_started = true;
-                    out.push(claude_event(
-                        "message_start",
-                        json!({
-                            "type": "message_start",
-                            "message": {
-                                "id": state.id, "type": "message", "role": "assistant",
-                                "model": ctx.model, "content": [], "stop_reason": null,
-                                "stop_sequence": null,
-                                "usage": { "input_tokens": *usage_prompt, "output_tokens": 0 },
-                            },
-                        }),
-                    ));
-                    out.push(claude_event(
-                        "content_block_start",
-                        json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
-                    ));
-                    state.claude_block_started = true;
-                }
-                out.push(claude_event(
-                    "content_block_delta",
-                    json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } }),
-                ));
-            }
-            ClientFormat::Responses => {
-                out.push(format!(
-                    "data: {}\n\n",
-                    json!({
-                        "type": "response.output_text.delta",
-                        "item_id": format!("msg_{}", state.id),
-                        "output_index": 0, "content_index": 0, "delta": text,
-                    })
-                ));
-            }
-            ClientFormat::Gemini => out.push(gemini_chunk(&ctx.model, &text, None)),
-        }
+        delta.insert("role".into(), json!("assistant"));
+        delta.insert("content".into(), json!(text));
     }
-    if let Some(reason) = finish {
-        let mapped = match reason {
-            "MAX_TOKENS" => "length",
-            _ => "stop",
-        };
-        match ctx.client {
-            ClientFormat::OpenAi => {
-                state.finished = true;
-                out.push(openai_chunk(state, &ctx.model, json!({}), Some(mapped)));
-            }
-            ClientFormat::Claude => {
-                if state.claude_block_started {
-                    out.push(claude_event(
-                        "content_block_stop",
-                        json!({ "type": "content_block_stop", "index": 0 }),
-                    ));
-                }
-                out.push(claude_event(
-                    "message_delta",
-                    json!({
-                        "type": "message_delta",
-                        "delta": { "stop_reason": if mapped == "length" { "max_tokens" } else { "end_turn" }, "stop_sequence": null },
-                        "usage": { "output_tokens": *usage_completion },
-                    }),
-                ));
-                out.push(claude_event("message_stop", json!({ "type": "message_stop" })));
-            }
-            ClientFormat::Responses => {
-                out.push(format!(
-                    "data: {}\n\n",
-                    json!({
-                        "type": "response.completed",
-                        "response": {
-                            "id": state.id, "object": "response", "status": "completed",
-                            "model": ctx.model,
-                            "usage": {
-                                "input_tokens": *usage_prompt,
-                                "output_tokens": *usage_completion,
-                                "total_tokens": *usage_prompt + *usage_completion,
-                            },
-                        }
-                    })
-                ));
-            }
-            ClientFormat::Gemini => {
-                state.finished = true;
-                out.push(gemini_chunk(
-                    &ctx.model,
-                    "",
-                    Some(if mapped == "length" { "MAX_TOKENS" } else { "STOP" }),
-                ));
-            }
-        }
+    if !reasoning.is_empty() {
+        delta.insert("reasoning_content".into(), json!(reasoning));
     }
-    out
+    if !tool_calls.is_empty() {
+        delta.insert("tool_calls".into(), Value::Array(tool_calls));
+    }
+    let mapped_finish = finish.map(|reason| match reason {
+        "MAX_TOKENS" => "length",
+        "SAFETY" => "content_filter",
+        _ if state.openai_saw_tool_call => "tool_calls",
+        _ => "stop",
+    });
+    if delta.is_empty() && mapped_finish.is_none() {
+        return Vec::new();
+    }
+    if state.ttft_ms.is_none() && (!text.is_empty() || state.openai_saw_tool_call) {
+        state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+    }
+    if mapped_finish.is_some() {
+        state.finished = true;
+    }
+    let mut chunk = json!({
+        "choices": [{
+            "index": 0,
+            "delta": Value::Object(delta),
+            "finish_reason": mapped_finish,
+        }]
+    });
+    if *usage_prompt > 0 || *usage_completion > 0 {
+        chunk["usage"] = json!({
+            "prompt_tokens": *usage_prompt,
+            "completion_tokens": *usage_completion,
+            "total_tokens": *usage_prompt + *usage_completion,
+        });
+    }
+    transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion)
 }
 
 fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, _usage_completion: i64) -> Vec<String> {
@@ -4853,28 +5075,56 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
                     json!({ "type": "content_block_stop", "index": 0 }),
                 ));
             }
+            let stop_reason = if !state.claude_tool_blocks.is_empty() {
+                "tool_use"
+            } else {
+                "end_turn"
+            };
             out.push(claude_event(
                 "message_delta",
                 json!({
                     "type": "message_delta",
-                    "delta": { "stop_reason": "end_turn", "stop_sequence": null },
+                    "delta": { "stop_reason": stop_reason, "stop_sequence": null },
                     "usage": { "output_tokens": 0 },
                 }),
             ));
             out.push(claude_event("message_stop", json!({ "type": "message_stop" })));
             out
         }
-        ClientFormat::Responses => vec![format!(
-            "data: {}\n\n",
-            json!({
-                "type": "response.completed",
-                "response": {
-                    "id": state.id, "object": "response", "status": "completed",
-                    "model": ctx.model,
-                    "usage": { "input_tokens": 0, "output_tokens": 0, "total_tokens": 0 },
-                }
-            })
-        )],
+        ClientFormat::Responses => {
+            let mut out = Vec::new();
+            let mut sorted_blocks: Vec<&ResponsesToolBlock> = state.responses_tool_blocks.values().collect();
+            sorted_blocks.sort_by_key(|b| b.output_index);
+            for block in sorted_blocks {
+                out.push(format!(
+                    "data: {}\n\n",
+                    json!({
+                        "type": "response.output_item.done",
+                        "output_index": block.output_index,
+                        "item": {
+                            "type": "function_call",
+                            "id": block.item_id,
+                            "call_id": block.call_id,
+                            "name": block.name,
+                            "arguments": if block.args.is_empty() { "{}" } else { &block.args },
+                            "status": "completed",
+                        }
+                    })
+                ));
+            }
+            out.push(format!(
+                "data: {}\n\n",
+                json!({
+                    "type": "response.completed",
+                    "response": {
+                        "id": state.id, "object": "response", "status": "completed",
+                        "model": ctx.model,
+                        "usage": { "input_tokens": 0, "output_tokens": 0, "total_tokens": 0 },
+                    }
+                })
+            ));
+            out
+        }
         ClientFormat::Gemini => Vec::new(),
     }
 }
@@ -5774,5 +6024,344 @@ mod tests {
         assert!(joined.contains("\\\"ls\\\"}"), "{joined}");
         assert!(joined.contains("\"stop_reason\":\"tool_use\""), "{joined}");
         assert!(joined.contains("event: message_stop"), "{joined}");
+    }
+
+    #[test]
+    fn claude_stream_tool_use_translates_to_openai_tool_calls() {
+        let ctx = StreamContext {
+            upstream: UpstreamFormat::Claude,
+            client: ClientFormat::OpenAi,
+            model: "opencode/union-alpha".to_string(),
+            requested_model: "oc/union-alpha".to_string(),
+            is_combo: false,
+            provider: "opencode".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/chat/completions".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut state = SseState::new();
+        let (mut p, mut c) = (0, 0);
+        let mut events = Vec::new();
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": { "type": "tool_use", "id": "toolu_1", "name": "skill_manage", "input": {} }
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": { "type": "input_json_delta", "partial_json": "{\"operations\":[{\"action\":\"patch\"}" }
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": { "type": "input_json_delta", "partial_json": "]}" }
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 12 } }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+
+        let frames: Vec<Value> = events
+            .iter()
+            .filter_map(|e| e.strip_prefix("data: ").map(str::trim))
+            .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+            .collect();
+        assert_eq!(frames.len(), 4);
+        assert_eq!(frames[0]["choices"][0]["delta"]["tool_calls"][0]["index"], 0);
+        assert_eq!(frames[0]["choices"][0]["delta"]["tool_calls"][0]["id"], "toolu_1");
+        assert_eq!(
+            frames[0]["choices"][0]["delta"]["tool_calls"][0]["function"]["name"],
+            "skill_manage"
+        );
+        let args = format!(
+            "{}{}",
+            frames[1]["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
+                .as_str()
+                .unwrap(),
+            frames[2]["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
+                .as_str()
+                .unwrap()
+        );
+        let parsed: Value = serde_json::from_str(&args).unwrap();
+        assert_eq!(parsed["operations"][0]["action"], "patch");
+        assert_eq!(frames[3]["choices"][0]["finish_reason"], "tool_calls");
+    }
+
+    #[test]
+    fn openai_stream_normalizes_object_tool_arguments_and_omits_null_usage() {
+        let ctx = StreamContext {
+            upstream: UpstreamFormat::OpenAi,
+            client: ClientFormat::OpenAi,
+            model: "opencode/big-pickle".to_string(),
+            requested_model: "oc/big-pickle".to_string(),
+            is_combo: false,
+            provider: "opencode".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/chat/completions".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut state = SseState::new();
+        let (mut p, mut c) = (0, 0);
+        let out = transform_openai_payload(
+            &ctx,
+            &json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "skill_manage",
+                                "arguments": { "operations": [{ "action": "patch", "name": "hermes-agent" }] }
+                            }
+                        }]
+                    }
+                }]
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        );
+        let frame: Value = serde_json::from_str(out[0].strip_prefix("data: ").unwrap().trim()).unwrap();
+        assert!(frame.get("usage").is_none());
+        let args_str = frame["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .expect("arguments must be serialized to string");
+        let parsed: Value = serde_json::from_str(args_str).unwrap();
+        assert_eq!(parsed["operations"][0]["action"], "patch");
+    }
+
+    #[test]
+    fn openai_stream_tool_calls_translate_to_responses_events() {
+        let ctx = StreamContext {
+            upstream: UpstreamFormat::OpenAi,
+            client: ClientFormat::Responses,
+            model: "opencode/big-pickle".to_string(),
+            requested_model: "oc/big-pickle".to_string(),
+            is_combo: false,
+            provider: "opencode".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/responses".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut state = SseState::new();
+        let (mut p, mut c) = (10, 5);
+        let mut events = Vec::new();
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_r1",
+                            "type": "function",
+                            "function": { "name": "skill_manage", "arguments": "{\"operations\":" }
+                        }]
+                    }
+                }]
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "function": { "arguments": "[{\"action\":\"patch\"}]}" }
+                        }]
+                    },
+                    "finish_reason": "tool_calls"
+                }]
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        let frames: Vec<Value> = events
+            .iter()
+            .filter_map(|e| e.strip_prefix("data: ").map(str::trim))
+            .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+            .collect();
+        assert!(frames.iter().any(|f| f["type"] == "response.output_item.added"
+            && f["item"]["type"] == "function_call"
+            && f["item"]["name"] == "skill_manage"));
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["type"] == "response.function_call_arguments.delta")
+        );
+        let done = frames
+            .iter()
+            .find(|f| f["type"] == "response.output_item.done" && f["item"]["type"] == "function_call")
+            .expect("expected function_call output_item.done");
+        let parsed: Value = serde_json::from_str(done["item"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(parsed["operations"][0]["action"], "patch");
+        assert!(frames.iter().any(|f| f["type"] == "response.completed"));
+    }
+
+    #[test]
+    fn claude_stream_tool_use_translates_to_responses_events() {
+        let ctx = StreamContext {
+            upstream: UpstreamFormat::Claude,
+            client: ClientFormat::Responses,
+            model: "opencode/union-alpha".to_string(),
+            requested_model: "oc/union-alpha".to_string(),
+            is_combo: false,
+            provider: "opencode".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/responses".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut state = SseState::new();
+        let (mut p, mut c) = (0, 0);
+        let mut events = Vec::new();
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": { "type": "tool_use", "id": "toolu_r1", "name": "skill_manage", "input": {} }
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": { "type": "input_json_delta", "partial_json": "{\"action\":\"patch\"}" }
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 7 } }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        let frames: Vec<Value> = events
+            .iter()
+            .filter_map(|e| e.strip_prefix("data: ").map(str::trim))
+            .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+            .collect();
+        let done = frames
+            .iter()
+            .find(|f| f["type"] == "response.output_item.done")
+            .expect("expected output_item.done");
+        assert_eq!(done["item"]["call_id"], "toolu_r1");
+        assert_eq!(done["item"]["arguments"], "{\"action\":\"patch\"}");
+        assert!(frames.iter().any(|f| f["type"] == "response.completed"));
+    }
+
+    #[test]
+    fn gemini_stream_function_call_translates_to_openai_and_claude() {
+        let gem_chunk = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": { "name": "skill_manage", "args": { "action": "patch" } }
+                    }]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": { "promptTokenCount": 4, "candidatesTokenCount": 3 }
+        });
+
+        let openai_ctx = StreamContext {
+            upstream: UpstreamFormat::Gemini,
+            client: ClientFormat::OpenAi,
+            model: "opencode-go/gemini-2.5-pro".to_string(),
+            requested_model: "ocg/gemini-2.5-pro".to_string(),
+            is_combo: false,
+            provider: "opencode-go".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/chat/completions".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut st = SseState::new();
+        let (mut p, mut c) = (0, 0);
+        let out = transform_gemini_payload(&openai_ctx, &gem_chunk, &mut st, &mut p, &mut c);
+        let frame: Value = serde_json::from_str(out[0].strip_prefix("data: ").unwrap().trim()).unwrap();
+        assert_eq!(
+            frame["choices"][0]["delta"]["tool_calls"][0]["function"]["name"],
+            "skill_manage"
+        );
+        assert_eq!(frame["choices"][0]["finish_reason"], "tool_calls");
+
+        let claude_ctx = StreamContext {
+            upstream: UpstreamFormat::Gemini,
+            client: ClientFormat::Claude,
+            model: "opencode-go/gemini-2.5-pro".to_string(),
+            requested_model: "ocg/gemini-2.5-pro".to_string(),
+            is_combo: false,
+            provider: "opencode-go".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/messages".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut st2 = SseState::new();
+        let (mut p2, mut c2) = (0, 0);
+        let joined = transform_gemini_payload(&claude_ctx, &gem_chunk, &mut st2, &mut p2, &mut c2).join("");
+        assert!(joined.contains("\"type\":\"tool_use\""), "{joined}");
+        assert!(joined.contains("\"name\":\"skill_manage\""), "{joined}");
+        assert!(joined.contains("\"stop_reason\":\"tool_use\""), "{joined}");
     }
 }
