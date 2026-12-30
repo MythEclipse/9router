@@ -33,11 +33,11 @@ importers:
         specifier: ^3.2.2
         version: 3.2.2(react@19.3.1)
       '@halogenhq/core':
-        specifier: 0.6.3
-        version: 0.6.3(@inertiajs/core@3.12.0)(supports-color@5.5.0)
+        specifier: 0.8.0
+        version: 0.8.0(@floating-ui/dom@1.8.1)(@inertiajs/core@3.12.0)(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(supports-color@5.5.0)
       '@halogenhq/react':
-        specifier: 0.6.3
-        version: 0.6.3(@floating-ui/dom@1.8.1)(@inertiajs/core@3.12.0)(@inertiajs/react@3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@5.5.0)
+        specifier: 0.8.0
+        version: 0.8.0(@floating-ui/dom@1.8.1)(@inertiajs/core@3.12.0)(@inertiajs/react@3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(supports-color@5.5.0)
       '@inertiajs/react':
         specifier: ^3.11.0
         version: 3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -349,14 +349,14 @@ packages:
       react-dom: ^17 || ^18 || ^19
       temporal-polyfill: ^1.0.7
 
-  '@halogenhq/core@0.6.3':
-    resolution: {integrity: sha512-LbuZ6VMsoKFiz1VB2OC/YGKEZdW4AO15y3aDJ0y7Yh+oDqQeLxI55GSiOinDrOTToFHViTKf5oKdm158RpBp5g==}
+  '@halogenhq/core@0.8.0':
+    resolution: {integrity: sha512-qU6xUSheQscbQk/MQhahu0yIVSsFMwXtfsSRRqNqLgo7GOqr34lEYlazE3nNoUi4XxjHeaJ4h5rj733m0rR4cA==}
     engines: {node: '>=26'}
     peerDependencies:
       '@inertiajs/core': ^3.11.0
 
-  '@halogenhq/react@0.6.3':
-    resolution: {integrity: sha512-7x0f0n72TPdLogBaeVLx8RfGwnYBdJpXMW/zVPtFGHrf4UKX9BKYzpQ5r3c+SOcq2EIBwBjeQEUnDIaOQMjkcA==}
+  '@halogenhq/react@0.8.0':
+    resolution: {integrity: sha512-HfEo2MiUs3SIzrWDhjdY7udMusm/arLH/aSmG9Co3QMGnI+1hCEJr3V0xnVtY2A4CMbRm+kkAHv8kufMm69MgQ==}
     engines: {node: '>=26'}
     peerDependencies:
       '@inertiajs/core': ^3.11.0
@@ -411,9 +411,6 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
-
-  '@kurkle/color@0.6.6':
-    resolution: {integrity: sha512-Bd1NjGyoe27ExXRIBu13YymFP6k/wFxpUkX97Z3RlofLFV43nECB2G8vETZzcZzz2Ct2oRzwYElX65lxyi5UNg==}
 
   '@lezer/common@1.5.7':
     resolution: {integrity: sha512-3+3PN+M/3xSjrlQz8/wBPOl+JYGJ+G37ZszHfnhphFwj41qPUPxsz4WEic3ZyVpL23rX1qefaGqz0lA7jGUqwg==}
@@ -813,6 +810,17 @@ packages:
 
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
+
+  '@shadcn/react@0.3.1':
+    resolution: {integrity: sha512-2gOR0HDMtWeRsCZfNDaU0YDFdgH3zsDQ6lz67Fv/y/qjY9y+R8kJqAn6q56phqv7/zHi0wqURjntrNO9zL7vnQ==}
+    peerDependencies:
+      '@types/react': '>=19'
+      react: '>=19'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+      react:
+        optional: true
 
   '@shadcn/registry@0.3.1':
     resolution: {integrity: sha512-qxnhhXyx96qmxOmfyTThT26Cpk9HbHZPwpwKDPKG5NFVXXyTKmr07xNT42UYl2oRQa6eLNIo0978zyjAAY36rw==}
@@ -1317,14 +1325,14 @@ packages:
   '@types/validate-npm-package-name@4.0.2':
     resolution: {integrity: sha512-lrpDziQipxCEeK5kWxvljWYhUvOiB2A9izZd9B2AFarYAkqZshb4lPbRs7zKEic6eGtH8V/2qJW+dPp9OtF6bw==}
 
-  '@ui-sdk/core@0.1.0-beta.25':
-    resolution: {integrity: sha512-hKF2mFYdD+nzW8j6M38wXeLPWz/EP1D3DsoXN0XEjnRxTXNgTJvoAiL+MOl7xoqMPqMGQAeKx2shNeRB0xh7yg==}
+  '@ui-sdk/core@0.1.0-beta.26':
+    resolution: {integrity: sha512-VP0AQxU2PBtFuVSXFUew4p80KVy0HuQY9rDKTgqO6C3ipRDeVSEsG7gX/nT3pJmm0Lb0ecXF6aJnURHsvcUuqw==}
 
-  '@ui-sdk/react@0.1.0-beta.25':
-    resolution: {integrity: sha512-v6gJ/VvMJRU0ZjKA6NJ5tqICrembZ4WC8VMY+Yzc+SbnWAZvM3WqKs8v1Q9/UqnWdTaGE4Gfdm8OcgPdfJS+cw==}
+  '@ui-sdk/react@0.1.0-beta.26':
+    resolution: {integrity: sha512-Msmdanp+He6IDc8A45BkzHRaLkXZ9yi3v4PTxl6/+0WJYcLjhPiTUlFEcYUmUFK0ixP6/TBp07ImihhbWYwuTg==}
     peerDependencies:
       '@types/react': '>=19.2.10'
-      '@ui-sdk/core': ^0.1.0-beta.25
+      '@ui-sdk/core': ^0.1.0-beta.26
       react: '>=19'
       react-dom: '>=19'
     peerDependenciesMeta:
@@ -1651,10 +1659,6 @@ packages:
   chalk@6.0.1:
     resolution: {integrity: sha512-/Ce6KNm3vIbWdMlNna6RVIZ/ICQxnJxCicet5LBKK9ZffBkqzDw0xh9EiKSljdRtiIQ1S1z4YgcscUUGzNCWrA==}
     engines: {node: '>=22'}
-
-  chart.js@4.6.3:
-    resolution: {integrity: sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==}
-    engines: {pnpm: '>=12'}
 
   chokidar@3.6.0:
     resolution: {integrity: sha512-7VT13fmjotKpGipCW9JEQAusEPE+Ei8nl6/g4FBAmIm0GOOLMua9NDDo/DWp0ZAxCr3cPq5ZpBqmPAQgDda2Pw==}
@@ -2185,6 +2189,9 @@ packages:
     resolution: {integrity: sha512-w86wgI9XTeaTaqkl7SRAKE18in8zsPsYXmAEZZddCNj2LiqPk8x76w8ukr6Y4SroVdPJ35Bq2JqG+rJW3GR+tQ==}
     engines: {node: '>=16'}
     hasBin: true
+
+  libphonenumber-js@1.13.19:
+    resolution: {integrity: sha512-8M4x3urCocM+QsOy5jX4GQkWFBMCBQEw9GUO8ydnWmeiZhRV9cRLFAnDR/dkwEnlJWNGfe8sBL2/xaAiOf4yNw==}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -3398,42 +3405,12 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       temporal-polyfill: 1.0.9
 
-  '@halogenhq/core@0.6.3(@inertiajs/core@3.12.0)(supports-color@5.5.0)':
+  '@halogenhq/core@0.8.0(@floating-ui/dom@1.8.1)(@inertiajs/core@3.12.0)(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(supports-color@5.5.0)':
     dependencies:
       '@fontsource-variable/inter': 5.3.2
       '@fontsource-variable/jetbrains-mono': 5.3.1
       '@inertiajs/core': 3.12.0
-      '@ui-sdk/core': 0.1.0-beta.25
-      dompurify: 3.5.2
-      eventsource-parser: 4.1.3
-      laravel-precognition: 2.2.0
-      marked: 18.4.4
-      pusher-js: 8.6.0
-      shadcn: 4.24.1(supports-color@5.5.0)
-      tailwindcss: 4.3.5
-      tw-animate-css: 1.5.0
-      uqr: 0.1.3
-      y-protocols: 1.0.7(yjs@13.6.33)
-      yjs: 13.6.33
-    transitivePeerDependencies:
-      - axios
-      - babel-plugin-macros
-      - supports-color
-
-  '@halogenhq/react@0.6.3(@floating-ui/dom@1.8.1)(@inertiajs/core@3.12.0)(@inertiajs/react@3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@5.5.0)':
-    dependencies:
-      '@codemirror/lang-json': 6.0.2
-      '@codemirror/language': 6.13.1
-      '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.5
-      '@fullcalendar/react': 7.2.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
-      '@halogenhq/core': 0.6.3(@inertiajs/core@3.12.0)(supports-color@5.5.0)
-      '@inertiajs/core': 3.12.0
-      '@inertiajs/react': 3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@lezer/highlight': 1.2.5
-      '@tanstack/react-table': 9.3.1(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tiptap/core': 3.35.3(@tiptap/pm@3.35.3)
-      '@tiptap/extension-bubble-menu': 3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)
       '@tiptap/extension-collaboration': 3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)
       '@tiptap/extension-collaboration-caret': 3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)(@tiptap/y-tiptap@3.3.3(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))
       '@tiptap/extension-details': 3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(@tiptap/pm@3.35.3)
@@ -3446,13 +3423,51 @@ snapshots:
       '@tiptap/extension-text-align': 3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))
       '@tiptap/extensions': 3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)
       '@tiptap/pm': 3.35.3
-      '@tiptap/react': 3.35.3(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tiptap/starter-kit': 3.35.3
       '@tiptap/suggestion': 3.35.3(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)
       '@tiptap/y-tiptap': 3.3.3(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
-      '@ui-sdk/core': 0.1.0-beta.25
-      '@ui-sdk/react': 0.1.0-beta.25(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.25)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      chart.js: 4.6.3
+      '@ui-sdk/core': 0.1.0-beta.26
+      dompurify: 3.5.2
+      eventsource-parser: 4.1.3
+      laravel-precognition: 2.2.0
+      libphonenumber-js: 1.13.19
+      marked: 18.4.4
+      pusher-js: 8.6.0
+      shadcn: 4.24.1(supports-color@5.5.0)
+      tailwindcss: 4.3.5
+      tw-animate-css: 1.5.0
+      uqr: 0.1.3
+      y-protocols: 1.0.7(yjs@13.6.33)
+      yjs: 13.6.33
+    transitivePeerDependencies:
+      - '@floating-ui/dom'
+      - '@tiptap/extension-text-style'
+      - axios
+      - babel-plugin-macros
+      - prosemirror-model
+      - prosemirror-state
+      - prosemirror-view
+      - supports-color
+
+  '@halogenhq/react@0.8.0(@floating-ui/dom@1.8.1)(@inertiajs/core@3.12.0)(@inertiajs/react@3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)(supports-color@5.5.0)':
+    dependencies:
+      '@codemirror/lang-json': 6.0.2
+      '@codemirror/language': 6.13.1
+      '@codemirror/state': 6.7.6
+      '@codemirror/view': 6.44.5
+      '@fullcalendar/react': 7.2.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
+      '@halogenhq/core': 0.8.0(@floating-ui/dom@1.8.1)(@inertiajs/core@3.12.0)(@tiptap/extension-text-style@3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3)))(prosemirror-model@1.26.0)(prosemirror-state@1.4.4)(prosemirror-view@1.45.0)(supports-color@5.5.0)
+      '@inertiajs/core': 3.12.0
+      '@inertiajs/react': 3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@lezer/highlight': 1.2.5
+      '@shadcn/react': 0.3.1(@types/react@19.3.4)(react@19.3.1)
+      '@tanstack/react-table': 9.3.1(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@tiptap/core': 3.35.3(@tiptap/pm@3.35.3)
+      '@tiptap/extension-bubble-menu': 3.35.3(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)
+      '@tiptap/pm': 3.35.3
+      '@tiptap/react': 3.35.3(@floating-ui/dom@1.8.1)(@tiptap/core@3.35.3(@tiptap/pm@3.35.3))(@tiptap/pm@3.35.3)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@ui-sdk/core': 0.1.0-beta.26
+      '@ui-sdk/react': 0.1.0-beta.26(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.26)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       class-variance-authority: 0.7.1
       cn: 0.5.2
       codemirror: 6.0.2
@@ -3460,6 +3475,7 @@ snapshots:
       lucide-react: 1.89.0(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
+      recharts: 3.11.3(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1)
       temporal-polyfill: 1.0.9
       y-protocols: 1.0.7(yjs@13.6.33)
       yjs: 13.6.33
@@ -3473,6 +3489,8 @@ snapshots:
       - prosemirror-model
       - prosemirror-state
       - prosemirror-view
+      - react-is
+      - redux
       - supports-color
 
   '@inertiajs/core@3.12.0':
@@ -3524,8 +3542,6 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
-
-  '@kurkle/color@0.6.6': {}
 
   '@lezer/common@1.5.7': {}
 
@@ -3763,6 +3779,11 @@ snapshots:
   '@rolldown/pluginutils@1.1.2': {}
 
   '@sec-ant/readable-stream@0.4.1': {}
+
+  '@shadcn/react@0.3.1(@types/react@19.3.4)(react@19.3.1)':
+    optionalDependencies:
+      '@types/react': 19.3.4
+      react: 19.3.1
 
   '@shadcn/registry@0.3.1(supports-color@5.5.0)':
     dependencies:
@@ -4258,11 +4279,11 @@ snapshots:
 
   '@types/validate-npm-package-name@4.0.2': {}
 
-  '@ui-sdk/core@0.1.0-beta.25': {}
+  '@ui-sdk/core@0.1.0-beta.26': {}
 
-  '@ui-sdk/react@0.1.0-beta.25(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.25)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ui-sdk/react@0.1.0-beta.26(@types/react@19.3.4)(@ui-sdk/core@0.1.0-beta.26)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.25
+      '@ui-sdk/core': 0.1.0-beta.26
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:
@@ -4512,10 +4533,6 @@ snapshots:
   chalk@5.6.2: {}
 
   chalk@6.0.1: {}
-
-  chart.js@4.6.3:
-    dependencies:
-      '@kurkle/color': 0.6.6
 
   chokidar@3.6.0:
     dependencies:
@@ -4951,6 +4968,8 @@ snapshots:
   lib0@0.2.121:
     dependencies:
       isomorphic.js: 0.2.5
+
+  libphonenumber-js@1.13.19: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true
