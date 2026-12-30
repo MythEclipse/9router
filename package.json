@@ -43,7 +43,7 @@
         "recharts": "^3.11.3",
         "tailwindcss": "^4.3.3",
         "typescript": "^5.9.3",
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
         "zustand": "^5.1.1"
     },
     "devDependencies": {
@@ -57,7 +57,7 @@
     "overrides": {
         "dompurify": "^3.5.2",
         "semver": "^7.8.6",
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
     },
     "engines": {
         "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
