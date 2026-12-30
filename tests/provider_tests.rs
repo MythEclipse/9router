@@ -144,13 +144,41 @@ async fn provider_single_batch_and_model_tests_probe_upstream_with_real_payload(
     assert_eq!(model_res["probed"], json!(true));
     assert_eq!(model_res["model"], json!("gpt-4o-mini"));
 
-    // Confirm real OpenAI chat completions payload was sent
-    let calls = recorded.lock().unwrap();
-    assert!(!calls.is_empty());
-    let (auth, sent_body) = &calls[0];
-    assert_eq!(auth.as_deref(), Some("Bearer good-key"));
-    assert!(sent_body["messages"].is_array());
-    assert_eq!(sent_body["max_tokens"], json!(1));
-    assert!(sent_body["stream"].is_boolean());
-    assert!(sent_body["model"].is_string());
+    // Confirm real OpenAI chat completions payload was sent with randomized bounded probe params
+    {
+        let calls = recorded.lock().unwrap();
+        assert!(!calls.is_empty());
+        let (auth, sent_body) = &calls[0];
+        assert_eq!(auth.as_deref(), Some("Bearer good-key"));
+        assert!(sent_body["messages"].is_array());
+        let max_tokens = sent_body["max_tokens"].as_u64().expect("max_tokens should be integer");
+        assert!((16..=32).contains(&max_tokens), "unexpected max_tokens: {max_tokens}");
+        assert!(sent_body["stream"].is_boolean());
+        assert!(sent_body["model"].is_string());
+        let first_prompt = sent_body["messages"][0]["content"].as_str().unwrap_or("");
+        assert!(!first_prompt.is_empty(), "probe prompt should not be empty");
+    }
+
+    // Confirm probe requests are recorded in usage history & request details for live dashboard
+    let usage_logs: Value = app
+        .get("/api/usage/history")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .json();
+    let entries = usage_logs
+        .as_array()
+        .or_else(|| usage_logs.get("history").and_then(Value::as_array))
+        .or_else(|| usage_logs.get("logs").and_then(Value::as_array))
+        .or_else(|| usage_logs.get("entries").and_then(Value::as_array))
+        .expect("usage history array");
+    let model_test_entry = entries
+        .iter()
+        .find(|e| e.get("endpoint").and_then(Value::as_str) == Some("/api/models/test"))
+        .expect("expected /api/models/test entry in usage history");
+    assert_eq!(model_test_entry["provider"], json!("openai"));
+    assert_eq!(model_test_entry["model"], json!("gpt-4o-mini"));
+    assert_eq!(model_test_entry["status"], json!("success"));
+    assert_eq!(model_test_entry["promptTokens"], json!(1));
+    assert_eq!(model_test_entry["completionTokens"], json!(1));
 }

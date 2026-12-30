@@ -5195,9 +5195,182 @@ async fn persist_probe_status(connection_id: &str, valid: bool, error: Option<&s
     let _ = crate::services::storage::providers::update(connection_id, &patch).await;
 }
 
+fn random_probe_prompt() -> String {
+    let bytes = *uuid::Uuid::new_v4().as_bytes();
+    let idx = (bytes[0] as usize) % 10;
+    let a = (bytes[1] % 9) + 1;
+    let b = (bytes[2] % 9) + 1;
+    let code = format!("{:02x}{:02x}", bytes[3], bytes[4]);
+    match idx {
+        0 => format!("What is {a} + {b}? Reply with just the number."),
+        1 => format!("Repeat this code: {code}"),
+        2 => format!("Confirm check {code} in one word."),
+        3 => "Reply with a single word: OK.".to_string(),
+        4 => "Say hello in one word.".to_string(),
+        5 => "Respond with ready.".to_string(),
+        6 => "Name one primary color.".to_string(),
+        7 => "What comes after Tuesday? One word.".to_string(),
+        8 => "What is the opposite of hot? One word.".to_string(),
+        _ => format!("Echo {a}-{b} briefly."),
+    }
+}
+
+fn random_probe_max_tokens() -> u64 {
+    let b = uuid::Uuid::new_v4().as_bytes()[0];
+    16 + (b % 17) as u64
+}
+
+fn extract_usage_from_value(v: &Value) -> (i64, i64, i64) {
+    let mut prompt = 0i64;
+    let mut completion = 0i64;
+    let mut cached = 0i64;
+
+    let (op, oc) = usage_from_openai(v);
+    let ocached = cached_tokens_from_openai(v);
+    prompt = prompt.max(op);
+    completion = completion.max(oc);
+    cached = cached.max(ocached);
+
+    for usage in [
+        v.get("usage"),
+        v.get("response").and_then(|r| r.get("usage")),
+        v.get("message").and_then(|m| m.get("usage")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(p) = prompt_tokens_from_claude(usage) {
+            prompt = prompt.max(p);
+        }
+        if let Some(p) = usage.get("input_tokens").and_then(Value::as_i64) {
+            prompt = prompt.max(p);
+        }
+        if let Some(c) = usage.get("output_tokens").and_then(Value::as_i64) {
+            completion = completion.max(c);
+        }
+        cached = cached.max(cached_tokens_from_usage(usage));
+    }
+
+    for meta in [
+        v.get("usageMetadata"),
+        v.get("response").and_then(|r| r.get("usageMetadata")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(p) = meta.get("promptTokenCount").and_then(Value::as_i64) {
+            prompt = prompt.max(p);
+        }
+        if let Some(c) = meta.get("candidatesTokenCount").and_then(Value::as_i64) {
+            completion = completion.max(c);
+        }
+        if let Some(c) = meta.get("cachedContentTokenCount").and_then(Value::as_i64) {
+            cached = cached.max(c);
+        }
+    }
+
+    (prompt, completion, cached)
+}
+
+fn extract_probe_usage(raw: &str) -> (i64, i64, i64) {
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        return extract_usage_from_value(&v);
+    }
+    let mut prompt = 0i64;
+    let mut completion = 0i64;
+    let mut cached = 0i64;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let Some(data) = trimmed.strip_prefix("data:") else {
+            continue;
+        };
+        let payload = data.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(payload) {
+            let (p, c, ca) = extract_usage_from_value(&v);
+            prompt = prompt.max(p);
+            completion = completion.max(c);
+            cached = cached.max(ca);
+        }
+    }
+    (prompt, completion, cached)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_probe_usage(
+    provider_alias: &str,
+    model_id: &str,
+    model_ref: &str,
+    connection_id: Option<&str>,
+    endpoint: &str,
+    status: &str,
+    latency_ms: i64,
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    cached_tokens: i64,
+    request_body: &Value,
+    response_body: Value,
+) {
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let cost = if status == "success" {
+        estimate_request_cost(provider_alias, model_id, prompt_tokens, completion_tokens).await
+    } else {
+        0.0
+    };
+    let meta = json!({ "probe": true }).to_string();
+    let _ = usage::record(&usage::UsageEntry {
+        provider: provider_alias,
+        model: model_id,
+        requested_model: Some(model_ref),
+        is_combo: false,
+        connection_id,
+        api_key: None,
+        endpoint,
+        prompt_tokens,
+        completion_tokens,
+        cached_tokens,
+        cost,
+        status,
+        request_id: &request_id,
+        latency_ms: Some(latency_ms),
+        ttft_ms: None,
+        cached: cached_tokens > 0,
+        meta: Some(&meta),
+    })
+    .await;
+    let _ = crate::services::storage::observability::insert_request_detail(&json!({
+        "id": request_id,
+        "provider": provider_alias,
+        "model": model_id,
+        "connectionId": connection_id,
+        "status": status,
+        "endpoint": endpoint,
+        "client": "probe",
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "latencyMs": latency_ms,
+        "request": request_body,
+        "response": response_body,
+    }))
+    .await;
+    let prov_upper = provider_alias.to_ascii_uppercase();
+    let icon = if status == "success" { "✓" } else { "✗" };
+    crate::services::console_log::push(format!(
+        "[INFO] [TEST] {prov_upper} | {model_id} | {icon} {status} {latency_ms}ms · IN {prompt_tokens} · OUT {completion_tokens}"
+    ));
+}
+
 /// Probe a stored provider connection using the exact same upstream URL, auth headers,
 /// proxy resolution, OAuth refresh, and request body translation as real client traffic.
 pub async fn probe_connection(connection: &Value, model_override: Option<&str>) -> Value {
+    probe_connection_with_endpoint(connection, model_override, "/api/providers/test").await
+}
+
+/// Probe a stored provider connection and record the attempt in usage history & live logs
+/// under the given `endpoint` label (e.g. `"/api/models/test"`).
+pub async fn probe_connection_with_endpoint(connection: &Value, model_override: Option<&str>, endpoint: &str) -> Value {
     let started = std::time::Instant::now();
     let connection_id = connection.get("id").and_then(Value::as_str).unwrap_or("");
     let connection_name = connection
@@ -5275,8 +5448,8 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
 
     let probe_input = json!({
         "model": model_ref,
-        "messages": [{ "role": "user", "content": "ping" }],
-        "max_tokens": 1,
+        "messages": [{ "role": "user", "content": random_probe_prompt() }],
+        "max_tokens": random_probe_max_tokens(),
         "stream": false,
     });
     let (upstream_body, _) = build_upstream_body(
@@ -5339,6 +5512,10 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
         };
 
         let latency_ms = started.elapsed().as_millis() as u64;
+        let conn_id_opt = upstream
+            .connection_id
+            .as_deref()
+            .or((!connection_id.is_empty()).then_some(connection_id));
         match send_res {
             Ok(resp) => {
                 let status = resp.status().as_u16();
@@ -5361,7 +5538,28 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
                     upstream = rebuilt;
                     continue;
                 }
+                let raw = resp.text().await;
                 if (200..300).contains(&status) {
+                    let (prompt_tokens, completion_tokens, cached_tokens) = extract_probe_usage(&raw);
+                    let resp_json = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| {
+                        let snippet: String = raw.chars().take(1024).collect();
+                        json!({ "statusCode": status, "body": snippet })
+                    });
+                    record_probe_usage(
+                        provider_alias,
+                        &model_id,
+                        &model_ref,
+                        conn_id_opt,
+                        endpoint,
+                        "success",
+                        latency_ms as i64,
+                        prompt_tokens,
+                        completion_tokens,
+                        cached_tokens,
+                        &upstream_body,
+                        resp_json,
+                    )
+                    .await;
                     persist_probe_status(connection_id, true, None).await;
                     return json!({
                         "connectionId": connection_id,
@@ -5377,13 +5575,46 @@ pub async fn probe_connection(connection: &Value, model_override: Option<&str>) 
                         "diagnosis": Value::Null,
                     });
                 }
-                let raw = resp.text().await;
                 let err = extract_probe_error(&raw, status);
                 let diag = classify_probe_status(status);
+                let resp_json = json!({
+                    "statusCode": status,
+                    "error": err,
+                });
+                record_probe_usage(
+                    provider_alias,
+                    &model_id,
+                    &model_ref,
+                    conn_id_opt,
+                    endpoint,
+                    "error",
+                    latency_ms as i64,
+                    0,
+                    0,
+                    0,
+                    &upstream_body,
+                    resp_json,
+                )
+                .await;
                 persist_probe_status(connection_id, false, Some(&err)).await;
                 return make_err(status, diag, err, latency_ms);
             }
             Err(err) => {
+                record_probe_usage(
+                    provider_alias,
+                    &model_id,
+                    &model_ref,
+                    conn_id_opt,
+                    endpoint,
+                    "error",
+                    latency_ms as i64,
+                    0,
+                    0,
+                    0,
+                    &upstream_body,
+                    json!({ "error": err }),
+                )
+                .await;
                 persist_probe_status(connection_id, false, Some(&err)).await;
                 return make_err(0, "network_error", err, latency_ms);
             }

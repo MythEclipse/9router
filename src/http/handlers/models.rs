@@ -229,7 +229,12 @@ pub async fn test_model(request: Request) -> laravel::Result<Json<Value>> {
             .iter()
             .find(|c| c.get("isActive").and_then(Value::as_bool).unwrap_or(true));
         if let Some(conn) = active_conn {
-            let mut result = crate::services::gateway::chat::probe_connection(conn, Some(model_id)).await;
+            let mut result = crate::services::gateway::chat::probe_connection_with_endpoint(
+                conn,
+                Some(model_id),
+                "/api/models/test",
+            )
+            .await;
             if let Some(obj) = result.as_object_mut() {
                 obj.insert("kind".into(), json!("provider"));
                 obj.insert("probed".into(), json!(true));
@@ -261,7 +266,12 @@ pub async fn test_model(request: Request) -> laravel::Result<Json<Value>> {
                 .iter()
                 .find(|c| c.get("isActive").and_then(Value::as_bool).unwrap_or(true))
             {
-                let mut result = crate::services::gateway::chat::probe_connection(conn, Some(model)).await;
+                let mut result = crate::services::gateway::chat::probe_connection_with_endpoint(
+                    conn,
+                    Some(model),
+                    "/api/models/test",
+                )
+                .await;
                 if let Some(obj) = result.as_object_mut() {
                     obj.insert("kind".into(), json!("registry"));
                     obj.insert("probed".into(), json!(true));
