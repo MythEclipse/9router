@@ -282,3 +282,86 @@ pub async fn fetch_connection_quota(connection_id: &str, force: bool) -> laravel
 pub async fn observe_connection_quota(connection_id: &str) {
     let _ = fetch_connection_quota(connection_id, true).await;
 }
+
+const PROACTIVE_QUOTA_MAX_AGE_MS: i64 = 5 * 60 * 1000;
+const PROACTIVE_ATTEMPT_COOLDOWN: Duration = Duration::from_secs(60);
+const COLD_PRIME_TIMEOUT: Duration = Duration::from_millis(2000);
+
+fn proactive_attempts() -> &'static Mutex<HashMap<String, Instant>> {
+    static ATTEMPTS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    ATTEMPTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Prime or refresh cached quota observations for usage-eligible connections.
+///
+/// On a cold cache (no eligible connection has an observation yet), awaits up
+/// to `COLD_PRIME_TIMEOUT` in parallel so the first request already skips `<5%`
+/// accounts; otherwise refreshes stale (>5m) observations in the background.
+pub async fn prime_connections_if_needed(connections: &[Value], provider_id: &str) {
+    if cfg!(test) || std::env::var("APP_ENV").as_deref() == Ok("testing") {
+        return;
+    }
+    let node = if is_compatible_provider(provider_id) {
+        provider_nodes::list()
+            .await
+            .ok()
+            .and_then(|list| {
+                list.into_iter()
+                    .find(|n| n.get("id").and_then(Value::as_str) == Some(provider_id))
+            })
+    } else {
+        None
+    };
+
+    let now = Instant::now();
+    let mut to_refresh: Vec<String> = Vec::new();
+    let mut any_warm = false;
+
+    for conn in connections {
+        let Some(conn_id) = conn.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let auth_type = conn.get("authType").and_then(Value::as_str).unwrap_or("oauth");
+        if !is_usage_eligible(provider_id, auth_type, node.as_ref()) {
+            continue;
+        }
+        if crate::services::gateway::account_rotation::has_fresh_quota_observation(
+            conn_id,
+            PROACTIVE_QUOTA_MAX_AGE_MS,
+        ) {
+            any_warm = true;
+            continue;
+        }
+        if crate::services::gateway::account_rotation::has_fresh_quota_observation(conn_id, i64::MAX) {
+            any_warm = true;
+        }
+        let mut guard = proactive_attempts().lock().unwrap_or_else(|e| e.into_inner());
+        if guard
+            .get(conn_id)
+            .is_some_and(|last| now.duration_since(*last) < PROACTIVE_ATTEMPT_COOLDOWN)
+        {
+            continue;
+        }
+        guard.insert(conn_id.to_string(), now);
+        to_refresh.push(conn_id.to_string());
+    }
+
+    if to_refresh.is_empty() {
+        return;
+    }
+
+    if any_warm {
+        for cid in to_refresh {
+            laravel::task::spawn(async move {
+                let _ = fetch_connection_quota(&cid, false).await;
+            });
+        }
+    } else {
+        let futs = to_refresh
+            .into_iter()
+            .map(|cid| async move {
+                let _ = fetch_connection_quota(&cid, false).await;
+            });
+        let _ = tokio::time::timeout(COLD_PRIME_TIMEOUT, futures::future::join_all(futs)).await;
+    }
+}

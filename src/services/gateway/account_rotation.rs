@@ -26,6 +26,7 @@ const DEFAULT_STICKY_LIMIT: i64 = 3;
 #[derive(Clone, Debug)]
 struct QuotaObservation {
     quotas: Value,
+    observed_at_ms: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -127,7 +128,34 @@ pub fn prime_quota_observation(connection_id: &str, _provider: &str, quotas: &Va
         return;
     }
     let mut guard = quota_cache().lock().unwrap_or_else(|e| e.into_inner());
-    guard.insert(connection_id.to_string(), QuotaObservation { quotas: quotas.clone() });
+    guard.insert(
+        connection_id.to_string(),
+        QuotaObservation {
+            quotas: quotas.clone(),
+            observed_at_ms: Utc::now().timestamp_millis(),
+        },
+    );
+}
+
+pub fn has_fresh_quota_observation(connection_id: &str, max_age_ms: i64) -> bool {
+    if connection_id.is_empty() {
+        return false;
+    }
+    let guard = quota_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(obs) = guard.get(connection_id) else {
+        return false;
+    };
+    Utc::now().timestamp_millis().saturating_sub(obs.observed_at_ms) <= max_age_ms
+}
+
+/// Minimum remaining quota percentage required before an account is skipped (default 5%).
+pub fn quota_min_pct() -> f64 {
+    std::env::var("QUOTA_MIN_PCT")
+        .or_else(|_| std::env::var("CODEBUDDY_PAID_QUOTA_MIN_PCT"))
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 100.0)
+        .unwrap_or(5.0)
 }
 
 pub fn codebuddy_paid_quota_min_pct() -> f64 {
@@ -135,7 +163,7 @@ pub fn codebuddy_paid_quota_min_pct() -> f64 {
         .ok()
         .and_then(|s| s.trim().parse::<f64>().ok())
         .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 100.0)
-        .unwrap_or(5.0)
+        .unwrap_or_else(quota_min_pct)
 }
 
 pub fn is_codebuddy_provider(provider_id: &str) -> bool {
@@ -536,7 +564,7 @@ pub fn find_connection_quota_block(connection_id: &str, min_remaining_pct: f64) 
     let mut pooled: Vec<(&str, &Value)> = Vec::new();
     let mut hard: Vec<(&str, &Value)> = Vec::new();
     for (k, v) in map {
-        if !v.is_object() {
+        if !v.is_object() || v.get("unlimited").and_then(Value::as_bool) == Some(true) {
             continue;
         }
         if v.get("pooled").and_then(Value::as_bool) == Some(true) {
@@ -546,19 +574,31 @@ pub fn find_connection_quota_block(connection_id: &str, min_remaining_pct: f64) 
         }
     }
 
+    let fallback_reset_ms = obs.observed_at_ms + MAX_RATE_LIMIT_COOLDOWN_MS;
+    let resolve_reset = |row: &Value| -> Option<(String, i64)> {
+        if let Some(reset_ms) = row.get("resetAt").and_then(parse_ts_ms) {
+            if reset_ms > now_ms {
+                return DateTime::from_timestamp_millis(reset_ms).map(|dt| (dt.to_rfc3339(), reset_ms));
+            }
+            if obs.observed_at_ms > reset_ms && fallback_reset_ms > now_ms {
+                return DateTime::from_timestamp_millis(fallback_reset_ms)
+                    .map(|dt| (dt.to_rfc3339(), fallback_reset_ms));
+            }
+            return None;
+        }
+        if fallback_reset_ms > now_ms {
+            return DateTime::from_timestamp_millis(fallback_reset_ms)
+                .map(|dt| (dt.to_rfc3339(), fallback_reset_ms));
+        }
+        None
+    };
+
     let latest_reset = |rows: &[(&str, &Value)]| -> Option<QuotaBlock> {
         let mut best: Option<QuotaBlock> = None;
         for (key, row) in rows {
-            let Some(reset_val) = row.get("resetAt") else {
+            let Some((reset_at, reset_ms)) = resolve_reset(row) else {
                 continue;
             };
-            let Some(reset_ms) = parse_ts_ms(reset_val) else {
-                continue;
-            };
-            if reset_ms <= now_ms {
-                continue;
-            }
-            let reset_at = DateTime::from_timestamp_millis(reset_ms)?.to_rfc3339();
             if best.as_ref().is_none_or(|b| reset_ms > b.reset_ms) {
                 best = Some(QuotaBlock {
                     label: (*key).to_string(),
@@ -615,14 +655,12 @@ pub fn find_connection_quota_block(connection_id: &str, min_remaining_pct: f64) 
             pct <= 0.0
         };
         if exhausted
-            && let Some(reset_ms) = row.get("resetAt").and_then(parse_ts_ms)
-            && reset_ms > now_ms
-            && let Some(dt) = DateTime::from_timestamp_millis(reset_ms)
+            && let Some((reset_at, reset_ms)) = resolve_reset(row)
             && hard_block.as_ref().is_none_or(|b| reset_ms > b.reset_ms)
         {
             hard_block = Some(QuotaBlock {
                 label: (*key).to_string(),
-                reset_at: dt.to_rfc3339(),
+                reset_at,
                 reset_ms,
             });
         }
@@ -706,7 +744,7 @@ pub fn is_conn_locked_for_request(provider_id: &str, conn: &Value, model: Option
             return true;
         }
     } else if let Some(conn_id) = conn.get("id").and_then(Value::as_str)
-        && find_connection_quota_block(conn_id, 0.0).is_some()
+        && find_connection_quota_block(conn_id, quota_min_pct()).is_some()
     {
         return true;
     }
@@ -799,13 +837,15 @@ pub async fn select_ordered_connections(
         };
     }
 
+    crate::services::quota::prime_connections_if_needed(&all, provider_id).await;
+
     let is_cb = is_codebuddy_provider(provider_id);
     let is_cb_free = is_cb && model.is_some_and(is_codebuddy_free_model);
     let is_cb_paid = is_cb && model.is_some() && !is_cb_free;
     let min_pct = if is_cb_paid {
         codebuddy_paid_quota_min_pct()
     } else {
-        0.0
+        quota_min_pct()
     };
 
     let mut available: Vec<Value> = Vec::new();
@@ -1011,8 +1051,13 @@ pub fn check_fallback_error(status: u16, error_text: &str, backoff_level: i64, p
         "rate limit",
         "too many requests",
         "quota exceeded",
+        "quota exhausted",
+        "insufficient quota",
         "insufficient credit",
         "credit balance is too low",
+        "reached the limit",
+        "monthly_request_count",
+        "freeusagelimiterror",
         "at capacity",
         "over capacity",
         "no capacity",
@@ -1022,9 +1067,14 @@ pub fn check_fallback_error(status: u16, error_text: &str, backoff_level: i64, p
     ] {
         if lower.contains(rule) {
             let next = (backoff_level + 1).min(BACKOFF_MAX_LEVEL);
+            let cooldown_ms = if lower.contains("monthly_request_count") {
+                MAX_RATE_LIMIT_COOLDOWN_MS
+            } else {
+                get_quota_cooldown(next)
+            };
             return FallbackDecision {
                 should_fallback: true,
-                cooldown_ms: get_quota_cooldown(next),
+                cooldown_ms,
                 new_backoff_level: Some(next),
             };
         }
@@ -1191,6 +1241,14 @@ pub async fn mark_account_unavailable(
         json!(decision.new_backoff_level.unwrap_or(backoff_level)),
     );
 
+    let auth_type = connection
+        .get("authType")
+        .and_then(Value::as_str)
+        .unwrap_or("oauth");
+    let should_observe_quota = is_cb_paid_quota
+        || ((status == 429 || status == 402 || is_codebuddy_credit_exhausted_text(error_text))
+            && crate::services::quota::is_usage_eligible(provider_id, auth_type, None));
+
     if mark_cb_free_lock {
         patch.insert(MODEL_LOCK_CODEBUDDY_FREE.into(), json!(lock_until));
     } else if is_cb_paid_quota {
@@ -1205,6 +1263,13 @@ pub async fn mark_account_unavailable(
         patch.insert("testStatus".into(), json!("unavailable"));
         patch.insert("rateLimitCount".into(), json!(count));
         patch.insert("lastRateLimitAt".into(), json!(now_ms));
+        if should_observe_quota {
+            invalidate_quota_observation(conn_id);
+            let cid = conn_id.to_string();
+            laravel::task::spawn(async move {
+                crate::services::quota::observe_connection_quota(&cid).await;
+            });
+        }
     }
 
     let _ = provider_store::update(conn_id, &Value::Object(patch)).await;

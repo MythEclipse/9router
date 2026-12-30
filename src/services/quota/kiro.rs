@@ -33,28 +33,40 @@ fn parse_kiro_payload(data: &Value) -> Value {
                     "remaining": (total - used).max(0.0),
                     "resetAt": reset_at,
                     "unlimited": false,
+                    "pooled": true,
                 }),
             );
             if let Some(ft) = b.get("freeTrialInfo") {
+                let ft_status = ft
+                    .get("freeTrialStatus")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_uppercase();
+                let exp = ft
+                    .get("freeTrialExpiry")
+                    .and_then(parse_reset_time)
+                    .or_else(|| reset_at.clone());
+                let exp_ms = ft.get("freeTrialExpiry").and_then(crate::services::quota::parse_timestamp_ms);
+                let is_expired = ft_status == "EXPIRED"
+                    || exp_ms.is_some_and(|ms| ms <= chrono::Utc::now().timestamp_millis());
                 let fu = ft
                     .get("currentUsageWithPrecision")
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0);
                 let ftot = ft.get("usageLimitWithPrecision").and_then(Value::as_f64).unwrap_or(0.0);
-                let exp = ft
-                    .get("freeTrialExpiry")
-                    .and_then(parse_reset_time)
-                    .or_else(|| reset_at.clone());
-                quotas.insert(
-                    format!("{rt}_freetrial"),
-                    json!({
-                        "used": fu,
-                        "total": ftot,
-                        "remaining": (ftot - fu).max(0.0),
-                        "resetAt": exp,
-                        "unlimited": false,
-                    }),
-                );
+                if !is_expired && ftot > 0.0 {
+                    quotas.insert(
+                        format!("{rt}_freetrial"),
+                        json!({
+                            "used": fu,
+                            "total": ftot,
+                            "remaining": (ftot - fu).max(0.0),
+                            "resetAt": exp,
+                            "unlimited": false,
+                            "pooled": true,
+                        }),
+                    );
+                }
             }
         }
     }

@@ -384,3 +384,109 @@ async fn nvidia_provider_never_locks_account(_app: Application) {
     assert_eq!(sel.connections.len(), 1);
     assert!(sel.all_locked_retry_after.is_none());
 }
+
+#[laravel::test]
+async fn kiro_and_other_providers_skip_below_five_percent_quota_and_lock_monthly_402(_app: Application) {
+    use app::services::gateway::account_rotation::{
+        clear_quota_observations, is_conn_locked_for_request, mark_account_unavailable, prime_quota_observation,
+        reset_rotation_cursors, select_ordered_connections,
+    };
+    use app::services::storage::providers;
+
+    reset_rotation_cursors();
+    clear_quota_observations();
+
+    let kiro_low = providers::create(&json!({
+        "id": "kiro-acc-low",
+        "provider": "kiro",
+        "name": "kiro-low",
+        "authType": "oauth",
+        "accessToken": "tok-low",
+        "isActive": true,
+        "priority": 1,
+    }))
+    .await
+    .unwrap();
+
+    let kiro_ok = providers::create(&json!({
+        "id": "kiro-acc-ok",
+        "provider": "kiro",
+        "name": "kiro-ok",
+        "authType": "oauth",
+        "accessToken": "tok-ok",
+        "isActive": true,
+        "priority": 2,
+    }))
+    .await
+    .unwrap();
+
+    // 4% remaining (2/50) without resetAt -> still skipped (< 5%)
+    prime_quota_observation(
+        "kiro-acc-low",
+        "kiro",
+        &json!({
+            "agentic_request": { "used": 48.0, "total": 50.0, "unlimited": false, "pooled": true }
+        }),
+    );
+    // 10% remaining (5/50) -> usable (>= 5%)
+    prime_quota_observation(
+        "kiro-acc-ok",
+        "kiro",
+        &json!({
+            "agentic_request": { "used": 50.0, "total": 50.0, "unlimited": false, "pooled": true },
+            "agentic_request_freetrial": { "used": 450.0, "total": 500.0, "resetAt": "2099-12-01T00:00:00Z", "unlimited": false, "pooled": true }
+        }),
+    );
+
+    assert!(is_conn_locked_for_request(
+        "kiro",
+        &kiro_low,
+        Some("qwen3-coder-next")
+    ));
+    assert!(!is_conn_locked_for_request(
+        "kiro",
+        &kiro_ok,
+        Some("qwen3-coder-next")
+    ));
+
+    let sel = select_ordered_connections("kiro", "kiro", Some("qwen3-coder-next")).await;
+    assert_eq!(sel.connections.len(), 1);
+    assert_eq!(sel.connections[0]["id"], json!("kiro-acc-ok"));
+
+    // Other providers (e.g. claude) also skip below 5%
+    let claude_low = providers::create(&json!({
+        "id": "claude-acc-low",
+        "provider": "claude",
+        "name": "claude-low",
+        "authType": "oauth",
+        "accessToken": "tok-c",
+        "isActive": true,
+    }))
+    .await
+    .unwrap();
+    prime_quota_observation(
+        "claude-acc-low",
+        "claude",
+        &json!({
+            "five_hour": { "remainingPercentage": 3.5, "resetAt": "2099-12-01T00:00:00Z", "unlimited": false }
+        }),
+    );
+    assert!(is_conn_locked_for_request(
+        "claude",
+        &claude_low,
+        Some("claude-sonnet-4-5")
+    ));
+
+    // Kiro 402 MONTHLY_REQUEST_COUNT uses 30m cooldown instead of 2m auth cooldown
+    let decision = mark_account_unavailable(
+        &kiro_ok,
+        402,
+        r#"{"message":"You have reached the limit.","reason":"MONTHLY_REQUEST_COUNT"}"#,
+        "kiro",
+        Some("qwen3-coder-next"),
+        None,
+    )
+    .await;
+    assert!(decision.should_fallback);
+    assert_eq!(decision.cooldown_ms, 30 * 60 * 1000);
+}
