@@ -8,7 +8,7 @@ use crate::services::quota::parse_reset_time;
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1";
 const RESET_URL: &str = "https://api.anthropic.com/api/oauth/usage/reset";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const CLAUDE_UA: &str = "claude-cli/2.1.337 (external, cli)";
+const CLAUDE_UA: &str = "claude-cli/2.1.358 (external, cli)";
 
 fn parse_window(window: &Value) -> Option<Value> {
     let used = window.get("utilization").and_then(Value::as_f64)?;

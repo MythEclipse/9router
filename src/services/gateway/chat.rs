@@ -724,9 +724,9 @@ fn normalize_tokenrouter_body(body: &mut Value) {
     }
 }
 
-pub const DEEPAI_CODE_LANE: &str = "6";
-/// Measured usable prompt budget for DeepAI Code. Both 0.3.37 and 0.3.61
-/// advertise 320k client-side, but upstream silently empties or front-truncates
+pub const DEEPAI_CODE_LANE: &str = "10";
+/// Measured usable prompt budget for DeepAI Code. Verified 0.3.63 sends
+/// `X-DeepAI-Code-Theos: 10`; upstream silently empties or front-truncates
 /// threads past ~50k tokens.
 pub const DEEPAI_CODE_CONTEXT_BUDGET: usize = 50_000;
 const DEEPAI_CODE_SYSTEM_FILLER: &str = "You are DeepAI Code.";

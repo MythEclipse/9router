@@ -29,9 +29,9 @@ export function mapStainlessArch() {
 export const ANTHROPIC_API_VERSION = "2023-06-01"
 // Floor version only; the live value comes from npm (utils/claudeCliVersion.js)
 // and outbound claude-cli/x.y.z headers are rewritten in proxyAwareFetch.
-// Kept level with the installed CLI (2.1.337) so a failed lookup still sends a
+// Kept level with the installed CLI (2.1.358) so a failed lookup still sends a
 // version Anthropic accepts.
-export const CLAUDE_CLI_VERSION = "2.1.337"
+export const CLAUDE_CLI_VERSION = "2.1.358"
 setClaudeCliFallback(CLAUDE_CLI_VERSION)
 
 // Verbatim from the installed CLI (claude-cli 2.1.337, captured 2026-12-07 on

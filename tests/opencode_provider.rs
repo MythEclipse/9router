@@ -80,9 +80,9 @@ fn opencode_endpoint_routing_covers_free_responses_messages_zen_and_go() {
 
 #[test]
 fn opencode_identity_session_lifecycle_and_headers() {
-    assert!(has_valid_opencode_version("opencode/latest/2.6.7/cli"));
-    assert!(has_valid_opencode_version("opencode/latest/2.6.6/cli"));
-    assert!(!has_valid_opencode_version("opencode/latest/2.6.5/cli"));
+    assert!(has_valid_opencode_version("opencode/latest/2.7.1/cli"));
+    assert!(has_valid_opencode_version("opencode/latest/2.7.0/cli"));
+    assert!(!has_valid_opencode_version("opencode/latest/2.6.7/cli"));
     assert!(!has_valid_opencode_version("curl/8.5.0"));
 
     let empty = DownstreamHeaders::default();
@@ -114,7 +114,7 @@ fn opencode_identity_session_lifecycle_and_headers() {
         &empty,
     );
     assert_eq!(headers["authorization"], "Bearer public");
-    assert_eq!(headers["user-agent"], "opencode/latest/2.6.7/cli");
+    assert_eq!(headers["user-agent"], "opencode/latest/2.7.0/cli");
     assert_eq!(headers["x-opencode-client"], "cli");
     assert_eq!(headers["x-opencode-session"], s3.as_str());
     assert_eq!(headers["accept"], "*/*");
@@ -304,7 +304,7 @@ async fn opencode_gateway_routes_through_bun_retries_overload_and_tests_noauth(a
 #[test]
 fn opencode_cli_request_payload_matches_direct_call() {
     let cli = DownstreamHeaders {
-        user_agent: Some("opencode/latest/2.6.7/cli".to_string()),
+        user_agent: Some("opencode/latest/2.7.0/cli".to_string()),
         opencode_client: Some("cli".to_string()),
         ..Default::default()
     };

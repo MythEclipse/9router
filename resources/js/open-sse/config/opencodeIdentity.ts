@@ -8,7 +8,7 @@
  * module is what stops the four call sites (two executors, two registry entries)
  * from drifting apart, which is how a stale UA turned into a relay 429 before.
  *
- * Version source: the @opencode/cli npm package. v2.6.6 (2026-12-20) is the
+ * Version source: the @opencode/cli npm package. v2.7.0 (2026-12-30) is the
  * current release; `strings` on it shows the UA it builds is
  * `opencode/<channel>/<version>/<cli>`.
  */
@@ -17,7 +17,7 @@
 export const OPENCODE_CHANNEL = "latest"
 
 /** Version we advertise. Move this when a newer CLI ships. */
-export const OPENCODE_VERSION = "2.6.6"
+export const OPENCODE_VERSION = "2.7.0"
 
 /** Client name segment of the UA; pairs with the `x-opencode-client` header. */
 export const OPENCODE_CLIENT = "cli"

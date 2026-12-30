@@ -2,14 +2,15 @@
 // User-Agent identity headers. Keep in step with the installed CLI: the backend
 // gates catalogue entries on `minimal_client_version`, and `openai-codex` ships
 // the binary at /usr/lib/openai-codex/bin/codex (`codex --version`).
-const CODEX_CLI_VERSION = "0.174.0"
+const CODEX_CLI_VERSION = "0.180.0"
 // Levels the Codex wire accepts for every live model. "none" answers 200 but the
 // catalogue and the CLI picker both omit it, and "minimal" is a hard 400
 // ("'minimal' is not supported with the '<model>' model"), so neither is offered.
 const CODEX_THINKING_LEVELS = ["low", "medium", "high", "xhigh", "max"]
-// gpt-5.6-terra is the one live model whose catalogue row carries an extra level.
-// "ultra" is a client-side alias: the CLI sends `effort: "max"` for it.
+// gpt-5.6-terra and newer models carry "ultra" in their catalogue row.
 const CODEX_ULTRA_THINKING_LEVELS = [...CODEX_THINKING_LEVELS, "ultra"]
+// gpt-6.3-astra (minimal_client_version 0.177.0) adds "persistent".
+const CODEX_PERSISTENT_THINKING_LEVELS = [...CODEX_ULTRA_THINKING_LEVELS, "persistent"]
 
 const Codex = {
 	id: "codex",
@@ -63,6 +64,48 @@ const Codex = {
 		// after an upgrade instead of adding ids back from memory:
 		// visibility=list is the picker set, visibility=hide is still servable.
 		{
+			id: "gpt-6.3-astra",
+			name: "GPT-6.3-Astra",
+			responsesLite: true,
+			thinkingLevels: CODEX_PERSISTENT_THINKING_LEVELS,
+		},
+		{
+			id: "gpt-6.2-sol",
+			name: "GPT-6.2-Sol",
+			responsesLite: true,
+			thinkingLevels: CODEX_ULTRA_THINKING_LEVELS,
+		},
+		{
+			id: "gpt-6.2-astra",
+			name: "GPT-6.2-Astra",
+			responsesLite: true,
+			thinkingLevels: CODEX_ULTRA_THINKING_LEVELS,
+		},
+		{
+			id: "gpt-6.1-sol",
+			name: "GPT-6.1-Sol",
+			responsesLite: true,
+			thinkingLevels: CODEX_ULTRA_THINKING_LEVELS,
+		},
+		{
+			id: "gpt-6.1-terra",
+			name: "GPT-6.1-Terra",
+			responsesLite: true,
+			thinkingLevels: CODEX_ULTRA_THINKING_LEVELS,
+		},
+		{
+			id: "gpt-6-astra",
+			name: "GPT-6-Astra",
+			responsesLite: true,
+			thinkingLevels: CODEX_ULTRA_THINKING_LEVELS,
+		},
+		{
+			id: "gpt-6-sol",
+			name: "GPT-6-Sol",
+			responsesLite: true,
+			thinkingLevels: CODEX_ULTRA_THINKING_LEVELS,
+		},
+		{
 			id: "gpt-6-luna",
 			name: "GPT-6-Luna",
 			responsesLite: true,
@@ -74,6 +117,12 @@ const Codex = {
 			upstreamModelId: "gpt-6-luna",
 			responsesLite: true,
 			thinkingLevels: CODEX_THINKING_LEVELS,
+		},
+		{
+			id: "gpt-5.6-sol",
+			name: "GPT-5.6-Sol",
+			responsesLite: true,
+			thinkingLevels: CODEX_ULTRA_THINKING_LEVELS,
 		},
 		{
 			id: "gpt-5.6-terra",

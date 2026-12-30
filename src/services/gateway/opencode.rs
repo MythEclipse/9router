@@ -23,10 +23,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 
 pub const OPENCODE_CHANNEL: &str = "latest";
-pub const OPENCODE_VERSION: &str = "2.6.7";
+pub const OPENCODE_VERSION: &str = "2.7.0";
 pub const OPENCODE_CLIENT: &str = "cli";
-pub const OPENCODE_UA: &str = "opencode/latest/2.6.7/cli";
-const OPENCODE_MIN_VERSION: (u32, u32, u32) = (2, 6, 6);
+pub const OPENCODE_UA: &str = "opencode/latest/2.7.0/cli";
+const OPENCODE_MIN_VERSION: (u32, u32, u32) = (2, 7, 0);
 
 const PREAMBLE_RAW: &str = include_str!("opencode_assets/preamble.txt");
 const TOOLS_RAW: &str = include_str!("opencode_assets/tools.json");

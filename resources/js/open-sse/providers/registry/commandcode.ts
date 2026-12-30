@@ -30,13 +30,13 @@ const Commandcode = {
 		reasoningInject: {
 			scope: "all",
 		},
-		// Static identity headers of command-code@1.95.0 buildCommandAuthHeaders().
+		// Static identity headers of command-code@1.100.3 buildCommandAuthHeaders().
 		// Header set verified against the published bundle (dist/cli.mjs: pb="cli"
 		// is the User-Agent, mb.CLI_VERSION feeds x-command-code-version).
 		// x-project-slug and x-session-id are dynamic — see shared/commandCodeHeaders.ts.
 		headers: {
 			"User-Agent": "cli",
-			"x-command-code-version": "1.95.0",
+			"x-command-code-version": "1.100.3",
 			"x-cli-environment": "production",
 			"x-cli-surface": "cli",
 			"x-taste-learning": "false",
