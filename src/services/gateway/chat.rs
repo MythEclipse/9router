@@ -19,6 +19,212 @@ use crate::services::storage::{api_keys, combos, provider_nodes, settings, usage
 
 const MAX_ACCOUNTS_PER_TARGET: usize = 32;
 
+const DEFAULT_STREAM_HEADERS_TIMEOUT_MS: u64 = 120_000;
+const DEFAULT_STREAM_FIRST_CHUNK_TIMEOUT_MS: u64 = 120_000;
+const DEFAULT_STREAM_STALL_TIMEOUT_MS: u64 = 90_000;
+const DEFAULT_STREAM_HEARTBEAT_INTERVAL_MS: u64 = 15_000;
+const DEFAULT_STREAM_CLIENT_WRITE_TIMEOUT_MS: u64 = 60_000;
+const DEFAULT_STREAM_POST_FINISH_GRACE_MS: u64 = 5_000;
+const DEFAULT_NON_STREAM_BODY_TIMEOUT_MS: u64 = 300_000;
+const ERROR_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug)]
+struct StreamWatchConfig {
+    headers_timeout: std::time::Duration,
+    first_chunk_timeout: std::time::Duration,
+    stall_timeout: std::time::Duration,
+    heartbeat_interval: Option<std::time::Duration>,
+    client_write_timeout: Option<std::time::Duration>,
+    post_finish_grace: std::time::Duration,
+    non_stream_body_timeout: std::time::Duration,
+}
+
+fn positive_setting_ms(settings: Option<&Value>, key: &str) -> Option<u64> {
+    settings
+        .and_then(|s| s.get(key))
+        .and_then(Value::as_u64)
+        .filter(|&v| v > 0)
+}
+
+fn optional_setting_ms(settings: Option<&Value>, key: &str) -> Option<Option<u64>> {
+    settings
+        .and_then(|s| s.get(key))
+        .and_then(Value::as_u64)
+        .map(|v| (v > 0).then_some(v))
+}
+
+fn positive_env_ms(names: &[&str]) -> Option<u64> {
+    for name in names {
+        if let Ok(raw) = std::env::var(name)
+            && let Ok(v) = raw.trim().parse::<u64>()
+            && v > 0
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn optional_env_ms(name: &str) -> Option<Option<u64>> {
+    let raw = std::env::var(name).ok()?;
+    let v = raw.trim().parse::<u64>().ok()?;
+    Some((v > 0).then_some(v))
+}
+
+impl StreamWatchConfig {
+    fn resolve(settings: Option<&Value>, entry: Option<&Value>, use_bun_transport: bool) -> Self {
+        let headers_env: &[&str] = if use_bun_transport {
+            &[
+                "STREAM_HEADERS_TIMEOUT_MS",
+                "OPENCODE_TIMEOUT_MS",
+                "FETCH_CONNECT_TIMEOUT_MS",
+            ]
+        } else {
+            &["STREAM_HEADERS_TIMEOUT_MS", "FETCH_CONNECT_TIMEOUT_MS"]
+        };
+        let stall_env: &[&str] = if use_bun_transport {
+            &["STREAM_STALL_TIMEOUT_MS", "OPENCODE_STREAM_IDLE_MS"]
+        } else {
+            &["STREAM_STALL_TIMEOUT_MS"]
+        };
+        let first_chunk_env: &[&str] = if use_bun_transport {
+            &["STREAM_FIRST_CHUNK_TIMEOUT_MS", "OPENCODE_STREAM_IDLE_MS"]
+        } else {
+            &["STREAM_FIRST_CHUNK_TIMEOUT_MS"]
+        };
+
+        let headers_ms = positive_setting_ms(settings, "streamHeadersTimeoutMs")
+            .or_else(|| positive_env_ms(headers_env))
+            .or_else(|| {
+                if use_bun_transport {
+                    None
+                } else {
+                    entry.and_then(providers::timeout_ms)
+                }
+            })
+            .unwrap_or(DEFAULT_STREAM_HEADERS_TIMEOUT_MS);
+        let stall_ms = positive_setting_ms(settings, "streamStallTimeoutMs")
+            .or_else(|| positive_env_ms(stall_env))
+            .or_else(|| entry.and_then(providers::stall_timeout_ms))
+            .unwrap_or(DEFAULT_STREAM_STALL_TIMEOUT_MS);
+        let first_chunk_ms = positive_setting_ms(settings, "streamFirstChunkTimeoutMs")
+            .or_else(|| positive_env_ms(first_chunk_env))
+            .or_else(|| entry.and_then(providers::stall_timeout_ms))
+            .unwrap_or(DEFAULT_STREAM_FIRST_CHUNK_TIMEOUT_MS);
+        let post_finish_ms = positive_setting_ms(settings, "streamPostFinishGraceMs")
+            .or_else(|| positive_env_ms(&["STREAM_POST_FINISH_GRACE_MS"]))
+            .unwrap_or(DEFAULT_STREAM_POST_FINISH_GRACE_MS)
+            .min(stall_ms);
+        let non_stream_body_ms = positive_setting_ms(settings, "nonStreamBodyTimeoutMs")
+            .or_else(|| positive_env_ms(&["NON_STREAM_BODY_TIMEOUT_MS"]))
+            .unwrap_or(DEFAULT_NON_STREAM_BODY_TIMEOUT_MS);
+
+        let heartbeat_ms = optional_setting_ms(settings, "streamHeartbeatIntervalMs")
+            .or_else(|| optional_env_ms("STREAM_HEARTBEAT_INTERVAL_MS"))
+            .unwrap_or(Some(DEFAULT_STREAM_HEARTBEAT_INTERVAL_MS));
+        let client_write_ms = optional_setting_ms(settings, "streamClientWriteTimeoutMs")
+            .or_else(|| optional_env_ms("STREAM_CLIENT_WRITE_TIMEOUT_MS"))
+            .unwrap_or(Some(DEFAULT_STREAM_CLIENT_WRITE_TIMEOUT_MS));
+
+        Self {
+            headers_timeout: std::time::Duration::from_millis(headers_ms),
+            first_chunk_timeout: std::time::Duration::from_millis(first_chunk_ms),
+            stall_timeout: std::time::Duration::from_millis(stall_ms),
+            heartbeat_interval: heartbeat_ms.map(std::time::Duration::from_millis),
+            client_write_timeout: client_write_ms.map(std::time::Duration::from_millis),
+            post_finish_grace: std::time::Duration::from_millis(post_finish_ms),
+            non_stream_body_timeout: std::time::Duration::from_millis(non_stream_body_ms),
+        }
+    }
+}
+
+enum StreamFailure {
+    Stalled { idle_ms: u64, phase: &'static str },
+    UpstreamError(String),
+    ProtocolError { status: u16, message: String },
+}
+
+fn stream_error_frame(client: ClientFormat, id: &str, model: &str, status: u16, code: &str, message: &str) -> String {
+    match client {
+        ClientFormat::OpenAi => format!(
+            "data: {}\n\n",
+            json!({
+                "error": {
+                    "message": message,
+                    "type": "server_error",
+                    "code": code,
+                }
+            })
+        ),
+        ClientFormat::Claude => format!(
+            "event: error\ndata: {}\n\n",
+            json!({
+                "type": "error",
+                "error": {
+                    "type": "api_error",
+                    "message": message,
+                }
+            })
+        ),
+        ClientFormat::Responses => format!(
+            "data: {}\n\n",
+            json!({
+                "type": "response.failed",
+                "response": {
+                    "id": id,
+                    "object": "response",
+                    "status": "failed",
+                    "model": model,
+                    "error": {
+                        "code": code,
+                        "message": message,
+                    }
+                }
+            })
+        ),
+        ClientFormat::Gemini => format!(
+            "data: {}\n\n",
+            json!({
+                "error": {
+                    "code": status,
+                    "message": message,
+                    "status": if status == 504 { "DEADLINE_EXCEEDED" } else { "INTERNAL" },
+                }
+            })
+        ),
+    }
+}
+
+fn line_is_non_progress_keepalive(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with(':') || trimmed == "event: ping" {
+        return true;
+    }
+    if let Some(rest) = trimmed.strip_prefix("data:") {
+        let data = rest.trim();
+        if data.is_empty() {
+            return true;
+        }
+        if let Ok(val) = serde_json::from_str::<Value>(data) {
+            return val.get("type").and_then(Value::as_str) == Some("ping");
+        }
+    }
+    false
+}
+
+fn buffer_has_non_comment_data(buf: &[u8]) -> bool {
+    let mut start = 0;
+    while start < buf.len() && buf[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    start < buf.len() && buf[start] != b':'
+}
+
+fn is_timeout_error_message(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("timed out") || lower.contains("timeout")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ClientFormat {
     OpenAi,
@@ -623,6 +829,10 @@ fn transform_ollama_payload(
     }
     if let Some(completion) = payload.get("eval_count").and_then(Value::as_i64) {
         *usage_completion = completion;
+    }
+    if done {
+        state.saw_finish_reason = true;
+        state.upstream_done = true;
     }
     if content.is_empty() && !done {
         return Vec::new();
@@ -1912,7 +2122,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
         let prompt = record.get("systemPrompt").and_then(Value::as_str).unwrap_or("");
         inject_system_prompt(&mut body, client, prompt);
     }
-    if let Ok(settings) = crate::services::storage::settings::read().await
+    let app_settings = crate::services::storage::settings::read().await.ok();
+    if let Some(settings) = app_settings.as_ref()
         && settings.get("rtkEnabled").and_then(Value::as_bool).unwrap_or(false)
     {
         let max = settings
@@ -1995,6 +2206,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 continue;
             };
             let upstream_stream = stream || upstream.force_stream;
+            let watch_cfg =
+                StreamWatchConfig::resolve(app_settings.as_ref(), target.provider_entry, upstream.use_bun_transport);
             let (mut upstream_body, mut renamed_tools) = build_upstream_body(
                 upstream.format,
                 client,
@@ -2176,25 +2389,48 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             }
                             _ => (url_candidate.to_string(), upstream.proxy_url()),
                         };
+                        let mut timed_out = false;
                         let send_res = if upstream.use_bun_transport {
                             opencode::send_via_bun(
                                 &effective_url,
                                 &attempt_headers,
                                 &upstream_body,
                                 bun_proxy_url,
-                                None,
+                                Some(watch_cfg.headers_timeout.as_millis() as u64),
                             )
                             .await
                             .map(|r| UpstreamResponse::Bun(Box::new(r)))
+                            .map_err(|e| {
+                                if is_timeout_error_message(&e) {
+                                    timed_out = true;
+                                }
+                                e
+                            })
                         } else {
-                            client_http
-                                .post(&effective_url)
-                                .headers(attempt_headers)
-                                .json(&upstream_body)
-                                .send()
-                                .await
-                                .map(UpstreamResponse::Reqwest)
-                                .map_err(|e| e.to_string())
+                            match tokio::time::timeout(
+                                watch_cfg.headers_timeout,
+                                client_http
+                                    .post(&effective_url)
+                                    .headers(attempt_headers)
+                                    .json(&upstream_body)
+                                    .send(),
+                            )
+                            .await
+                            {
+                                Ok(res) => res.map(UpstreamResponse::Reqwest).map_err(|e| {
+                                    if e.is_timeout() {
+                                        timed_out = true;
+                                    }
+                                    e.to_string()
+                                }),
+                                Err(_) => {
+                                    timed_out = true;
+                                    Err(format!(
+                                        "Upstream headers timed out after {}ms",
+                                        watch_cfg.headers_timeout.as_millis()
+                                    ))
+                                }
+                            }
                         };
                         match send_res {
                             Ok(resp) => {
@@ -2270,7 +2506,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 break;
                             }
                             Err(err) => {
-                                if attempt < max_retries {
+                                if attempt < max_retries && !(timed_out && (has_more_accounts || has_more_targets)) {
                                     attempt += 1;
                                     let delay_ms = if upstream.use_bun_transport {
                                         1000
@@ -2302,7 +2538,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 {
                     let elapsed = started.elapsed().as_millis() as i64;
                     last_capacity_failure = Some(FailedAttempt {
-                        status: 502,
+                        status: if is_timeout_error_message(err_msg) { 504 } else { 502 },
                         message: err_msg.clone(),
                         code: None,
                         retry_after: None,
@@ -2419,7 +2655,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 let status = response.status();
                 if !status.is_success() {
                     let code = status.as_u16();
-                    let text = response.text().await;
+                    let text = tokio::time::timeout(ERROR_BODY_READ_TIMEOUT, response.text())
+                        .await
+                        .unwrap_or_default();
                     let elapsed = started.elapsed().as_millis() as i64;
                     let proxy_suffix = proxy_label
                         .as_deref()
@@ -2862,19 +3100,46 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 };
 
                 if content_type.contains("application/json") && transform.upstream != UpstreamFormat::Ollama {
-                    let raw = response.bytes().await;
-                    if let Ok(payload) = serde_json::from_slice::<Value>(&raw)
-                        && let Some(err) = detect_stream_error_payload(&payload)
-                    {
-                        peek_error = Some(err);
+                    match tokio::time::timeout(watch_cfg.first_chunk_timeout, response.bytes()).await {
+                        Ok(raw) => {
+                            if let Ok(payload) = serde_json::from_slice::<Value>(&raw)
+                                && let Some(err) = detect_stream_error_payload(&payload)
+                            {
+                                peek_error = Some(err);
+                            }
+                            upstream_stream = Box::pin(futures::stream::once(async move { Ok(Bytes::from(raw)) }));
+                        }
+                        Err(_) => {
+                            peek_error = Some((
+                                504,
+                                format!(
+                                    "Upstream stream timed out waiting for JSON body after {}ms for {}/{}",
+                                    watch_cfg.first_chunk_timeout.as_millis(),
+                                    target.provider_alias,
+                                    target.model_id
+                                ),
+                            ));
+                            upstream_stream = Box::pin(futures::stream::empty());
+                        }
                     }
-                    upstream_stream = Box::pin(futures::stream::once(async move { Ok(Bytes::from(raw)) }));
                 } else {
                     upstream_stream = response.bytes_stream();
                     // Instant first-chunk check: adds 0ms to TTFT while still catching
                     // 0-byte EOF, immediate transport errors, and first-chunk error/empty frames.
-                    match upstream_stream.next().await {
-                        Some(Ok(chunk)) => {
+                    // Guarded by `first_chunk_timeout` so a hung upstream triggers pre-commit failover.
+                    match tokio::time::timeout(watch_cfg.first_chunk_timeout, upstream_stream.next()).await {
+                        Err(_) => {
+                            peek_error = Some((
+                                504,
+                                format!(
+                                    "Upstream stream timed out waiting for first chunk after {}ms for {}/{}",
+                                    watch_cfg.first_chunk_timeout.as_millis(),
+                                    target.provider_alias,
+                                    target.model_id
+                                ),
+                            ));
+                        }
+                        Ok(Some(Ok(chunk))) => {
                             if let Some(ref mut ks) = kiro_state {
                                 if let Ok(chunks) = ks.process_bytes(&chunk) {
                                     for openai_chunk in chunks {
@@ -2974,7 +3239,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 }
                             }
                         }
-                        Some(Err(err)) => {
+                        Ok(Some(Err(err))) => {
                             peek_error = Some((
                                 502,
                                 format!(
@@ -2983,7 +3248,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 ),
                             ));
                         }
-                        None => {
+                        Ok(None) => {
                             eof_reached = true;
                             peek_error = Some((
                                 502,
@@ -3001,6 +3266,23 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         "[WARN] [STREAM] {prov_upper} | {} | pre-commit failure ({err_status}): {err_msg}",
                         target.model_id
                     ));
+                    if err_status == 504 {
+                        let _ = crate::services::storage::observability::insert_error_log(&json!({
+                            "provider": target.provider_alias,
+                            "model": format!("{}/{}", target.provider_alias, target.model_id),
+                            "endpoint": endpoint,
+                            "statusCode": err_status,
+                            "errorMessage": &err_msg,
+                            "errorType": "stream_timeout",
+                            "payload": {
+                                "proxyPoolId": proxy_pool_id,
+                                "proxyPoolName": proxy_label,
+                                "proxyUrl": proxy_redacted,
+                                "vpnRotated": vpn_rotated_any,
+                            },
+                        }))
+                        .await;
+                    }
                     if is_context_overflow_error(&err_msg) {
                         if first_window_rejection.is_none() {
                             first_window_rejection = Some(FailedAttempt {
@@ -3058,36 +3340,127 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
 
                 let streamed = Streamed::channel(move |sender| async move {
                     use futures::StreamExt;
+                    macro_rules! send_guarded {
+                        ($frame:expr) => {{
+                            let fut = sender.send($frame);
+                            match watch_cfg.client_write_timeout {
+                                Some(dur) => matches!(tokio::time::timeout(dur, fut).await, Ok(Ok(()))),
+                                None => fut.await.is_ok(),
+                            }
+                        }};
+                    }
                     let mut client_disconnected = false;
+                    let mut stream_failure: Option<StreamFailure> = None;
+                    let mut saw_meaningful_progress =
+                        saw_usable_content || saw_reasoning || saw_no_retry_finish || !prebuffered_frames.is_empty();
+                    let mut last_progress_at = tokio::time::Instant::now();
+                    let mut last_client_write_at = tokio::time::Instant::now();
+                    let mut finished_at: Option<tokio::time::Instant> =
+                        (state.saw_finish_reason || state.finished).then(tokio::time::Instant::now);
+
                     for frame in prebuffered_frames {
-                        if sender.send(frame).await.is_err() {
+                        if !send_guarded!(frame) {
                             client_disconnected = true;
                             break;
                         }
+                        last_client_write_at = tokio::time::Instant::now();
                     }
-                    if !client_disconnected && !eof_reached {
+                    if !client_disconnected && !eof_reached && !state.upstream_done {
                         if let Some(mut ks) = kiro_state {
-                            'kiro: while let Some(chunk) = upstream_stream.next().await {
-                                let Ok(chunk) = chunk else { break };
-                                if let Ok(chunks) = ks.process_bytes(&chunk) {
-                                    for openai_chunk in chunks {
-                                        let out = transform_openai_payload(
-                                            &transform,
-                                            &openai_chunk,
-                                            &mut state,
-                                            &mut usage_prompt,
-                                            &mut usage_completion,
-                                        );
-                                        for frame in out {
-                                            if sender.send(frame).await.is_err() {
-                                                client_disconnected = true;
+                            'kiro: loop {
+                                let deadline = if let Some(fin_at) = finished_at {
+                                    fin_at + watch_cfg.post_finish_grace
+                                } else if saw_meaningful_progress {
+                                    last_progress_at + watch_cfg.stall_timeout
+                                } else {
+                                    last_progress_at + watch_cfg.first_chunk_timeout
+                                };
+                                let hb_deadline = watch_cfg.heartbeat_interval.map(|hb| last_client_write_at + hb);
+                                tokio::select! {
+                                    biased;
+                                    () = sender.closed() => {
+                                        client_disconnected = true;
+                                        break 'kiro;
+                                    }
+                                    item = upstream_stream.next() => {
+                                        match item {
+                                            None => break 'kiro,
+                                            Some(Err(err)) => {
+                                                stream_failure = Some(StreamFailure::UpstreamError(err));
                                                 break 'kiro;
+                                            }
+                                            Some(Ok(chunk)) => {
+                                                match ks.process_bytes(&chunk) {
+                                                    Ok(chunks) => {
+                                                        if !chunks.is_empty() || !chunk.is_empty() {
+                                                            saw_meaningful_progress = true;
+                                                            last_progress_at = tokio::time::Instant::now();
+                                                        }
+                                                        for openai_chunk in chunks {
+                                                            if let Some((status, message)) = detect_stream_error_payload(&openai_chunk) {
+                                                                stream_failure = Some(StreamFailure::ProtocolError { status, message });
+                                                                break 'kiro;
+                                                            }
+                                                            let out = transform_openai_payload(
+                                                                &transform,
+                                                                &openai_chunk,
+                                                                &mut state,
+                                                                &mut usage_prompt,
+                                                                &mut usage_completion,
+                                                            );
+                                                            for frame in out {
+                                                                if !send_guarded!(frame) {
+                                                                    client_disconnected = true;
+                                                                    break 'kiro;
+                                                                }
+                                                                last_client_write_at = tokio::time::Instant::now();
+                                                            }
+                                                            if state.upstream_done {
+                                                                break 'kiro;
+                                                            }
+                                                        }
+                                                        if finished_at.is_none() && (state.saw_finish_reason || state.finished) {
+                                                            finished_at = Some(tokio::time::Instant::now());
+                                                        }
+                                                    }
+                                                    Err(err) => {
+                                                        stream_failure = Some(StreamFailure::UpstreamError(err));
+                                                        break 'kiro;
+                                                    }
+                                                }
                                             }
                                         }
                                     }
+                                    _ = tokio::time::sleep_until(deadline) => {
+                                        if finished_at.is_some() {
+                                            break 'kiro;
+                                        }
+                                        stream_failure = Some(StreamFailure::Stalled {
+                                            idle_ms: last_progress_at.elapsed().as_millis() as u64,
+                                            phase: if saw_meaningful_progress { "mid-stream" } else { "waiting for first content" },
+                                        });
+                                        break 'kiro;
+                                    }
+                                    _ = async {
+                                        match hb_deadline {
+                                            Some(at) => tokio::time::sleep_until(at).await,
+                                            None => std::future::pending::<()>().await,
+                                        }
+                                    } => {
+                                        if !send_guarded!(": keepalive\n\n".to_string()) {
+                                            client_disconnected = true;
+                                            break 'kiro;
+                                        }
+                                        last_client_write_at = tokio::time::Instant::now();
+                                    }
                                 }
                             }
-                            if !client_disconnected && let Ok(chunks) = ks.finish_chunks() {
+                            drop(upstream_stream);
+                            if !client_disconnected
+                                && stream_failure.is_none()
+                                && !state.upstream_done
+                                && let Ok(chunks) = ks.finish_chunks()
+                            {
                                 'kiro_fin: for openai_chunk in chunks {
                                     let out = transform_openai_payload(
                                         &transform,
@@ -3097,7 +3470,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                         &mut usage_completion,
                                     );
                                     for frame in out {
-                                        if sender.send(frame).await.is_err() {
+                                        if !send_guarded!(frame) {
                                             client_disconnected = true;
                                             break 'kiro_fin;
                                         }
@@ -3107,34 +3480,117 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             usage_prompt = ks.prompt_tokens;
                             usage_completion = ks.completion_tokens;
                         } else {
-                            'sse: while let Some(chunk) = upstream_stream.next().await {
-                                let Ok(chunk) = chunk else { break };
-                                buffer.extend_from_slice(&chunk);
-                                while let Some(index) = buffer.iter().position(|&b| b == b'\n') {
-                                    let raw_line: Vec<u8> = buffer.drain(..=index).collect();
-                                    let trimmed_bytes = raw_line
-                                        .strip_suffix(b"\n")
-                                        .unwrap_or(&raw_line)
-                                        .strip_suffix(b"\r")
-                                        .unwrap_or(raw_line.strip_suffix(b"\n").unwrap_or(&raw_line));
-                                    let line = String::from_utf8_lossy(trimmed_bytes).into_owned();
-                                    let out = transform_line_with_state(
-                                        &transform,
-                                        &line,
-                                        &mut state,
-                                        &mut resp_state,
-                                        &mut usage_prompt,
-                                        &mut usage_completion,
-                                    );
-                                    for frame in out {
-                                        if sender.send(frame).await.is_err() {
+                            'sse: loop {
+                                let deadline = if let Some(fin_at) = finished_at {
+                                    fin_at + watch_cfg.post_finish_grace
+                                } else if saw_meaningful_progress {
+                                    last_progress_at + watch_cfg.stall_timeout
+                                } else {
+                                    last_progress_at + watch_cfg.first_chunk_timeout
+                                };
+                                let hb_deadline = watch_cfg.heartbeat_interval.map(|hb| last_client_write_at + hb);
+                                tokio::select! {
+                                    biased;
+                                    () = sender.closed() => {
+                                        client_disconnected = true;
+                                        break 'sse;
+                                    }
+                                    item = upstream_stream.next() => {
+                                        match item {
+                                            None => break 'sse,
+                                            Some(Err(err)) => {
+                                                stream_failure = Some(StreamFailure::UpstreamError(err));
+                                                break 'sse;
+                                            }
+                                            Some(Ok(chunk)) => {
+                                                let prev_buf_len = buffer.len();
+                                                let mut chunk_had_progress = false;
+                                                buffer.extend_from_slice(&chunk);
+                                                while let Some(index) = buffer.iter().position(|&b| b == b'\n') {
+                                                    let raw_line: Vec<u8> = buffer.drain(..=index).collect();
+                                                    let trimmed_bytes = raw_line
+                                                        .strip_suffix(b"\n")
+                                                        .unwrap_or(&raw_line)
+                                                        .strip_suffix(b"\r")
+                                                        .unwrap_or(raw_line.strip_suffix(b"\n").unwrap_or(&raw_line));
+                                                    let line = String::from_utf8_lossy(trimmed_bytes).into_owned();
+                                                    if !line_is_non_progress_keepalive(&line) {
+                                                        chunk_had_progress = true;
+                                                    }
+                                                    if !transform.transparent_passthrough
+                                                        && let Some(rest) = line.trim().strip_prefix("data:")
+                                                    {
+                                                        let data = rest.trim();
+                                                        if data != "[DONE]"
+                                                            && !data.is_empty()
+                                                            && let Ok(payload) = serde_json::from_str::<Value>(data)
+                                                            && let Some((status, message)) = detect_stream_error_payload(&payload)
+                                                        {
+                                                            stream_failure = Some(StreamFailure::ProtocolError { status, message });
+                                                            break 'sse;
+                                                        }
+                                                    }
+                                                    let out = transform_line_with_state(
+                                                        &transform,
+                                                        &line,
+                                                        &mut state,
+                                                        &mut resp_state,
+                                                        &mut usage_prompt,
+                                                        &mut usage_completion,
+                                                    );
+                                                    for frame in out {
+                                                        if !send_guarded!(frame) {
+                                                            client_disconnected = true;
+                                                            break 'sse;
+                                                        }
+                                                        last_client_write_at = tokio::time::Instant::now();
+                                                    }
+                                                    if state.upstream_done {
+                                                        break 'sse;
+                                                    }
+                                                }
+                                                if chunk_had_progress
+                                                    || (buffer.len() > prev_buf_len && buffer_has_non_comment_data(&buffer))
+                                                {
+                                                    saw_meaningful_progress = true;
+                                                    last_progress_at = tokio::time::Instant::now();
+                                                }
+                                                if finished_at.is_none() && (state.saw_finish_reason || state.finished) {
+                                                    finished_at = Some(tokio::time::Instant::now());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    _ = tokio::time::sleep_until(deadline) => {
+                                        if finished_at.is_some() {
+                                            break 'sse;
+                                        }
+                                        stream_failure = Some(StreamFailure::Stalled {
+                                            idle_ms: last_progress_at.elapsed().as_millis() as u64,
+                                            phase: if saw_meaningful_progress { "mid-stream" } else { "waiting for first content" },
+                                        });
+                                        break 'sse;
+                                    }
+                                    _ = async {
+                                        match hb_deadline {
+                                            Some(at) => tokio::time::sleep_until(at).await,
+                                            None => std::future::pending::<()>().await,
+                                        }
+                                    } => {
+                                        if !send_guarded!(": keepalive\n\n".to_string()) {
                                             client_disconnected = true;
                                             break 'sse;
                                         }
+                                        last_client_write_at = tokio::time::Instant::now();
                                     }
                                 }
                             }
-                            if !client_disconnected && !buffer.is_empty() {
+                            drop(upstream_stream);
+                            if !client_disconnected
+                                && stream_failure.is_none()
+                                && !state.upstream_done
+                                && !buffer.is_empty()
+                            {
                                 let trimmed_bytes = buffer.strip_suffix(b"\r").unwrap_or(&buffer);
                                 let line = String::from_utf8_lossy(trimmed_bytes).into_owned();
                                 let out = transform_line_with_state(
@@ -3146,29 +3602,75 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     &mut usage_completion,
                                 );
                                 for frame in out {
-                                    if sender.send(frame).await.is_err() {
+                                    if !send_guarded!(frame) {
                                         client_disconnected = true;
                                         break;
                                     }
                                 }
                             }
                         }
+                    } else {
+                        drop(upstream_stream);
                     }
                     if !client_disconnected {
-                        let tail = finish_stream(&transform, &mut state, usage_prompt, usage_completion);
-                        for frame in tail {
-                            if sender.send(frame).await.is_err() {
+                        if let Some(ref fail) = stream_failure {
+                            let (err_status, err_code, _err_type, err_msg) = match fail {
+                                StreamFailure::Stalled { idle_ms, phase } => (
+                                    504u16,
+                                    "stream_stalled",
+                                    "stream_stall",
+                                    format!(
+                                        "Upstream stream stalled ({phase}) after {idle_ms}ms for {}",
+                                        transform.model
+                                    ),
+                                ),
+                                StreamFailure::UpstreamError(err) => (
+                                    502u16,
+                                    "stream_error",
+                                    "stream_error",
+                                    format!("Upstream stream error for {}: {err}", transform.model),
+                                ),
+                                StreamFailure::ProtocolError { status, message } => {
+                                    (*status, "upstream_stream_error", "stream_error", message.clone())
+                                }
+                            };
+                            let err_frame = stream_error_frame(
+                                transform.client,
+                                &state.id,
+                                &transform.model,
+                                err_status,
+                                err_code,
+                                &err_msg,
+                            );
+                            if !send_guarded!(err_frame) {
                                 client_disconnected = true;
-                                break;
+                            }
+                        } else {
+                            let tail = finish_stream(&transform, &mut state, usage_prompt, usage_completion);
+                            for frame in tail {
+                                if !send_guarded!(frame) {
+                                    client_disconnected = true;
+                                    break;
+                                }
                             }
                         }
                     }
                     if usage_prompt == 0 && est_prompt_tokens > 0 {
                         usage_prompt = est_prompt_tokens;
                     }
-                    let req_status = if client_disconnected { "aborted" } else { "success" };
+                    let req_status = if client_disconnected {
+                        "aborted"
+                    } else if matches!(stream_failure, Some(StreamFailure::Stalled { .. })) {
+                        "stalled"
+                    } else if stream_failure.is_some() {
+                        "error"
+                    } else {
+                        "success"
+                    };
                     let latency_ms = transform.started.elapsed().as_millis() as i64;
-                    if !client_disconnected && let Some(ref pid) = proxy_pool_id {
+                    if req_status == "success"
+                        && let Some(ref pid) = proxy_pool_id
+                    {
                         super::proxy::record_proxy_latency(pid, latency_ms);
                         super::proxy::mark_proxy_healthy(&transform.provider, pid);
                     }
@@ -3184,12 +3686,53 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         .map(|n| format!(" · proxy={n}"))
                         .unwrap_or_default();
                     let vpn_suffix = if vpn_rotated_any { " · vpn-rotated" } else { "" };
-                    crate::services::console_log::push(format!(
-                        "[INFO] [CHAT] {prov_upper} | {} | ✓ {} {latency_ms}ms · {} · IN {usage_prompt} · OUT {usage_completion}{proxy_suffix}{vpn_suffix}",
-                        transform.model.split('/').nth(1).unwrap_or(&transform.model),
-                        if client_disconnected { "ABORTED" } else { "DONE" },
-                        transform.model
-                    ));
+                    if let Some(ref fail) = stream_failure {
+                        let (err_status, err_type, err_msg) = match fail {
+                            StreamFailure::Stalled { idle_ms, phase } => (
+                                504u16,
+                                "stream_stall",
+                                format!(
+                                    "Upstream stream stalled ({phase}) after {idle_ms}ms for {}",
+                                    transform.model
+                                ),
+                            ),
+                            StreamFailure::UpstreamError(err) => (
+                                502u16,
+                                "stream_error",
+                                format!("Upstream stream error for {}: {err}", transform.model),
+                            ),
+                            StreamFailure::ProtocolError { status, message } => {
+                                (*status, "stream_error", message.clone())
+                            }
+                        };
+                        crate::services::console_log::push(format!(
+                            "[WARN] [STREAM] {prov_upper} | {} | ✗ {req_status} {latency_ms}ms · {} · IN {usage_prompt} · OUT {usage_completion}{proxy_suffix}{vpn_suffix} ({err_msg})",
+                            transform.model.split('/').nth(1).unwrap_or(&transform.model),
+                            transform.model
+                        ));
+                        let _ = crate::services::storage::observability::insert_error_log(&json!({
+                            "provider": transform.provider,
+                            "model": transform.model,
+                            "endpoint": transform.endpoint,
+                            "statusCode": err_status,
+                            "errorMessage": err_msg,
+                            "errorType": err_type,
+                            "payload": {
+                                "proxyPoolId": proxy_pool_id,
+                                "proxyPoolName": proxy_label,
+                                "proxyUrl": proxy_redacted,
+                                "vpnRotated": vpn_rotated_any,
+                            },
+                        }))
+                        .await;
+                    } else {
+                        crate::services::console_log::push(format!(
+                            "[INFO] [CHAT] {prov_upper} | {} | ✓ {} {latency_ms}ms · {} · IN {usage_prompt} · OUT {usage_completion}{proxy_suffix}{vpn_suffix}",
+                            transform.model.split('/').nth(1).unwrap_or(&transform.model),
+                            if client_disconnected { "ABORTED" } else { "DONE" },
+                            transform.model
+                        ));
+                    }
                     let _ = crate::services::storage::observability::insert_request_detail(&json!({
                         "id": state.request_id,
                         "provider": transform.provider,
@@ -3244,7 +3787,26 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 ));
             }
 
-            let raw_bytes = response.bytes().await;
+            let raw_bytes = match tokio::time::timeout(watch_cfg.non_stream_body_timeout, response.bytes()).await {
+                Ok(b) => b,
+                Err(_) => {
+                    let msg = format!(
+                        "Upstream response body timed out after {}ms for {}/{}",
+                        watch_cfg.non_stream_body_timeout.as_millis(),
+                        target.provider_alias,
+                        target.model_id
+                    );
+                    crate::services::console_log::push(format!("[WARN] [STREAM] {msg}"));
+                    last_capacity_failure = Some(FailedAttempt {
+                        status: 504,
+                        message: msg.clone(),
+                        code: None,
+                        retry_after: None,
+                    });
+                    last_error = Some(msg);
+                    continue;
+                }
+            };
             let looks_sse = content_type.contains("text/event-stream")
                 || raw_bytes.starts_with(b"data:")
                 || raw_bytes.starts_with(b"event:");
@@ -4031,6 +4593,8 @@ struct SseState {
     responses_tool_blocks: HashMap<usize, ResponsesToolBlock>,
     responses_tool_ids: HashMap<String, usize>,
     finished: bool,
+    saw_finish_reason: bool,
+    upstream_done: bool,
     request_id: String,
     ttft_ms: Option<i64>,
     saw_text: bool,
@@ -4066,6 +4630,8 @@ impl SseState {
             responses_tool_blocks: HashMap::new(),
             responses_tool_ids: HashMap::new(),
             finished: false,
+            saw_finish_reason: false,
+            upstream_done: false,
             request_id: uuid::Uuid::new_v4().to_string(),
             ttft_ms: None,
             saw_text: false,
@@ -4124,11 +4690,19 @@ fn transform_line_with_state(
         if ctx.transparent_passthrough {
             if data == "[DONE]" {
                 state.finished = true;
+                state.upstream_done = true;
                 return vec!["data: [DONE]\n\n".to_string()];
             }
             if let Ok(mut payload) = serde_json::from_str::<Value>(data) {
                 if state.ttft_ms.is_none() {
                     state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                }
+                if matches!(
+                    payload.get("type").and_then(Value::as_str),
+                    Some("message_stop" | "response.completed" | "response.failed" | "response.incomplete")
+                ) {
+                    state.finished = true;
+                    state.upstream_done = true;
                 }
                 if let Some(usage) = payload
                     .get("usage")
@@ -4162,6 +4736,7 @@ fn transform_line_with_state(
             return vec![format!("data: {data}\n\n")];
         }
         if data == "[DONE]" {
+            state.upstream_done = true;
             return finish_stream(ctx, state, *usage_prompt, *usage_completion);
         }
         let Ok(mut payload) = serde_json::from_str::<Value>(data) else {
@@ -4181,7 +4756,10 @@ fn transform_line_with_state(
                 transform_gemini_payload(ctx, inner, state, usage_prompt, usage_completion)
             }
             UpstreamFormat::OpenAiResponses => {
-                if payload.get("type").and_then(Value::as_str) == Some("response.completed") {
+                if matches!(
+                    payload.get("type").and_then(Value::as_str),
+                    Some("response.completed" | "response.failed" | "response.incomplete")
+                ) {
                     if let Some(u) = payload.get("response").and_then(|r| r.get("usage")) {
                         if let Some(p) = u.get("input_tokens").and_then(Value::as_i64) {
                             *usage_prompt = p;
@@ -4196,6 +4774,7 @@ fn transform_line_with_state(
                         }
                     }
                     state.finished = true;
+                    state.upstream_done = true;
                 }
                 if ctx.client == ClientFormat::Responses {
                     return vec![format!("data: {payload}\n\n")];
@@ -4292,6 +4871,9 @@ fn transform_openai_payload(
         .and_then(|c| c.get("finish_reason"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    if finish.is_some() {
+        state.saw_finish_reason = true;
+    }
 
     if ctx.client == ClientFormat::Gemini {
         let text = delta.get("content").and_then(Value::as_str).unwrap_or("");
@@ -4855,6 +5437,14 @@ fn transform_claude_payload(
                     state.cached_tokens = cached;
                 }
             }
+            if payload
+                .get("delta")
+                .and_then(|d| d.get("stop_reason"))
+                .and_then(Value::as_str)
+                .is_some()
+            {
+                state.saw_finish_reason = true;
+            }
             match ctx.client {
                 ClientFormat::Claude => return vec![claude_event("message_delta", payload.clone())],
                 ClientFormat::OpenAi | ClientFormat::Responses => {
@@ -4878,11 +5468,12 @@ fn transform_claude_payload(
             }
         }
         "message_stop" => {
+            state.finished = true;
+            state.upstream_done = true;
             if ctx.client == ClientFormat::Claude {
                 return vec![claude_event("message_stop", payload.clone())];
             }
             if ctx.client == ClientFormat::OpenAi {
-                state.finished = true;
                 return vec!["data: [DONE]\n\n".to_string()];
             }
             Vec::new()
@@ -4962,6 +5553,9 @@ fn transform_gemini_payload(
         }
     }
     let finish = candidate.get("finishReason").and_then(Value::as_str);
+    if finish.is_some() {
+        state.saw_finish_reason = true;
+    }
 
     if ctx.client == ClientFormat::Gemini {
         let mut out = Vec::new();

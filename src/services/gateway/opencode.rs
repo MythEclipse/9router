@@ -52,6 +52,8 @@ const CLAUDE_CODE_SCHEMA_GATED_ALIAS: &str = "cc_schema_tool";
 const BUN_FETCH_SCRIPT: &str = r#"
 const raw = await new Response(Bun.stdin.stream()).text();
 const cfg = JSON.parse(raw);
+let headersSent = false;
+let idleTimedOut = false;
 try {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 300000);
@@ -67,6 +69,7 @@ try {
   const headers = {};
   resp.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
   process.stdout.write(JSON.stringify({ status: resp.status, headers }) + "\n");
+  headersSent = true;
   if (resp.body) {
     const reader = resp.body.getReader();
     const idleMs = cfg.idleTimeoutMs || 300000;
@@ -74,6 +77,7 @@ try {
     const resetIdle = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
+        idleTimedOut = true;
         try { reader.cancel("stream idle timeout"); } catch {}
         try { controller.abort(); } catch {}
       }, idleMs);
@@ -94,11 +98,16 @@ try {
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
     }
+    if (idleTimedOut) {
+      process.exitCode = 1;
+    }
   }
   await new Promise((resolve) => process.stdout.end(resolve));
 } catch (err) {
-  const msg = err && err.message ? err.message : String(err);
-  process.stdout.write(JSON.stringify({ error: msg }) + "\n");
+  if (!headersSent) {
+    const msg = err && err.message ? err.message : String(err);
+    process.stdout.write(JSON.stringify({ error: msg }) + "\n");
+  }
   process.exitCode = 1;
 }
 "#;
@@ -1419,10 +1428,13 @@ impl BunResponse {
                 }
                 let mut buf = vec![0u8; 8192];
                 match reader.read(&mut buf).await {
-                    Ok(0) => {
-                        let _ = child.wait().await;
-                        None
-                    }
+                    Ok(0) => match child.wait().await {
+                        Ok(status) if !status.success() => Some((
+                            Err(format!("Bun upstream stream failed ({status})")),
+                            (reader, child, true),
+                        )),
+                        _ => None,
+                    },
                     Ok(n) => {
                         buf.truncate(n);
                         Some((Ok(Bytes::from(buf)), (reader, child, false)))
@@ -1461,13 +1473,14 @@ pub async fn send_via_bun(
         .and_then(|s| s.trim().parse::<u64>().ok())
         .filter(|&v| v > 0)
         .unwrap_or(DEFAULT_BUN_STREAM_IDLE_MS);
+    let effective_timeout_ms = timeout_ms.unwrap_or(default_timeout_ms);
     let cfg = json!({
         "url": url,
         "method": "POST",
         "headers": header_obj,
         "body": serde_json::to_string(body).map_err(|e| e.to_string())?,
         "proxy": proxy_url.filter(|s| !s.trim().is_empty()),
-        "timeoutMs": timeout_ms.unwrap_or(default_timeout_ms),
+        "timeoutMs": effective_timeout_ms,
         "idleTimeoutMs": default_idle_ms,
     });
     let cfg_bytes = serde_json::to_vec(&cfg).map_err(|e| e.to_string())?;
@@ -1495,10 +1508,21 @@ pub async fn send_via_bun(
         .ok_or_else(|| "Bun stdout pipe unavailable".to_string())?;
     let mut reader = BufReader::new(stdout);
     let mut meta_line = String::new();
-    let n = reader
-        .read_line(&mut meta_line)
-        .await
-        .map_err(|e| format!("Failed to read bun response header: {e}"))?;
+    let header_wait = Duration::from_millis(effective_timeout_ms.saturating_add(5_000));
+    let read_res = tokio::time::timeout(header_wait, reader.read_line(&mut meta_line)).await;
+    let n = match read_res {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(format!("Failed to read bun response header: {e}"));
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(format!("Bun upstream headers timed out after {effective_timeout_ms}ms"));
+        }
+    };
     if n == 0 {
         let _ = child.wait().await;
         return Err("Bun exited without response".to_string());

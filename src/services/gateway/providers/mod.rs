@@ -83,6 +83,22 @@ pub fn no_auth(entry: &Value) -> bool {
         .unwrap_or(false)
 }
 
+pub fn timeout_ms(entry: &Value) -> Option<u64> {
+    entry
+        .get("transport")
+        .and_then(|t| t.get("timeoutMs"))
+        .and_then(Value::as_u64)
+        .filter(|&v| v > 0)
+}
+
+pub fn stall_timeout_ms(entry: &Value) -> Option<u64> {
+    entry
+        .get("transport")
+        .and_then(|t| t.get("stallTimeoutMs"))
+        .and_then(Value::as_u64)
+        .filter(|&v| v > 0)
+}
+
 pub fn format(entry: &Value) -> &str {
     entry
         .get("transport")

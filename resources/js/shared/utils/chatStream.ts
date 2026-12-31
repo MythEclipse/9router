@@ -200,6 +200,8 @@ export async function streamChatCompletion({
 		sink(chunk)
 	}
 
+	let streamError: ChatStreamError | null = null
+
 	const processLine = (rawLine: string): boolean => {
 		const line = rawLine.trim()
 		if (line.startsWith("id:")) {
@@ -216,6 +218,13 @@ export async function streamChatCompletion({
 		} catch {
 			/* keep-alive and non-JSON frames are ignored */
 			return false
+		}
+		if (parsed?.error) {
+			const errObj = parsed.error as Record<string, unknown>
+			const code = typeof errObj?.code === "string" ? errObj.code : ""
+			const status = code === "stream_stalled" ? 504 : 502
+			streamError = buildError(formatGatewayError(parsed.error), status)
+			throw streamError
 		}
 		const choices = Array.isArray(parsed?.choices)
 			? (parsed.choices as Array<Record<string, unknown>>)
@@ -266,7 +275,8 @@ export async function streamChatCompletion({
 					nl = buffer.indexOf("\n")
 				}
 			} catch (readErr) {
-				if (signal?.aborted || (readErr as Error)?.name === "AbortError") throw readErr
+				if (readErr === streamError || signal?.aborted || (readErr as Error)?.name === "AbortError")
+					throw readErr
 				if (!streamId || reconnectAttempts >= maxReconnectAttempts) throw readErr
 
 				await reader.cancel().catch(() => {})
