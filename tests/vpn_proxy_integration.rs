@@ -787,11 +787,19 @@ async fn proxy_combo_crud_validation_resolution_and_smart_rotation_removed(app: 
     assert_eq!(r1.pool_name.as_deref(), Some("opencode-fallback → Pool A"));
     assert!(has_alternative_proxy_pool("opencode", None, None, &[], "cmb-a").await);
 
+    // Fallback is stateless across requests: even if cmb-a is marked unhealthy,
+    // a fresh request (empty excluded_pool_ids) still starts from #1 (cmb-a).
+    // Failover only happens within the same request via excluded_pool_ids.
     mark_proxy_unhealthy("opencode", "cmb-a", Duration::from_secs(60));
-    let r2 = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    let r1_again = resolve_proxy_for_request("opencode", None, None, &[]).await.unwrap();
+    assert_eq!(r1_again.pool_id.as_deref(), Some("cmb-a"));
+
+    let r2 = resolve_proxy_for_request("opencode", None, None, &["cmb-a".to_string()])
+        .await
+        .unwrap();
     assert_eq!(r2.pool_id.as_deref(), Some("cmb-b"));
 
-    let r3 = resolve_proxy_for_request("opencode", None, None, &["cmb-b".to_string()])
+    let r3 = resolve_proxy_for_request("opencode", None, None, &["cmb-a".to_string(), "cmb-b".to_string()])
         .await
         .unwrap();
     assert_eq!(r3.pool_id.as_deref(), Some("cmb-c"));
@@ -985,7 +993,8 @@ async fn proxy_combo_fallback_switches_live_on_429_and_transport_error_for_non_o
     assert_eq!(relay1_hits.load(Ordering::SeqCst), 1);
     assert_eq!(relay2_hits.load(Ordering::SeqCst), 1);
 
-    // Request 2: skips cooled-down Relay 1 and goes straight to Relay 2
+    // Request 2: proxy combo does not remember failed members across requests,
+    // so it retries from Relay 1 (429) and fails over live to Relay 2 (200 OK).
     let resp2 = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -994,7 +1003,7 @@ async fn proxy_combo_fallback_switches_live_on_429_and_transport_error_for_non_o
     resp2
         .assert_ok()
         .assert_json_path("choices.0.message.content", json!("served-via-relay-2"));
-    assert_eq!(relay1_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(relay1_hits.load(Ordering::SeqCst), 2);
     assert_eq!(relay2_hits.load(Ordering::SeqCst), 2);
 
     // Transport error failover (code 0): dead relay #1 -> live relay #2

@@ -2850,11 +2850,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             if !excluded_pool_ids.contains(pid) {
                                 excluded_pool_ids.push(pid.clone());
                             }
-                            super::proxy::mark_proxy_unhealthy(
-                                &upstream.provider_id,
-                                pid,
-                                std::time::Duration::from_secs(60),
-                            );
+                            if !p.is_combo_source() {
+                                super::proxy::mark_proxy_unhealthy(
+                                    &upstream.provider_id,
+                                    pid,
+                                    std::time::Duration::from_secs(60),
+                                );
+                            }
                             if let Some(next_proxy) = super::proxy::resolve_proxy_for_request(
                                 &upstream.provider_id,
                                 upstream.connection.as_ref(),
@@ -3153,11 +3155,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             if !excluded_pool_ids.contains(pid) {
                                 excluded_pool_ids.push(pid.clone());
                             }
-                            super::proxy::mark_proxy_unhealthy(
-                                &upstream.provider_id,
-                                pid,
-                                std::time::Duration::from_secs(60),
-                            );
+                            if !p.is_combo_source() {
+                                super::proxy::mark_proxy_unhealthy(
+                                    &upstream.provider_id,
+                                    pid,
+                                    std::time::Duration::from_secs(60),
+                                );
+                            }
                             if let Some(next_proxy) = super::proxy::resolve_proxy_for_request(
                                 &upstream.provider_id,
                                 upstream.connection.as_ref(),
@@ -3332,11 +3336,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 if !excluded_pool_ids.contains(pid) {
                                     excluded_pool_ids.push(pid.clone());
                                 }
-                                super::proxy::mark_proxy_unhealthy(
-                                    &upstream.provider_id,
-                                    pid,
-                                    std::time::Duration::from_secs(60),
-                                );
+                                if !p.is_combo_source() {
+                                    super::proxy::mark_proxy_unhealthy(
+                                        &upstream.provider_id,
+                                        pid,
+                                        std::time::Duration::from_secs(60),
+                                    );
+                                }
                                 if let Some(next_proxy) = super::proxy::resolve_proxy_for_request(
                                     &upstream.provider_id,
                                     upstream.connection.as_ref(),
@@ -3402,11 +3408,13 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 if !excluded_pool_ids.contains(pid) {
                                     excluded_pool_ids.push(pid.clone());
                                 }
-                                super::proxy::mark_proxy_unhealthy(
-                                    &upstream.provider_id,
-                                    pid,
-                                    std::time::Duration::from_secs(60),
-                                );
+                                if !p.is_combo_source() {
+                                    super::proxy::mark_proxy_unhealthy(
+                                        &upstream.provider_id,
+                                        pid,
+                                        std::time::Duration::from_secs(60),
+                                    );
+                                }
                                 if let Some(next_proxy) = super::proxy::resolve_proxy_for_request(
                                     &upstream.provider_id,
                                     upstream.connection.as_ref(),

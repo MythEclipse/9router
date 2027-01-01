@@ -611,34 +611,7 @@ async fn resolve_combo_pool(
         return None;
     }
 
-    let now = Instant::now();
-    let mut candidates: Vec<Value> = {
-        let mut guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(map) = guard.get_mut(provider_id) {
-            map.retain(|_, exp| *exp > now);
-        }
-        let blocked = guard.get(provider_id);
-        all_usable
-            .iter()
-            .filter(|p| {
-                let id = p.get("id").and_then(Value::as_str).unwrap_or("");
-                !blocked.is_some_and(|m| m.contains_key(id))
-            })
-            .cloned()
-            .collect()
-    };
-
-    if candidates.is_empty() {
-        let guard = blocked_pools().lock().unwrap_or_else(|e| e.into_inner());
-        let blocked = guard.get(provider_id);
-        candidates = all_usable;
-        candidates.sort_by_key(|p| {
-            let id = p.get("id").and_then(Value::as_str).unwrap_or("");
-            blocked
-                .and_then(|m| m.get(id).copied())
-                .unwrap_or_else(|| now + Duration::from_secs(3600))
-        });
-    }
+    let candidates = all_usable;
 
     let strategy = combo_strategy(combo);
     let combo_id = combo.get("id").and_then(Value::as_str).unwrap_or("combo");
@@ -1124,6 +1097,11 @@ pub fn build_http_client_for_resolution(
 }
 
 impl ProxyResolution {
+    /// Returns true when this proxy came from a user-defined proxy combo.
+    pub fn is_combo_source(&self) -> bool {
+        matches!(self.source, "provider_combo" | "connection_combo")
+    }
+
     /// Returns true when this proxy came from a combo or rotation strategy that supports
     /// automatic failover to another member pool.
     pub fn is_failover_source(&self) -> bool {
