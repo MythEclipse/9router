@@ -28,6 +28,16 @@ fn v1_routes(route: &mut Router) {
             route.post("/v1/messages/count_tokens", v1_compat::count_tokens);
             route.post("/v1/responses", v1::responses);
             route.post("/v1/responses/compact", v1_compat::compact_responses);
+            route.post("/v1/compress", v1_compat::compress_context);
+            route.post("/v1/context/compress", v1_compat::compress_context);
+            route.post("/v1/checkpoints", v1_compat::store_checkpoint);
+            route.get("/v1/checkpoints", v1_compat::list_checkpoints);
+            route.get("/v1/checkpoints/{id}", v1_compat::show_checkpoint);
+            route.delete("/v1/checkpoints/{id}", v1_compat::destroy_checkpoint);
+            route.post("/v2/checkpoints", v1_compat::store_checkpoint);
+            route.get("/v2/checkpoints", v1_compat::list_checkpoints);
+            route.get("/v2/checkpoints/{id}", v1_compat::show_checkpoint);
+            route.delete("/v2/checkpoints/{id}", v1_compat::destroy_checkpoint);
             route.post("/v1/embeddings", v1::embeddings);
             route.post("/v1/images/generations", v1::images);
             route.post("/v1/audio/speech", v1::audio_speech);

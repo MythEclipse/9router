@@ -362,6 +362,7 @@ pub async fn root() -> laravel::Result<Json<Value>> {
             "/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1/models",
             "/v1/embeddings", "/v1/images/generations", "/v1/audio/speech",
             "/v1/audio/transcriptions", "/v1/audio/voices", "/v1/files", "/v1/batches",
+            "/v1/compress", "/v1/context/compress", "/v1/checkpoints", "/v2/checkpoints",
             "/v1beta/models",
         ],
     })))
@@ -439,4 +440,29 @@ pub async fn systemone(request: Request) -> laravel::Result<Response> {
 /// `POST /v1/api/chat` — Ollama-style chat mapped to the OpenAI handler.
 pub async fn api_chat(request: Request) -> laravel::Result<Response> {
     chat::handle(request, ClientFormat::OpenAi).await
+}
+
+/// `POST /v1/compress` and `/v1/context/compress` — hybrid context compaction with pre-compress checkpointing.
+pub async fn compress_context(request: Request) -> laravel::Result<Response> {
+    crate::services::gateway::compression::compress_context(request).await
+}
+
+/// `POST /v1/checkpoints` and `/v2/checkpoints` — create a pre-compress context checkpoint.
+pub async fn store_checkpoint(request: Request) -> laravel::Result<Response> {
+    crate::services::gateway::compression::store_checkpoint(request).await
+}
+
+/// `GET /v1/checkpoints` and `/v2/checkpoints` — list stored context checkpoints.
+pub async fn list_checkpoints(request: Request) -> laravel::Result<Response> {
+    crate::services::gateway::compression::list_checkpoints(request).await
+}
+
+/// `GET /v1/checkpoints/{id}` and `/v2/checkpoints/{id}` — retrieve a full context checkpoint snapshot.
+pub async fn show_checkpoint(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    crate::services::gateway::compression::show_checkpoint(id, request).await
+}
+
+/// `DELETE /v1/checkpoints/{id}` and `/v2/checkpoints/{id}` — delete a stored context checkpoint.
+pub async fn destroy_checkpoint(Params(id): Params<String>, request: Request) -> laravel::Result<Response> {
+    crate::services::gateway::compression::destroy_checkpoint(id, request).await
 }
