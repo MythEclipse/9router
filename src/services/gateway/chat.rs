@@ -4777,6 +4777,34 @@ fn transform_line_with_state(
                         *usage_prompt = (*usage_prompt).max(cached);
                     }
                 }
+                if let Some(oa_delta) = payload
+                    .get("choices")
+                    .and_then(Value::as_array)
+                    .and_then(|l| l.first())
+                    .and_then(|c| c.get("delta"))
+                    .and_then(Value::as_object)
+                {
+                    for key in ["content", "reasoning_content", "reasoning"] {
+                        if let Some(s) = oa_delta.get(key).and_then(Value::as_str) {
+                            state.est_completion_bytes += s.len();
+                        }
+                    }
+                    if let Some(calls) = oa_delta.get("tool_calls").and_then(Value::as_array) {
+                        for tc in calls {
+                            if let Some(args) = tool_args_string(tc.get("function").and_then(|f| f.get("arguments"))) {
+                                state.est_completion_bytes += args.len();
+                            }
+                        }
+                    }
+                } else if let Some(cl_delta) = payload.get("delta").and_then(Value::as_object) {
+                    for key in ["text", "thinking", "partial_json"] {
+                        if let Some(s) = cl_delta.get(key).and_then(Value::as_str) {
+                            state.est_completion_bytes += s.len();
+                        }
+                    }
+                } else if let Some(resp_delta) = payload.get("delta").and_then(Value::as_str) {
+                    state.est_completion_bytes += resp_delta.len();
+                }
                 if !ctx.renamed_tools.is_empty() && opencode::restore_tool_names(&mut payload, &ctx.renamed_tools) {
                     return vec![format!("data: {payload}\n\n")];
                 }
@@ -5334,6 +5362,7 @@ fn transform_claude_payload(
                 if text.is_empty() {
                     Vec::new()
                 } else {
+                    state.est_completion_bytes += text.len();
                     vec![gemini_chunk(&ctx.model, text, None)]
                 }
             }
@@ -5380,12 +5409,14 @@ fn transform_claude_payload(
                 )];
             }
             if ctx.client == ClientFormat::Claude {
+                state.claude_started = true;
                 return vec![claude_event("message_start", payload.clone())];
             }
             Vec::new()
         }
         "content_block_start" => {
             if ctx.client == ClientFormat::Claude {
+                state.claude_active_block = Some(payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize);
                 return vec![claude_event(event_type, payload.clone())];
             }
             if matches!(ctx.client, ClientFormat::OpenAi | ClientFormat::Responses)
@@ -5435,7 +5466,10 @@ fn transform_claude_payload(
                         state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
                     }
                     match ctx.client {
-                        ClientFormat::Claude => return vec![claude_event("content_block_delta", payload.clone())],
+                        ClientFormat::Claude => {
+                            state.est_completion_bytes += text.len();
+                            return vec![claude_event("content_block_delta", payload.clone())];
+                        }
                         ClientFormat::OpenAi | ClientFormat::Responses => {
                             let chunk = json!({
                                 "choices": [{ "index": 0, "delta": { "content": text }, "finish_reason": null }]
@@ -5499,7 +5533,15 @@ fn transform_claude_payload(
             }
             Vec::new()
         }
-        "content_block_stop" | "ping" => {
+        "content_block_stop" => {
+            if ctx.client == ClientFormat::Claude {
+                state.claude_active_block = None;
+                state.claude_block_started = false;
+                return vec![claude_event(event_type, payload.clone())];
+            }
+            Vec::new()
+        }
+        "ping" => {
             if ctx.client == ClientFormat::Claude {
                 return vec![claude_event(event_type, payload.clone())];
             }
@@ -5707,7 +5749,7 @@ fn transform_gemini_payload(
     transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion)
 }
 
-fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, _usage_completion: i64) -> Vec<String> {
+fn finish_stream(ctx: &StreamContext, state: &mut SseState, usage_prompt: i64, usage_completion: i64) -> Vec<String> {
     if state.finished {
         return Vec::new();
     }
@@ -5728,7 +5770,7 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
                             "id": state.id, "type": "message", "role": "assistant",
                             "model": ctx.model, "content": [], "stop_reason": null,
                             "stop_sequence": null,
-                            "usage": { "input_tokens": 0, "output_tokens": 0 },
+                            "usage": { "input_tokens": usage_prompt, "output_tokens": 0 },
                         },
                     }),
                 ));
@@ -5744,19 +5786,21 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
                     json!({ "type": "content_block_stop", "index": 0 }),
                 ));
             }
-            let stop_reason = if !state.claude_tool_blocks.is_empty() {
-                "tool_use"
-            } else {
-                "end_turn"
-            };
-            out.push(claude_event(
-                "message_delta",
-                json!({
-                    "type": "message_delta",
-                    "delta": { "stop_reason": stop_reason, "stop_sequence": null },
-                    "usage": { "output_tokens": 0 },
-                }),
-            ));
+            if !state.saw_finish_reason {
+                let stop_reason = if !state.claude_tool_blocks.is_empty() {
+                    "tool_use"
+                } else {
+                    "end_turn"
+                };
+                out.push(claude_event(
+                    "message_delta",
+                    json!({
+                        "type": "message_delta",
+                        "delta": { "stop_reason": stop_reason, "stop_sequence": null },
+                        "usage": { "output_tokens": usage_completion },
+                    }),
+                ));
+            }
             out.push(claude_event("message_stop", json!({ "type": "message_stop" })));
             out
         }
@@ -5788,7 +5832,11 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, _usage_prompt: i64, 
                     "response": {
                         "id": state.id, "object": "response", "status": "completed",
                         "model": ctx.model,
-                        "usage": { "input_tokens": 0, "output_tokens": 0, "total_tokens": 0 },
+                        "usage": {
+                            "input_tokens": usage_prompt,
+                            "output_tokens": usage_completion,
+                            "total_tokens": usage_prompt + usage_completion,
+                        },
                     }
                 })
             ));

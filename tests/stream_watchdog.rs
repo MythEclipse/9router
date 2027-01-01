@@ -1190,6 +1190,15 @@ async fn clean_early_eof_from_claude_upstream_and_healthy_claude_without_message
             .all(|d| d.get("status").and_then(Value::as_str) == Some("truncated")),
         "expected all Claude truncated details to have status=truncated, got: {details:?}"
     );
+    for client in ["claude", "gemini"] {
+        assert!(
+            details.iter().any(|d| {
+                d.get("client").and_then(Value::as_str) == Some(client)
+                    && d.get("completionTokens").and_then(Value::as_i64).unwrap_or(0) > 0
+            }),
+            "expected completionTokens > 0 for Claude truncated client={client}, got: {details:?}"
+        );
+    }
 
     // Healthy Claude without message_stop (has message_delta stop_reason).
     app::services::storage::observability::clear_request_details().await.unwrap();
@@ -1207,6 +1216,22 @@ async fn clean_early_eof_from_claude_upstream_and_healthy_claude_without_message
     assert!(oa_ok.contains("\"finish_reason\":\"stop\""), "{oa_ok}");
     assert!(oa_ok.contains("data: [DONE]"), "{oa_ok}");
     assert!(!oa_ok.contains("stream_truncated"), "{oa_ok}");
+
+    let cl_ok = app
+        .post("/api/v1/messages")
+        .header("x-api-key", &key)
+        .json(json!({
+            "model": "claude/claude-sonnet-4",
+            "stream": true,
+            "max_tokens": 64,
+            "messages": [{ "role": "user", "content": "healthy" }],
+        }))
+        .await
+        .text();
+    assert!(cl_ok.contains("claude-ok"), "{cl_ok}");
+    assert_eq!(cl_ok.matches("event: message_start").count(), 1, "{cl_ok}");
+    assert_eq!(cl_ok.matches("event: message_delta").count(), 1, "{cl_ok}");
+    assert_eq!(cl_ok.matches("event: message_stop").count(), 1, "{cl_ok}");
 
     let gm_ok = app
         .post("/api/v1beta/models/combo-claude-stream:streamGenerateContent")
@@ -1711,9 +1736,11 @@ async fn opencode_cli_transparent_passthrough_early_eof_and_finish_without_done(
     assert!(trunc_body.contains("oc-part"), "{trunc_body}");
     assert!(trunc_body.contains("stream_truncated"), "{trunc_body}");
     assert!(!trunc_body.contains("data: [DONE]"), "{trunc_body}");
-    assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
-        json!("truncated")
+    let oc_details = app::services::storage::observability::list_request_details(5).await.unwrap();
+    assert_eq!(oc_details[0]["status"], json!("truncated"));
+    assert!(
+        oc_details[0]["completionTokens"].as_i64().unwrap_or(0) > 0,
+        "expected completionTokens > 0 for truncated opencode passthrough, got: {oc_details:?}"
     );
 
     app::services::storage::observability::clear_request_details().await.unwrap();
@@ -2128,4 +2155,57 @@ async fn claude_upstream_message_stop_without_message_delta_closes_responses_cli
         app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
         json!("success")
     );
+}
+
+#[laravel::test]
+async fn finish_stream_preserves_usage_for_claude_and_responses_clients(app: Application) {
+    let base = start_mock_handler(|_| async move {
+        let usage_chunk = json!({
+            "id": "chatcmpl-u",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "gpt-4o-mini",
+            "choices": [],
+            "usage": { "prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18 },
+        });
+        let body = format!("{}data: {usage_chunk}\n\ndata: [DONE]\n\n", sse_chunk("hello-usage", None));
+        AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from(body))
+            .unwrap()
+    })
+    .await;
+
+    seed_openai(&base).await;
+    let key = seed_key().await;
+
+    let cl_body = app
+        .post("/api/v1/messages")
+        .header("x-api-key", &key)
+        .json(json!({
+            "model": "openai/gpt-4o-mini",
+            "stream": true,
+            "max_tokens": 64,
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await
+        .text();
+    assert!(cl_body.contains("\"output_tokens\":7"), "{cl_body}");
+    assert!(cl_body.contains("event: message_stop"), "{cl_body}");
+
+    let rs_body = app
+        .post("/api/v1/responses")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "openai/gpt-4o-mini",
+            "stream": true,
+            "input": "hi",
+        }))
+        .await
+        .text();
+    assert!(rs_body.contains("response.completed"), "{rs_body}");
+    assert!(rs_body.contains("\"input_tokens\":11"), "{rs_body}");
+    assert!(rs_body.contains("\"output_tokens\":7"), "{rs_body}");
+    assert!(rs_body.contains("\"total_tokens\":18"), "{rs_body}");
 }
