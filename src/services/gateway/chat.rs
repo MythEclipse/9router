@@ -140,8 +140,37 @@ impl StreamWatchConfig {
 
 enum StreamFailure {
     Stalled { idle_ms: u64, phase: &'static str },
+    Truncated,
     UpstreamError(String),
     ProtocolError { status: u16, message: String },
+}
+
+impl StreamFailure {
+    fn describe(&self, model: &str) -> (u16, &'static str, &'static str, String) {
+        match self {
+            Self::Stalled { idle_ms, phase } => (
+                504,
+                "stream_stalled",
+                "stream_stall",
+                format!("Upstream stream stalled ({phase}) after {idle_ms}ms for {model}"),
+            ),
+            Self::Truncated => (
+                502,
+                "stream_truncated",
+                "stream_truncated",
+                format!("Upstream stream ended unexpectedly without finish_reason or [DONE] for {model}"),
+            ),
+            Self::UpstreamError(err) => (
+                502,
+                "stream_error",
+                "stream_error",
+                format!("Upstream stream error for {model}: {err}"),
+            ),
+            Self::ProtocolError { status, message } => {
+                (*status, "upstream_stream_error", "stream_error", message.clone())
+            }
+        }
+    }
 }
 
 fn stream_error_frame(client: ClientFormat, id: &str, model: &str, status: u16, code: &str, message: &str) -> String {
@@ -3061,6 +3090,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 let mut saw_reasoning = false;
                 let mut saw_no_retry_finish = false;
                 let mut eof_reached = false;
+                let mut is_complete_json = false;
                 let mut peek_error: Option<(u16, String)> = None;
 
                 let inspect_json_line = |line: &str,
@@ -3102,10 +3132,12 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                 if content_type.contains("application/json") && transform.upstream != UpstreamFormat::Ollama {
                     match tokio::time::timeout(watch_cfg.first_chunk_timeout, response.bytes()).await {
                         Ok(raw) => {
-                            if let Ok(payload) = serde_json::from_slice::<Value>(&raw)
-                                && let Some(err) = detect_stream_error_payload(&payload)
-                            {
-                                peek_error = Some(err);
+                            if let Ok(payload) = serde_json::from_slice::<Value>(&raw) {
+                                if let Some(err) = detect_stream_error_payload(&payload) {
+                                    peek_error = Some(err);
+                                } else {
+                                    is_complete_json = true;
+                                }
                             }
                             upstream_stream = Box::pin(futures::stream::once(async move { Ok(Bytes::from(raw)) }));
                         }
@@ -3459,21 +3491,27 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             if !client_disconnected
                                 && stream_failure.is_none()
                                 && !state.upstream_done
-                                && let Ok(chunks) = ks.finish_chunks()
                             {
-                                'kiro_fin: for openai_chunk in chunks {
-                                    let out = transform_openai_payload(
-                                        &transform,
-                                        &openai_chunk,
-                                        &mut state,
-                                        &mut usage_prompt,
-                                        &mut usage_completion,
-                                    );
-                                    for frame in out {
-                                        if !send_guarded!(frame) {
-                                            client_disconnected = true;
-                                            break 'kiro_fin;
+                                match ks.finish_chunks() {
+                                    Ok(chunks) => {
+                                        'kiro_fin: for openai_chunk in chunks {
+                                            let out = transform_openai_payload(
+                                                &transform,
+                                                &openai_chunk,
+                                                &mut state,
+                                                &mut usage_prompt,
+                                                &mut usage_completion,
+                                            );
+                                            for frame in out {
+                                                if !send_guarded!(frame) {
+                                                    client_disconnected = true;
+                                                    break 'kiro_fin;
+                                                }
+                                            }
                                         }
+                                    }
+                                    Err(err) => {
+                                        stream_failure = Some(StreamFailure::UpstreamError(err));
                                     }
                                 }
                             }
@@ -3593,18 +3631,32 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             {
                                 let trimmed_bytes = buffer.strip_suffix(b"\r").unwrap_or(&buffer);
                                 let line = String::from_utf8_lossy(trimmed_bytes).into_owned();
-                                let out = transform_line_with_state(
-                                    &transform,
-                                    &line,
-                                    &mut state,
-                                    &mut resp_state,
-                                    &mut usage_prompt,
-                                    &mut usage_completion,
-                                );
-                                for frame in out {
-                                    if !send_guarded!(frame) {
-                                        client_disconnected = true;
-                                        break;
+                                if !transform.transparent_passthrough
+                                    && let Some(rest) = line.trim().strip_prefix("data:")
+                                {
+                                    let data = rest.trim();
+                                    if data != "[DONE]"
+                                        && !data.is_empty()
+                                        && let Ok(payload) = serde_json::from_str::<Value>(data)
+                                        && let Some((status, message)) = detect_stream_error_payload(&payload)
+                                    {
+                                        stream_failure = Some(StreamFailure::ProtocolError { status, message });
+                                    }
+                                }
+                                if stream_failure.is_none() {
+                                    let out = transform_line_with_state(
+                                        &transform,
+                                        &line,
+                                        &mut state,
+                                        &mut resp_state,
+                                        &mut usage_prompt,
+                                        &mut usage_completion,
+                                    );
+                                    for frame in out {
+                                        if !send_guarded!(frame) {
+                                            client_disconnected = true;
+                                            break;
+                                        }
                                     }
                                 }
                             }
@@ -3612,28 +3664,18 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     } else {
                         drop(upstream_stream);
                     }
+                    if !client_disconnected
+                        && stream_failure.is_none()
+                        && !is_complete_json
+                        && !state.saw_finish_reason
+                        && !state.upstream_done
+                        && !state.finished
+                    {
+                        stream_failure = Some(StreamFailure::Truncated);
+                    }
                     if !client_disconnected {
                         if let Some(ref fail) = stream_failure {
-                            let (err_status, err_code, _err_type, err_msg) = match fail {
-                                StreamFailure::Stalled { idle_ms, phase } => (
-                                    504u16,
-                                    "stream_stalled",
-                                    "stream_stall",
-                                    format!(
-                                        "Upstream stream stalled ({phase}) after {idle_ms}ms for {}",
-                                        transform.model
-                                    ),
-                                ),
-                                StreamFailure::UpstreamError(err) => (
-                                    502u16,
-                                    "stream_error",
-                                    "stream_error",
-                                    format!("Upstream stream error for {}: {err}", transform.model),
-                                ),
-                                StreamFailure::ProtocolError { status, message } => {
-                                    (*status, "upstream_stream_error", "stream_error", message.clone())
-                                }
-                            };
+                            let (err_status, err_code, _err_type, err_msg) = fail.describe(&transform.model);
                             let err_frame = stream_error_frame(
                                 transform.client,
                                 &state.id,
@@ -3662,6 +3704,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         "aborted"
                     } else if matches!(stream_failure, Some(StreamFailure::Stalled { .. })) {
                         "stalled"
+                    } else if matches!(stream_failure, Some(StreamFailure::Truncated)) {
+                        "truncated"
                     } else if stream_failure.is_some() {
                         "error"
                     } else {
@@ -3687,24 +3731,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         .unwrap_or_default();
                     let vpn_suffix = if vpn_rotated_any { " · vpn-rotated" } else { "" };
                     if let Some(ref fail) = stream_failure {
-                        let (err_status, err_type, err_msg) = match fail {
-                            StreamFailure::Stalled { idle_ms, phase } => (
-                                504u16,
-                                "stream_stall",
-                                format!(
-                                    "Upstream stream stalled ({phase}) after {idle_ms}ms for {}",
-                                    transform.model
-                                ),
-                            ),
-                            StreamFailure::UpstreamError(err) => (
-                                502u16,
-                                "stream_error",
-                                format!("Upstream stream error for {}: {err}", transform.model),
-                            ),
-                            StreamFailure::ProtocolError { status, message } => {
-                                (*status, "stream_error", message.clone())
-                            }
-                        };
+                        let (err_status, _err_code, err_type, err_msg) = fail.describe(&transform.model);
                         crate::services::console_log::push(format!(
                             "[WARN] [STREAM] {prov_upper} | {} | ✗ {req_status} {latency_ms}ms · {} · IN {usage_prompt} · OUT {usage_completion}{proxy_suffix}{vpn_suffix} ({err_msg})",
                             transform.model.split('/').nth(1).unwrap_or(&transform.model),
@@ -4704,6 +4731,21 @@ fn transform_line_with_state(
                     state.finished = true;
                     state.upstream_done = true;
                 }
+                if payload
+                    .get("choices")
+                    .and_then(Value::as_array)
+                    .and_then(|l| l.first())
+                    .and_then(|c| c.get("finish_reason"))
+                    .and_then(Value::as_str)
+                    .is_some()
+                    || payload
+                        .get("delta")
+                        .and_then(|d| d.get("stop_reason"))
+                        .and_then(Value::as_str)
+                        .is_some()
+                {
+                    state.saw_finish_reason = true;
+                }
                 if let Some(usage) = payload
                     .get("usage")
                     .or_else(|| payload.get("response").and_then(|r| r.get("usage")))
@@ -5275,6 +5317,9 @@ fn transform_claude_payload(
                     .get("delta")
                     .and_then(|d| d.get("stop_reason"))
                     .and_then(Value::as_str);
+                if stop_reason.is_some() {
+                    state.saw_finish_reason = true;
+                }
                 let mapped = match stop_reason {
                     Some("max_tokens") => "MAX_TOKENS",
                     _ => "STOP",
@@ -5283,6 +5328,7 @@ fn transform_claude_payload(
             }
             "message_stop" => {
                 state.finished = true;
+                state.upstream_done = true;
                 Vec::new()
             }
             "error" => vec![format!("data: {payload}\n\n")],
