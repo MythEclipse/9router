@@ -1419,6 +1419,15 @@ fn prepare_codebuddy_body(body: &mut Value, model: &str) {
         map.insert("max_tokens".into(), json!(24000));
     }
     map.entry("cache_retention").or_insert_with(|| json!("long"));
+    if !map.contains_key("reasoning_effort") {
+        if let Some(eff) = map
+            .get("reasoning")
+            .and_then(|r| r.get("effort"))
+            .and_then(Value::as_str)
+        {
+            map.insert("reasoning_effort".into(), json!(eff));
+        }
+    }
     map.remove("reasoning");
     if map.get("stop").and_then(Value::as_array).is_some_and(Vec::is_empty) {
         map.remove("stop");

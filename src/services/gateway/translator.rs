@@ -1367,7 +1367,18 @@ pub fn openai_to_responses_request(body: &Value, target_model: &str, is_codex: b
         if let Some(reasoning) = body.get("reasoning") {
             map.insert("reasoning".into(), reasoning.clone());
         } else if let Some(effort) = body.get("reasoning_effort").and_then(Value::as_str) {
-            map.insert("reasoning".into(), json!({ "effort": effort, "summary": "auto" }));
+            let lower = effort.trim().to_ascii_lowercase();
+            let normalized = match lower.as_str() {
+                "" | "none" | "off" => None,
+                "minimal" | "low" => Some("low"),
+                "medium" => Some("medium"),
+                "high" => Some("high"),
+                "xhigh" | "max" | "ultra" => Some("xhigh"),
+                other => Some(other),
+            };
+            if let Some(eff) = normalized {
+                map.insert("reasoning".into(), json!({ "effort": eff, "summary": "auto" }));
+            }
         }
         if let Some(rf) = body.get("response_format") {
             match rf.get("type").and_then(Value::as_str) {
