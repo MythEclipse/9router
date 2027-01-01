@@ -310,12 +310,19 @@ export async function streamChatCompletion({
 		if (!streamDone) {
 			buffer += decoder.decode()
 			if (buffer.trim()) {
-				processLine(buffer)
+				if (processLine(buffer)) streamDone = true
 			}
 		}
 	} finally {
 		signal?.removeEventListener("abort", onSignalAbort)
 		await reader.cancel().catch(() => {})
+	}
+
+	if (!streamDone && !finishReason) {
+		throw buildError(
+			formatGatewayError("Upstream stream ended unexpectedly before completion"),
+			502,
+		)
 	}
 
 	const kind = text.trim() ? "text" : thinking.trim() ? "thinking" : "empty"

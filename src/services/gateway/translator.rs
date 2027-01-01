@@ -1726,6 +1726,7 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut finish_reason: Option<String> = None;
+    let mut saw_done = false;
     let mut prompt_tokens = 0i64;
     let mut completion_tokens = 0i64;
     let mut cached_tokens = 0i64;
@@ -1738,12 +1739,24 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
             continue;
         };
         let data = rest.trim();
-        if data.is_empty() || data == "[DONE]" {
+        if data.is_empty() {
+            continue;
+        }
+        if data == "[DONE]" {
+            saw_done = true;
             continue;
         }
         let Ok(payload) = serde_json::from_str::<Value>(data) else {
             continue;
         };
+        if is_responses_sse
+            && matches!(
+                payload.get("type").and_then(Value::as_str),
+                Some("response.completed" | "response.incomplete")
+            )
+        {
+            saw_done = true;
+        }
         if let Some(err) = payload.get("error") {
             let msg = err
                 .get("message")
@@ -1831,6 +1844,10 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
                 }
             }
         }
+    }
+
+    if finish_reason.is_none() && !saw_done {
+        return Err("Upstream SSE stream ended unexpectedly without finish_reason or [DONE]".to_string());
     }
 
     let mut message = Map::new();
@@ -1995,6 +2012,20 @@ mod tests {
         let resp = collect_openai_sse_to_response(raw.as_bytes(), "cbai/deepseek-v4.1-flash", false).unwrap();
         assert_eq!(resp["choices"][0]["message"]["content"], "OK");
         assert_eq!(resp["usage"]["total_tokens"], 4);
+    }
+
+    #[test]
+    fn collect_openai_sse_rejects_early_eof_without_finish_reason_or_done() {
+        let raw = "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"thinking...\"},\"finish_reason\":null}]}\n\n";
+        let err = collect_openai_sse_to_response(raw.as_bytes(), "cbai/deepseek-v4.1-flash", false).unwrap_err();
+        assert!(err.contains("without finish_reason or [DONE]"), "{err}");
+    }
+
+    #[test]
+    fn collect_responses_sse_rejects_early_eof_without_completed() {
+        let raw = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n";
+        let err = collect_openai_sse_to_response(raw.as_bytes(), "cx/gpt-6-luna", true).unwrap_err();
+        assert!(err.contains("without finish_reason or [DONE]"), "{err}");
     }
 
     #[test]

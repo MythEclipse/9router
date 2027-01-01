@@ -1002,8 +1002,9 @@ async fn clean_early_eof_reasoning_only_single_chunk_across_all_clients(app: App
         details.iter().any(|d| {
             d.get("status").and_then(Value::as_str) == Some("truncated")
                 && d.get("promptTokens").and_then(Value::as_i64).unwrap_or(0) > 0
+                && d.get("completionTokens").and_then(Value::as_i64).unwrap_or(0) > 0
         }),
-        "expected truncated requestDetails with estimated promptTokens > 0, got: {details:?}"
+        "expected truncated requestDetails with estimated promptTokens > 0 and completionTokens > 0, got: {details:?}"
     );
 }
 
@@ -1204,6 +1205,7 @@ async fn clean_early_eof_from_claude_upstream_and_healthy_claude_without_message
         .text();
     assert!(oa_ok.contains("claude-ok"), "{oa_ok}");
     assert!(oa_ok.contains("\"finish_reason\":\"stop\""), "{oa_ok}");
+    assert!(oa_ok.contains("data: [DONE]"), "{oa_ok}");
     assert!(!oa_ok.contains("stream_truncated"), "{oa_ok}");
 
     let gm_ok = app
@@ -1345,6 +1347,7 @@ async fn clean_early_eof_from_gemini_upstream_and_healthy_gemini_eof(app: Applic
         .text();
     assert!(oa_ok.contains("gem-ok"), "{oa_ok}");
     assert!(oa_ok.contains("\"finish_reason\":\"stop\""), "{oa_ok}");
+    assert!(oa_ok.contains("data: [DONE]"), "{oa_ok}");
     assert!(!oa_ok.contains("stream_truncated"), "{oa_ok}");
 
     let gm_ok = app
@@ -1478,6 +1481,7 @@ async fn clean_early_eof_from_responses_and_ollama_upstreams(app: Application) {
         .await
         .text();
     assert!(oa_r_ok.contains("resp-part"), "{oa_r_ok}");
+    assert!(oa_r_ok.contains("data: [DONE]"), "{oa_r_ok}");
     assert!(!oa_r_ok.contains("stream_truncated"), "{oa_r_ok}");
 
     let rs_r_ok = app
@@ -1664,23 +1668,12 @@ async fn sse_buffer_edge_cases_trailing_line_without_newline_and_keepalives_befo
         json!("truncated")
     );
 
-    // trailing-error-no-nl
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    // trailing-error-no-nl: sent in a single first chunk, so pre-commit peek catches it cleanly.
     let b = send("trailing-error-no-nl").await;
-    assert!(b.contains("upstream_stream_error"), "{b}");
     assert!(b.contains("upstream overloaded"), "{b}");
+    assert!(b.contains("rate_limit_error"), "{b}");
     assert!(!b.contains("stream_truncated"), "{b}");
     assert!(!b.contains("data: [DONE]"), "{b}");
-    assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
-        json!("error")
-    );
-    let errs = app::services::storage::observability::list_error_logs(20).await.unwrap();
-    assert!(
-        errs.iter()
-            .any(|e| e.get("errorType").and_then(Value::as_str) == Some("stream_error")),
-        "expected stream_error log, got: {errs:?}"
-    );
 }
 
 #[laravel::test]
@@ -2002,5 +1995,137 @@ async fn mid_stream_stall_formats_error_for_gemini_client(app: Application) {
             .iter()
             .any(|d| d.get("status").and_then(Value::as_str) == Some("stalled")),
         "expected stalled status in requestDetails, got: {details:?}"
+    );
+}
+
+#[laravel::test]
+async fn non_streaming_sse_early_eof_fails_over_to_next_combo_member(app: Application) {
+    let trunc_base = start_mock_handler(|_| async move {
+        AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from(reasoning_sse_chunk("thinking only no finish")))
+            .unwrap()
+    })
+    .await;
+    let ok_base = start_mock_handler(|_| async move { ok_openai_response("nonstream-sse-recovered", false) }).await;
+
+    seed_custom_provider("truncsse", &trunc_base).await;
+    seed_openai(&ok_base).await;
+    app::services::storage::combos::create(&json!({
+        "name": "combo-nonstream-trunc-sse",
+        "models": ["truncsse/m1", "openai/gpt-4o-mini"],
+    }))
+    .await
+    .unwrap();
+    let key = seed_key().await;
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "combo-nonstream-trunc-sse",
+            "stream": false,
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("choices.0.message.content", json!("nonstream-sse-recovered"));
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "truncsse/m1",
+            "stream": false,
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await
+        .assert_status(502);
+}
+
+#[laravel::test]
+async fn pre_commit_data_error_without_newline_fails_over_to_next_combo_member(app: Application) {
+    let err_no_nl_base = start_mock_handler(|_| async move {
+        AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from("data: {\"error\":{\"message\":\"overloaded\"}}"))
+            .unwrap()
+    })
+    .await;
+    let ok_base = start_mock_handler(|_| async move { ok_openai_response("nonl-err-recovered", true) }).await;
+
+    seed_custom_provider("errnonl", &err_no_nl_base).await;
+    seed_openai(&ok_base).await;
+    app::services::storage::combos::create(&json!({
+        "name": "combo-nonl-err",
+        "models": ["errnonl/m1", "openai/gpt-4o-mini"],
+    }))
+    .await
+    .unwrap();
+    let key = seed_key().await;
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "combo-nonl-err",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await
+        .assert_ok()
+        .assert_see("nonl-err-recovered")
+        .assert_see("data: [DONE]");
+}
+
+#[laravel::test]
+async fn claude_upstream_message_stop_without_message_delta_closes_responses_client(app: Application) {
+    let base = start_mock_handler(|_| async move {
+        let body = format!(
+            "event: message_start\ndata: {}\n\nevent: content_block_start\ndata: {}\n\nevent: content_block_delta\ndata: {}\n\nevent: message_stop\ndata: {}\n\n",
+            json!({
+                "type": "message_start",
+                "message": {
+                    "id": "msg_nd", "type": "message", "role": "assistant", "model": "claude-sonnet-4",
+                    "content": [], "stop_reason": null, "stop_sequence": null,
+                    "usage": { "input_tokens": 3, "output_tokens": 0 }
+                }
+            }),
+            json!({
+                "type": "content_block_start", "index": 0,
+                "content_block": { "type": "text", "text": "" }
+            }),
+            json!({
+                "type": "content_block_delta", "index": 0,
+                "delta": { "type": "text_delta", "text": "claude-no-delta" }
+            }),
+            json!({ "type": "message_stop" }),
+        );
+        AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from(body))
+            .unwrap()
+    })
+    .await;
+
+    seed_provider_with_base("claude", &base).await;
+    let key = seed_key().await;
+
+    app::services::storage::observability::clear_request_details().await.unwrap();
+    let body = app
+        .post("/api/v1/responses")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "claude/claude-sonnet-4",
+            "stream": true,
+            "input": "hi",
+        }))
+        .await
+        .text();
+    assert!(body.contains("claude-no-delta"), "{body}");
+    assert!(body.contains("response.completed"), "{body}");
+    assert_eq!(
+        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        json!("success")
     );
 }

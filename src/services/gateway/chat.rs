@@ -3244,7 +3244,8 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 }
                                 if peek_error.is_none() {
                                     let remainder = String::from_utf8_lossy(&buffer);
-                                    if remainder.trim_start().starts_with('{')
+                                    let trimmed_rem = remainder.trim_start();
+                                    if (trimmed_rem.starts_with('{') || trimmed_rem.starts_with("data:"))
                                         && let Some(err) = inspect_json_line(
                                             &remainder,
                                             &mut saw_usable_content,
@@ -3699,6 +3700,9 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     }
                     if usage_prompt == 0 && est_prompt_tokens > 0 {
                         usage_prompt = est_prompt_tokens;
+                    }
+                    if usage_completion == 0 && state.est_completion_bytes > 0 {
+                        usage_completion = ((state.est_completion_bytes as i64) / 4).max(1);
                     }
                     let req_status = if client_disconnected {
                         "aborted"
@@ -4626,6 +4630,7 @@ struct SseState {
     ttft_ms: Option<i64>,
     saw_text: bool,
     cached_tokens: i64,
+    est_completion_bytes: usize,
 }
 
 struct ResponsesToolBlock {
@@ -4663,6 +4668,7 @@ impl SseState {
             ttft_ms: None,
             saw_text: false,
             cached_tokens: 0,
+            est_completion_bytes: 0,
         }
     }
 }
@@ -4815,10 +4821,16 @@ fn transform_line_with_state(
                             *usage_prompt = (*usage_prompt).max(cached);
                         }
                     }
-                    state.finished = true;
+                    state.saw_finish_reason = true;
                     state.upstream_done = true;
+                    if ctx.client == ClientFormat::Responses {
+                        state.finished = true;
+                    }
                 }
                 if ctx.client == ClientFormat::Responses {
+                    if let Some(d) = payload.get("delta").and_then(Value::as_str) {
+                        state.est_completion_bytes += d.len();
+                    }
                     return vec![format!("data: {payload}\n\n")];
                 }
                 match translator::responses_sse_payload_to_openai_chunk(&payload, &ctx.model, resp_state) {
@@ -4904,6 +4916,19 @@ fn transform_openai_payload(
                 .map(str::to_string)
         {
             delta_obj.insert("reasoning_content".into(), json!(alias));
+        }
+    }
+    if let Some(s) = delta.get("content").and_then(Value::as_str) {
+        state.est_completion_bytes += s.len();
+    }
+    if let Some(s) = delta.get("reasoning_content").and_then(Value::as_str) {
+        state.est_completion_bytes += s.len();
+    }
+    if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+        for tc in calls {
+            if let Some(args) = tool_args_string(tc.get("function").and_then(|f| f.get("arguments"))) {
+                state.est_completion_bytes += args.len();
+            }
         }
     }
     let finish = payload
@@ -5448,6 +5473,7 @@ fn transform_claude_payload(
                 Some("thinking_delta") if ctx.client == ClientFormat::OpenAi => {
                     let thinking = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
                     if !thinking.is_empty() {
+                        state.est_completion_bytes += thinking.len();
                         return vec![openai_chunk(
                             state,
                             &ctx.model,
@@ -5458,6 +5484,15 @@ fn transform_claude_payload(
                 }
                 _ => {
                     if ctx.client == ClientFormat::Claude {
+                        if let Some(s) = delta.get("text").and_then(Value::as_str) {
+                            state.est_completion_bytes += s.len();
+                        }
+                        if let Some(s) = delta.get("thinking").and_then(Value::as_str) {
+                            state.est_completion_bytes += s.len();
+                        }
+                        if let Some(s) = delta.get("partial_json").and_then(Value::as_str) {
+                            state.est_completion_bytes += s.len();
+                        }
                         return vec![claude_event("content_block_delta", payload.clone())];
                     }
                 }
@@ -5504,7 +5539,6 @@ fn transform_claude_payload(
                         _ if state.openai_saw_tool_call => "tool_calls",
                         _ => "stop",
                     };
-                    state.finished = true;
                     let chunk = json!({
                         "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }]
                     });
@@ -5514,15 +5548,12 @@ fn transform_claude_payload(
             }
         }
         "message_stop" => {
-            state.finished = true;
             state.upstream_done = true;
             if ctx.client == ClientFormat::Claude {
+                state.finished = true;
                 return vec![claude_event("message_stop", payload.clone())];
             }
-            if ctx.client == ClientFormat::OpenAi {
-                return vec!["data: [DONE]\n\n".to_string()];
-            }
-            Vec::new()
+            finish_stream(ctx, state, *usage_prompt, *usage_completion)
         }
         "error" => vec![format!("data: {}\n\n", payload)],
         _ => {
@@ -5604,6 +5635,7 @@ fn transform_gemini_payload(
     }
 
     if ctx.client == ClientFormat::Gemini {
+        state.est_completion_bytes += text.len() + reasoning.len();
         let mut out = Vec::new();
         let mapped = finish.map(|reason| match reason {
             "MAX_TOKENS" => "MAX_TOKENS",
@@ -5657,9 +5689,6 @@ fn transform_gemini_payload(
     }
     if state.ttft_ms.is_none() && (!text.is_empty() || state.openai_saw_tool_call) {
         state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
-    }
-    if mapped_finish.is_some() {
-        state.finished = true;
     }
     let mut chunk = json!({
         "choices": [{
