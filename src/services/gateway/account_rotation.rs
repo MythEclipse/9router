@@ -1260,7 +1260,9 @@ pub async fn mark_account_unavailable(
         });
     } else {
         let count = connection.get("rateLimitCount").and_then(Value::as_i64).unwrap_or(0) + 1;
-        patch.insert("testStatus".into(), json!("unavailable"));
+        if model.is_none() || matches!(status, 401..=403) {
+            patch.insert("testStatus".into(), json!("unavailable"));
+        }
         patch.insert("rateLimitCount".into(), json!(count));
         patch.insert("lastRateLimitAt".into(), json!(now_ms));
         if should_observe_quota {

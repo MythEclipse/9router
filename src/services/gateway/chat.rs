@@ -914,8 +914,17 @@ fn apply_codebuddy_headers(headers: &mut HeaderMap, connection: Option<&Value>) 
         .and_then(|c| c.get("providerSpecificData"))
         .and_then(|d| d.get("userId").or_else(|| d.get("uid")))
         .and_then(Value::as_str)
-        .unwrap_or("");
-    set(headers, "x-user-id", user_id);
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            connection
+                .and_then(|c| c.get("apiKey"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|k| format!("anonymous_{k}"))
+        })
+        .unwrap_or_default();
+    set(headers, "x-user-id", &user_id);
 }
 
 fn include_stream_usage(body: &mut Value) {
@@ -1154,39 +1163,380 @@ pub fn prepare_deepai_code_body(body: &mut Value) {
     }
 }
 
-fn prepare_codebuddy_body(body: &mut Value) {
+fn clamp_codebuddy_effort(raw: &str, model: &str) -> String {
+    let bare = model.rsplit('/').next().unwrap_or(model);
+    let bare = bare
+        .rfind('(')
+        .filter(|_| bare.ends_with(')'))
+        .map(|i| bare[..i].trim_end())
+        .unwrap_or(bare)
+        .to_ascii_lowercase();
+    let effort = raw.trim().to_ascii_lowercase();
+    match bare.as_str() {
+        "deepseek-v4.1-flash" | "deepseek-v4.1-flash-sg" | "deepseek-v4-pro" | "glm-5.3" | "glm-5.3-flash"
+        | "kimi-k2.8-preview" | "kimi-k3-1" => match effort.as_str() {
+            "minimal" | "low" => "low",
+            "xhigh" | "ultra" | "max" => "max",
+            _ => "high",
+        },
+        "glm-5.2" => match effort.as_str() {
+            "xhigh" | "max" | "ultra" => "xhigh",
+            _ => "high",
+        },
+        "hy4-preview" => "high",
+        "hy3" => match effort.as_str() {
+            "minimal" | "low" => "low",
+            _ => "high",
+        },
+        _ => match effort.as_str() {
+            "low" | "minimal" => "low",
+            "medium" => "medium",
+            _ => "high",
+        },
+    }
+    .to_string()
+}
+
+fn strip_codebuddy_schema_meta(node: Value) -> Value {
+    match node {
+        Value::Array(items) => Value::Array(items.into_iter().map(strip_codebuddy_schema_meta).collect()),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in map {
+                if matches!(k.as_str(), "$schema" | "exclusiveMinimum" | "exclusiveMaximum") {
+                    continue;
+                }
+                out.insert(k, strip_codebuddy_schema_meta(v));
+            }
+            if out.get("type").and_then(Value::as_str) == Some("object")
+                && out.get("properties").is_none_or(Value::is_null)
+            {
+                out.insert("properties".into(), json!({}));
+            }
+            Value::Object(out)
+        }
+        other => other,
+    }
+}
+
+fn flatten_codebuddy_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|p| {
+                if p.get("type").and_then(Value::as_str) == Some("text") {
+                    p.get("text").and_then(Value::as_str)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn strip_codebuddy_message_fields(msg: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    let mut cleaned = serde_json::Map::new();
+    for (k, v) in msg {
+        if matches!(
+            k.as_str(),
+            "role"
+                | "content"
+                | "name"
+                | "tool_calls"
+                | "tool_call_id"
+                | "refusal"
+                | "audio"
+                | "function_call"
+                | "reasoning"
+                | "reasoning_content"
+                | "extra_fields"
+        ) {
+            cleaned.insert(k.clone(), v.clone());
+        }
+    }
+    cleaned
+}
+
+fn is_gif_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("data:image/gif")
+        || lower.split(['?', '#']).next().is_some_and(|p| p.ends_with(".gif"))
+}
+
+fn sanitize_codebuddy_user_blocks(blocks: &[Value]) -> Value {
+    let mut out = Vec::new();
+    for part in blocks {
+        let Some(p) = part.as_object() else { continue };
+        let part_type = p.get("type").and_then(Value::as_str).unwrap_or("");
+        if part_type == "text" {
+            let text = p.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+            if !text.is_empty() {
+                out.push(json!({ "type": "text", "text": text }));
+            }
+        } else if part_type == "image_url" {
+            let url = p
+                .get("image_url")
+                .and_then(|v| v.get("url"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !url.is_empty() && is_gif_url(url) {
+                out.push(json!({
+                    "type": "text",
+                    "text": "[GIF omitted: model does not accept image/gif input]"
+                }));
+            } else if let Some(img) = p.get("image_url") {
+                out.push(json!({ "type": "image_url", "image_url": img.clone() }));
+            }
+        } else if !part_type.is_empty() {
+            let mut kept = serde_json::Map::new();
+            for (k, v) in p {
+                if k == "type" || k == "text" || k == part_type {
+                    kept.insert(k.clone(), v.clone());
+                }
+            }
+            out.push(Value::Object(kept));
+        }
+    }
+    if out.is_empty() {
+        json!([{ "type": "text", "text": "" }])
+    } else {
+        Value::Array(out)
+    }
+}
+
+fn normalize_codebuddy_tool_calls(tool_calls: Option<&Value>) -> Option<Vec<Value>> {
+    let calls = tool_calls?.as_array()?;
+    let mut out = Vec::new();
+    for (i, tc) in calls.iter().enumerate() {
+        let Some(t) = tc.as_object() else { continue };
+        let Some(fn_obj) = t.get("function").and_then(Value::as_object) else {
+            continue;
+        };
+        let name = fn_obj.get("name").and_then(Value::as_str).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let id = t
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("call_{i}_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
+        let args = match fn_obj.get("arguments") {
+            Some(Value::String(s)) => match serde_json::from_str::<Value>(s) {
+                Ok(Value::String(inner)) => match serde_json::from_str::<Value>(&inner) {
+                    Ok(Value::Object(_)) => inner,
+                    _ => s.clone(),
+                },
+                Ok(_) => s.clone(),
+                Err(_) => "{}".to_string(),
+            },
+            Some(v @ (Value::Object(_) | Value::Array(_))) => serde_json::to_string(v).unwrap_or_else(|_| "{}".into()),
+            _ => "{}".to_string(),
+        };
+        let mut next_fn = fn_obj.clone();
+        next_fn.insert("name".into(), json!(name));
+        next_fn.insert("arguments".into(), json!(args));
+        let mut next_tc = t.clone();
+        next_tc.insert("id".into(), json!(id));
+        next_tc.insert("type".into(), json!("function"));
+        next_tc.insert("function".into(), Value::Object(next_fn));
+        out.push(Value::Object(next_tc));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn reconcile_codebuddy_tool_pairs(messages: Vec<Value>) -> Vec<Value> {
+    let mut out = Vec::with_capacity(messages.len());
+    let mut i = 0;
+    while i < messages.len() {
+        let msg = &messages[i];
+        if msg.get("role").and_then(Value::as_str) == Some("tool") {
+            i += 1;
+            continue;
+        }
+        out.push(msg.clone());
+        let expected_ids: Vec<String> = if msg.get("role").and_then(Value::as_str) == Some("assistant") {
+            msg.get("tool_calls")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|tc| tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !expected_ids.is_empty() {
+            let expected: std::collections::HashSet<&str> = expected_ids.iter().map(String::as_str).collect();
+            let mut seen = std::collections::HashSet::new();
+            while i + 1 < messages.len() && messages[i + 1].get("role").and_then(Value::as_str) == Some("tool") {
+                i += 1;
+                let reply = &messages[i];
+                let tc_id = reply.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
+                if !tc_id.is_empty() && expected.contains(tc_id) && seen.insert(tc_id.to_string()) {
+                    out.push(reply.clone());
+                }
+            }
+            for id in expected_ids {
+                if !seen.contains(id.as_str()) {
+                    out.push(json!({
+                        "role": "tool",
+                        "tool_call_id": id,
+                        "content": "[No response received]",
+                    }));
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn prepare_codebuddy_body(body: &mut Value, model: &str) {
     include_stream_usage(body);
     let Some(map) = body.as_object_mut() else { return };
     map.insert("stream".into(), json!(true));
-    map.entry("temperature").or_insert_with(|| json!(1));
+
+    let bare = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
+    let is_gpt_reasoning = bare.starts_with("gpt-5") || bare.starts_with("gpt-6");
+    let is_hy = bare.starts_with("hy3") || bare.starts_with("hy4");
+
+    if is_gpt_reasoning {
+        map.remove("temperature");
+    } else if !map.contains_key("temperature") {
+        map.insert("temperature".into(), if is_hy { json!(0.9) } else { json!(1) });
+    }
+    if is_hy && !map.contains_key("top_p") {
+        map.insert("top_p".into(), json!(1));
+    }
     if !map.contains_key("max_tokens") && !map.contains_key("max_completion_tokens") {
         map.insert("max_tokens".into(), json!(24000));
     }
     map.entry("cache_retention").or_insert_with(|| json!("long"));
     map.remove("reasoning");
+    if map.get("stop").and_then(Value::as_array).is_some_and(Vec::is_empty) {
+        map.remove("stop");
+    }
 
-    let mut has_leading_system = false;
-    let mut last_role = String::new();
-    if let Some(messages) = map.get_mut("messages").and_then(Value::as_array_mut) {
-        if let Some(first) = messages.first() {
-            has_leading_system = first.get("role").and_then(Value::as_str) == Some("system");
-        }
-        for msg in messages.iter_mut() {
-            let role = msg.get("role").and_then(Value::as_str).unwrap_or("").to_string();
-            if role == "user"
-                && let Some(content) = msg.get("content").and_then(Value::as_str).map(str::to_string)
-            {
-                msg["content"] = json!([{ "type": "text", "text": content }]);
-            }
-            last_role = role;
-        }
-        if !has_leading_system {
-            messages.insert(
-                0,
-                json!({ "role": "system", "content": "You are a helpful AI assistant." }),
-            );
+    if let Some(raw_eff) = map.get("reasoning_effort").and_then(Value::as_str).map(str::to_string) {
+        let lower = raw_eff.trim().to_ascii_lowercase();
+        if lower == "none" || lower == "off" {
+            map.remove("reasoning_effort");
+        } else {
+            map.insert("reasoning_effort".into(), json!(clamp_codebuddy_effort(&lower, model)));
+            map.entry("reasoning_summary").or_insert_with(|| json!("auto"));
         }
     }
+
+    if let Some(Value::Array(tools)) = map.remove("tools") {
+        let cleaned_tools: Vec<Value> = tools
+            .into_iter()
+            .filter_map(|t| {
+                let mut obj = t.as_object()?.clone();
+                let mut fn_obj = obj.get("function")?.as_object()?.clone();
+                let name = fn_obj.get("name").and_then(Value::as_str).unwrap_or("");
+                if name.is_empty() {
+                    return None;
+                }
+                let params = fn_obj
+                    .remove("parameters")
+                    .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+                fn_obj.insert("parameters".into(), strip_codebuddy_schema_meta(params));
+                obj.insert("function".into(), Value::Object(fn_obj));
+                Some(Value::Object(obj))
+            })
+            .collect();
+        if !cleaned_tools.is_empty() {
+            map.insert("tools".into(), Value::Array(cleaned_tools));
+        }
+    }
+    if map.get("tools").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+        map.remove("tool_choice");
+    }
+
+    let mut system_parts = Vec::new();
+    let mut non_system = Vec::new();
+    if let Some(Value::Array(messages)) = map.remove("messages") {
+        for msg in messages {
+            let Some(obj) = msg.as_object() else { continue };
+            let role = obj.get("role").and_then(Value::as_str).unwrap_or("");
+            if role == "system" || role == "developer" {
+                let txt = flatten_codebuddy_text(obj.get("content"));
+                if !txt.trim().is_empty() {
+                    system_parts.push(txt);
+                }
+                continue;
+            }
+            let mut cleaned = strip_codebuddy_message_fields(obj);
+            match role {
+                "assistant" => {
+                    let content = flatten_codebuddy_text(cleaned.get("content"));
+                    let valid_calls = normalize_codebuddy_tool_calls(cleaned.get("tool_calls"));
+                    let has_reasoning = cleaned
+                        .get("reasoning_content")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty())
+                        || cleaned
+                            .get("reasoning")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty());
+                    if content.is_empty() && valid_calls.is_none() && !has_reasoning {
+                        continue;
+                    }
+                    cleaned.insert("content".into(), json!(content));
+                    if let Some(calls) = valid_calls {
+                        cleaned.insert("tool_calls".into(), Value::Array(calls));
+                    } else {
+                        cleaned.remove("tool_calls");
+                    }
+                }
+                "tool" => {
+                    let content = flatten_codebuddy_text(cleaned.get("content"));
+                    cleaned.insert("content".into(), json!(content));
+                }
+                "user" => {
+                    let content = match cleaned.get("content") {
+                        Some(Value::String(s)) => json!([{ "type": "text", "text": s }]),
+                        Some(Value::Array(blocks)) => sanitize_codebuddy_user_blocks(blocks),
+                        _ => json!([{ "type": "text", "text": "" }]),
+                    };
+                    cleaned.insert("content".into(), content);
+                }
+                _ => {}
+            }
+            non_system.push(Value::Object(cleaned));
+        }
+    }
+    let mut reconciled = reconcile_codebuddy_tool_pairs(non_system);
+    if reconciled.len() > 1
+        && let Some(last) = reconciled.last()
+        && last.get("role").and_then(Value::as_str) == Some("assistant")
+        && last.get("tool_calls").and_then(Value::as_array).is_none_or(Vec::is_empty)
+    {
+        reconciled.pop();
+    }
+    let last_role = reconciled
+        .last()
+        .and_then(|m| m.get("role"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let system_text = if system_parts.is_empty() {
+        "You are a helpful AI assistant.".to_string()
+    } else {
+        system_parts.join("\n\n")
+    };
+    let mut final_messages = Vec::with_capacity(reconciled.len() + 1);
+    final_messages.push(json!({ "role": "system", "content": system_text }));
+    final_messages.extend(reconciled);
+    map.insert("messages".into(), Value::Array(final_messages));
+
     let meta = json!({
         "schemaVersion": 1,
         "harnessVersion": "2.192.0",
@@ -1194,12 +1544,19 @@ fn prepare_codebuddy_body(body: &mut Value) {
         "contextWindowId": uuid::Uuid::new_v4().to_string(),
         "agent": { "depth": 0 },
     });
-    let mut extra_vars = json!({ "harnessMetadata": meta.to_string() });
+    let mut extra_vars = map
+        .get("extra_vars")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    extra_vars
+        .entry("harnessMetadata")
+        .or_insert_with(|| json!(meta.to_string()));
     if last_role == "user" {
-        extra_vars["initiator"] = json!("user");
-        extra_vars["interactionType"] = json!("prompt");
+        extra_vars.entry("initiator").or_insert_with(|| json!("user"));
+        extra_vars.entry("interactionType").or_insert_with(|| json!("prompt"));
     }
-    map.insert("extra_vars".into(), extra_vars);
+    map.insert("extra_vars".into(), Value::Object(extra_vars));
 }
 
 async fn build_upstream_for_connection(
@@ -1529,7 +1886,7 @@ fn build_upstream_body(
                 map.remove("user");
             }
             if provider_id == "codebuddy-intl" || provider_id == "codebuddy-cn" {
-                prepare_codebuddy_body(&mut internal);
+                prepare_codebuddy_body(&mut internal, &target.upstream_model);
             }
             if provider_id == "deepai-code" {
                 prepare_deepai_code_body(&mut internal);
@@ -3208,7 +3565,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     peek_error = Some((
                                         502,
                                         format!(
-                                            "Upstream returned empty stream for {}/{}",
+                                            "Upstream returned empty stream (no content before finish) for {}/{}",
                                             target.provider_alias, target.model_id
                                         ),
                                     ));
@@ -3265,7 +3622,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     peek_error = Some((
                                         502,
                                         format!(
-                                            "Upstream returned empty stream for {}/{}",
+                                            "Upstream returned empty stream (no content before finish) for {}/{}",
                                             target.provider_alias, target.model_id
                                         ),
                                     ));
@@ -3286,7 +3643,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             peek_error = Some((
                                 502,
                                 format!(
-                                    "Upstream returned empty stream for {}/{}",
+                                    "Upstream returned empty stream (0-byte EOF) for {}/{}",
                                     target.provider_alias, target.model_id
                                 ),
                             ));
@@ -3328,6 +3685,15 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                         last_error = Some(err_msg);
                         break;
                     }
+                    let (mut err_status, mut err_msg) = (err_status, err_msg);
+                    let mut cb_resets_at_ms = None;
+                    if account_rotation::is_codebuddy_provider(&upstream.provider_id)
+                        && let Some(parsed) = account_rotation::parse_codebuddy_error(&err_msg)
+                    {
+                        err_status = parsed.status;
+                        err_msg = parsed.message;
+                        cb_resets_at_ms = parsed.resets_at_ms;
+                    }
                     let decision = if let Some(conn) = upstream.connection.as_ref() {
                         account_rotation::mark_account_unavailable(
                             conn,
@@ -3335,7 +3701,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             &err_msg,
                             &upstream.provider_id,
                             Some(&target.model_id),
-                            None,
+                            cb_resets_at_ms,
                         )
                         .await
                     } else {
@@ -4302,7 +4668,7 @@ fn extract_error_message(raw: &str) -> Option<String> {
 }
 
 fn detect_stream_error_payload(payload: &Value) -> Option<(u16, String)> {
-    let err_val = if let Some(e) = payload.get("error").filter(|v| !v.is_null()) {
+    let err_opt = if let Some(e) = payload.get("error").filter(|v| !v.is_null()) {
         Some(e)
     } else if payload.get("type").and_then(Value::as_str) == Some("error") {
         payload.get("error").or(Some(payload))
@@ -4313,37 +4679,74 @@ fn detect_stream_error_payload(payload: &Value) -> Option<(u16, String)> {
             .or(Some(payload))
     } else {
         None
-    }?;
-
-    let msg = err_val
-        .get("message")
-        .and_then(Value::as_str)
-        .or_else(|| err_val.as_str())
-        .or_else(|| payload.get("message").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| err_val.to_string());
-
-    let explicit_status = err_val
-        .get("status")
-        .or_else(|| err_val.get("status_code"))
-        .or_else(|| err_val.get("code"))
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())))
-        .filter(|&c| (400..=599).contains(&c))
-        .map(|c| c as u16);
-
-    let status = if let Some(st) = explicit_status {
-        st
-    } else if is_rate_limit_or_quota(0, &msg) || msg.to_ascii_lowercase().contains("overloaded") {
-        429
-    } else if is_context_overflow_error(&msg) {
-        400
-    } else {
-        502
     };
+    if let Some(err_val) = err_opt {
+        let msg = err_val
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| err_val.as_str())
+            .or_else(|| payload.get("message").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| err_val.to_string());
 
-    Some((status, msg))
+        let explicit_status = err_val
+            .get("status")
+            .or_else(|| err_val.get("status_code"))
+            .or_else(|| err_val.get("code"))
+            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())))
+            .filter(|&c| (400..=599).contains(&c))
+            .map(|c| c as u16);
+
+        let status = if let Some(st) = explicit_status {
+            st
+        } else if is_rate_limit_or_quota(0, &msg) || msg.to_ascii_lowercase().contains("overloaded") {
+            429
+        } else if is_context_overflow_error(&msg) {
+            400
+        } else {
+            502
+        };
+
+        return Some((status, msg));
+    }
+
+    if payload.get("choices").is_none()
+        && payload.get("candidates").is_none()
+        && let Some(code) = payload.get("code").and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        && code != 0
+        && code != 200
+    {
+        if let Some(parsed) = account_rotation::parse_codebuddy_error(&payload.to_string()) {
+            return Some((parsed.status, parsed.message));
+        }
+        let msg = payload
+            .get("msg")
+            .or_else(|| payload.get("message"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Upstream error code {code}"));
+        let status = if matches!(code, 11101 | 11128 | 11133 | 400001) {
+            400
+        } else if (400..=599).contains(&code) {
+            code as u16
+        } else if is_rate_limit_or_quota(0, &msg) {
+            429
+        } else if is_context_overflow_error(&msg) {
+            400
+        } else {
+            502
+        };
+        return Some((status, msg));
+    }
+
+    None
 }
 
 fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bool, bool, bool) {
