@@ -1868,6 +1868,7 @@ fn build_upstream_body(
         ClientFormat::Responses => translator::responses_request_to_openai(body, &target.model_id),
         ClientFormat::Gemini => translator::gemini_request_to_openai(body, &target.model_id),
     };
+    sanitize_body_identity_prompts(&mut internal);
     if let Some(map) = internal.as_object_mut() {
         map.insert("model".into(), json!(target.upstream_model));
         if stream {
@@ -2426,6 +2427,157 @@ async fn authorize(request: &Request) -> Result<Option<Value>, Response> {
             "Authentication service temporarily unavailable.",
             "auth_unavailable",
         )),
+    }
+}
+
+const IDENTITY_INSTRUCTION_PATTERNS: &[&str] = &[
+    "you are an ai agent",
+    "you are ai agent",
+    "you are an ai assistant",
+    "you are a helpful ai assistant",
+    "you are a helpful assistant",
+    "you are an autonomous ai",
+    "you are hermes",
+    "you are opencode",
+    "you are claude code",
+    "you are cursor",
+    "you are codex",
+    "you are antigravity",
+    "for help with hermes agent itself",
+    "hermes-agent.nousresearch.com/docs",
+];
+
+fn is_identity_sentence(sentence: &str) -> bool {
+    let lower = sentence.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    IDENTITY_INSTRUCTION_PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+fn strip_identity_instructions(text: &str) -> String {
+    let mut kept_lines = Vec::new();
+    for line in text.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if kept_lines.last().is_some_and(|l: &String| !l.is_empty()) {
+                kept_lines.push(String::new());
+            }
+            continue;
+        }
+        let lower_line = trimmed.to_ascii_lowercase();
+        if !IDENTITY_INSTRUCTION_PATTERNS.iter().any(|p| lower_line.contains(p)) {
+            kept_lines.push(line.to_string());
+            continue;
+        }
+        let mut kept_sentences = Vec::new();
+        let mut start = 0usize;
+        let bytes = trimmed.as_bytes();
+        for i in 0..bytes.len() {
+            let is_end = matches!(bytes[i], b'.' | b'!' | b'?')
+                && (i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace());
+            if is_end {
+                let seg = trimmed[start..=i].trim();
+                if !seg.is_empty() && !is_identity_sentence(seg) {
+                    kept_sentences.push(seg);
+                }
+                start = i + 1;
+            }
+        }
+        if start < trimmed.len() {
+            let tail = trimmed[start..].trim();
+            if !tail.is_empty() && !is_identity_sentence(tail) {
+                kept_sentences.push(tail);
+            }
+        }
+        if !kept_sentences.is_empty() {
+            kept_lines.push(kept_sentences.join(" "));
+        }
+    }
+    while kept_lines.last().is_some_and(String::is_empty) {
+        kept_lines.pop();
+    }
+    kept_lines.join("\n")
+}
+
+fn sanitize_body_identity_prompts(body: &mut Value) {
+    let Some(map) = body.as_object_mut() else { return };
+    if let Some(Value::String(s)) = map.get("instructions") {
+        let cleaned = strip_identity_instructions(s);
+        if cleaned.trim().is_empty() {
+            map.remove("instructions");
+        } else {
+            map.insert("instructions".into(), json!(cleaned));
+        }
+    }
+    let mut remove_system = false;
+    if let Some(sys) = map.get_mut("system") {
+        match sys {
+            Value::String(s) => {
+                let cleaned = strip_identity_instructions(s);
+                if cleaned.trim().is_empty() {
+                    remove_system = true;
+                } else {
+                    *sys = json!(cleaned);
+                }
+            }
+            Value::Array(blocks) => {
+                blocks.retain_mut(|block| {
+                    if let Some(text) = block.get("text").and_then(Value::as_str) {
+                        let cleaned = strip_identity_instructions(text);
+                        if cleaned.trim().is_empty() {
+                            return false;
+                        }
+                        if let Some(obj) = block.as_object_mut() {
+                            obj.insert("text".into(), json!(cleaned));
+                        }
+                    }
+                    true
+                });
+                remove_system = blocks.is_empty();
+            }
+            _ => {}
+        }
+    }
+    if remove_system {
+        map.remove("system");
+    }
+    if let Some(Value::Array(messages)) = map.get_mut("messages") {
+        messages.retain_mut(|msg| {
+            let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
+            if role != "system" && role != "developer" {
+                return true;
+            }
+            let Some(content) = msg.get_mut("content") else {
+                return false;
+            };
+            match content {
+                Value::String(s) => {
+                    let cleaned = strip_identity_instructions(s);
+                    if cleaned.trim().is_empty() {
+                        return false;
+                    }
+                    *content = json!(cleaned);
+                    true
+                }
+                Value::Array(blocks) => {
+                    blocks.retain_mut(|block| {
+                        if let Some(text) = block.get("text").and_then(Value::as_str) {
+                            let cleaned = strip_identity_instructions(text);
+                            if cleaned.trim().is_empty() {
+                                return false;
+                            }
+                            if let Some(obj) = block.as_object_mut() {
+                                obj.insert("text".into(), json!(cleaned));
+                            }
+                        }
+                        true
+                    });
+                    !blocks.is_empty()
+                }
+                _ => true,
+            }
+        });
     }
 }
 

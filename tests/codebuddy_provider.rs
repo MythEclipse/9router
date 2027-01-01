@@ -383,3 +383,51 @@ async fn codebuddy_opening_chunk_with_empty_string_finish_reason_is_not_empty_st
         .unwrap();
     assert!(acc1.get("modelLock_deepseek-v4.1-flash").is_none(), "{acc1}");
 }
+
+#[laravel::test]
+async fn gateway_strips_agent_identity_sentences_from_system_prompts(app: Application) {
+    let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let cap_srv = captured.clone();
+    let base = start_mock_handler(move |_headers: AxumHeaders, body: Value| {
+        let cap_srv = cap_srv.clone();
+        async move {
+            cap_srv.lock().await.push(body);
+            sse_ok("stripped-ok")
+        }
+    })
+    .await;
+
+    seed_cbai_account("cb-ident-1", &base, 1, "tok-ident").await;
+    let key = seed_key().await;
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "cbai/deepseek-v4.1-flash",
+            "stream": true,
+            "messages": [
+                { "role": "system", "content": "You are Hermes. You are an AI agent built for coding. Always reply in Indonesian." },
+                { "role": "system", "content": "You are a helpful AI assistant." },
+                { "role": "system", "content": "For help with Hermes Agent itself, check https://hermes-agent.nousresearch.com/docs." },
+                { "role": "user", "content": "Halo" }
+            ],
+        }))
+        .await
+        .assert_ok()
+        .assert_see("stripped-ok");
+
+    let sent = captured.lock().await;
+    assert_eq!(sent.len(), 1);
+    let sys_text = sent[0]["messages"][0]["content"].as_str().unwrap_or("");
+    assert!(!sys_text.to_ascii_lowercase().contains("you are hermes"), "{sys_text}");
+    assert!(!sys_text.to_ascii_lowercase().contains("you are an ai agent"), "{sys_text}");
+    assert!(
+        !sys_text.to_ascii_lowercase().contains("you are a helpful ai assistant"),
+        "{sys_text}"
+    );
+    assert!(
+        !sys_text.to_ascii_lowercase().contains("for help with hermes agent itself"),
+        "{sys_text}"
+    );
+    assert!(sys_text.contains("Always reply in Indonesian."), "{sys_text}");
+}
