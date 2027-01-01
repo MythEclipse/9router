@@ -5155,12 +5155,12 @@ fn transform_line_with_state(
                     .and_then(|l| l.first())
                     .and_then(|c| c.get("finish_reason"))
                     .and_then(Value::as_str)
-                    .is_some()
+                    .is_some_and(|s| !s.is_empty())
                     || payload
                         .get("delta")
                         .and_then(|d| d.get("stop_reason"))
                         .and_then(Value::as_str)
-                        .is_some()
+                        .is_some_and(|s| !s.is_empty())
                 {
                     state.saw_finish_reason = true;
                 }
@@ -5377,6 +5377,7 @@ fn transform_openai_payload(
         .and_then(|l| l.first())
         .and_then(|c| c.get("finish_reason"))
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
         .map(str::to_string);
     if finish.is_some() {
         state.saw_finish_reason = true;
@@ -5782,7 +5783,8 @@ fn transform_claude_payload(
                 let stop_reason = payload
                     .get("delta")
                     .and_then(|d| d.get("stop_reason"))
-                    .and_then(Value::as_str);
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
                 if stop_reason.is_some() {
                     state.saw_finish_reason = true;
                 }
@@ -5976,7 +5978,7 @@ fn transform_claude_payload(
                 .get("delta")
                 .and_then(|d| d.get("stop_reason"))
                 .and_then(Value::as_str)
-                .is_some()
+                .is_some_and(|s| !s.is_empty())
             {
                 state.saw_finish_reason = true;
             }
@@ -6083,7 +6085,10 @@ fn transform_gemini_payload(
             }
         }
     }
-    let finish = candidate.get("finishReason").and_then(Value::as_str);
+    let finish = candidate
+        .get("finishReason")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
     if finish.is_some() {
         state.saw_finish_reason = true;
     }

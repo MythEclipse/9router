@@ -287,3 +287,99 @@ async fn codebuddy_transient_502_empty_stream_locks_model_only_and_fails_over(ap
         Some("glm-5.2")
     ));
 }
+
+#[laravel::test]
+async fn codebuddy_opening_chunk_with_empty_string_finish_reason_is_not_empty_stream(app: Application) {
+    let base = start_mock_handler(|_headers: AxumHeaders, _body: Value| async {
+        let opening = json!({
+            "id": "chatcmpl-cb-open",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "deepseek-v4.1-flash",
+            "choices": [{
+                "index": 0,
+                "delta": { "role": "assistant", "content": "", "reasoning_content": "" },
+                "finish_reason": ""
+            }],
+            "usage": null
+        });
+        let reasoning = json!({
+            "id": "chatcmpl-cb-open",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "deepseek-v4.1-flash",
+            "choices": [{
+                "index": 0,
+                "delta": { "content": "", "reasoning_content": "thinking" },
+                "finish_reason": ""
+            }],
+            "usage": null
+        });
+        let content = json!({
+            "id": "chatcmpl-cb-open",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "deepseek-v4.1-flash",
+            "choices": [{
+                "index": 0,
+                "delta": { "content": "hello-after-empty-finish-reason", "reasoning_content": "" },
+                "finish_reason": ""
+            }],
+            "usage": null
+        });
+        let finish = json!({
+            "id": "chatcmpl-cb-open",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "deepseek-v4.1-flash",
+            "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12 }
+        });
+
+        let first = axum::body::Bytes::from(format!("data: {opening}\n\n"));
+        let rest = axum::body::Bytes::from(format!(
+            "data: {reasoning}\n\ndata: {content}\n\ndata: {finish}\n\ndata: [DONE]\n\n"
+        ));
+        let stream = futures::stream::unfold(0u8, move |step| {
+            let first = first.clone();
+            let rest = rest.clone();
+            async move {
+                match step {
+                    0 => Some((Ok::<_, std::io::Error>(first), 1)),
+                    1 => {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        Some((Ok::<_, std::io::Error>(rest), 2))
+                    }
+                    _ => None,
+                }
+            }
+        });
+        AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(stream))
+            .unwrap()
+    })
+    .await;
+
+    seed_cbai_account("cb-open-1", &base, 1, "tok-open").await;
+    let key = seed_key().await;
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "cbai/deepseek-v4.1-flash",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await
+        .assert_ok()
+        .assert_see("hello-after-empty-finish-reason")
+        .assert_see("data: [DONE]");
+
+    let acc1 = app::services::storage::providers::get("cb-open-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(acc1.get("modelLock_deepseek-v4.1-flash").is_none(), "{acc1}");
+}

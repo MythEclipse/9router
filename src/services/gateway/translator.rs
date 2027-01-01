@@ -1802,7 +1802,11 @@ pub fn collect_openai_sse_to_response(raw_bytes: &[u8], model: &str, is_response
             }
         }
         if let Some(choice) = chunk.get("choices").and_then(Value::as_array).and_then(|a| a.first()) {
-            if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str) {
+            if let Some(fr) = choice
+                .get("finish_reason")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
                 finish_reason = Some(fr.to_string());
             }
             if let Some(delta) = choice.get("delta") {
