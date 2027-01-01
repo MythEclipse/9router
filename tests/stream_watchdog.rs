@@ -2209,3 +2209,38 @@ async fn finish_stream_preserves_usage_for_claude_and_responses_clients(app: App
     assert!(rs_body.contains("\"output_tokens\":7"), "{rs_body}");
     assert!(rs_body.contains("\"total_tokens\":18"), "{rs_body}");
 }
+
+#[laravel::test]
+async fn pre_commit_empty_finish_without_done_fails_over_to_next_combo_member(app: Application) {
+    let empty_fin_base = start_mock_handler(|_| async move {
+        AxumResponse::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from(sse_chunk("", Some("stop"))))
+            .unwrap()
+    })
+    .await;
+    let ok_base = start_mock_handler(|_| async move { ok_openai_response("empty-finish-recovered", true) }).await;
+
+    seed_custom_provider("emptyfin", &empty_fin_base).await;
+    seed_openai(&ok_base).await;
+    app::services::storage::combos::create(&json!({
+        "name": "combo-empty-fin",
+        "models": ["emptyfin/m1", "openai/gpt-4o-mini"],
+    }))
+    .await
+    .unwrap();
+    let key = seed_key().await;
+
+    app.post("/api/v1/chat/completions")
+        .header("authorization", format!("Bearer {key}"))
+        .json(json!({
+            "model": "combo-empty-fin",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "hi" }],
+        }))
+        .await
+        .assert_ok()
+        .assert_see("empty-finish-recovered")
+        .assert_see("data: [DONE]");
+}

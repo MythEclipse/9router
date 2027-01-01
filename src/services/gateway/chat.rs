@@ -3200,7 +3200,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     }
                                 }
                                 if peek_error.is_none()
-                                    && state.finished
+                                    && (state.finished || state.saw_finish_reason || state.upstream_done)
                                     && !saw_usable_content
                                     && !saw_reasoning
                                     && !saw_no_retry_finish
@@ -3257,7 +3257,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                     }
                                 }
                                 if peek_error.is_none()
-                                    && state.finished
+                                    && (state.finished || state.saw_finish_reason || state.upstream_done)
                                     && !saw_usable_content
                                     && !saw_reasoning
                                     && !saw_no_retry_finish
