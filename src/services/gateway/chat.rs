@@ -5771,55 +5771,125 @@ fn transform_openai_payload(
             }
             if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
                 close_claude_active_block(state, &mut out);
-                for tc in tool_calls {
-                    let tc_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
-                    let tc_name = tc
-                        .get("function")
-                        .and_then(|f| f.get("name"))
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty());
-                    let tc_index = if let Some(explicit) = tc.get("index").and_then(Value::as_u64) {
-                        explicit as usize
-                    } else if let Some(id) = tc_id
-                        && let Some((&existing_idx, _)) = state
-                            .claude_pending_tools
-                            .iter()
-                            .find(|(_, p)| p.id.as_deref() == Some(id))
-                    {
-                        existing_idx
-                    } else if (tc_id.is_some() || tc_name.is_some()) && !state.claude_pending_tools.is_empty() {
-                        state.claude_pending_tools.keys().max().map_or(0, |m| m + 1)
-                    } else {
-                        state.claude_pending_tools.keys().max().copied().unwrap_or(0)
-                    };
-                    if state.ttft_ms.is_none() {
-                        state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
-                    }
-                    state.claude_saw_tool_use = true;
-                    let entry = state
-                        .claude_pending_tools
-                        .entry(tc_index)
-                        .or_insert_with(|| ClaudePendingTool {
-                            id: None,
-                            name: String::new(),
-                            args: String::new(),
-                        });
-                    if let Some(id) = tc_id
-                        && entry.id.is_none()
-                    {
-                        entry.id = Some(id.to_string());
-                    }
-                    if let Some(name) = tc_name {
-                        if entry.name.is_empty() {
-                            entry.name = name.to_string();
-                        } else if entry.name != name {
-                            entry.name.push_str(name);
+                if ctx.client_tools.is_empty() {
+                    for tc in tool_calls {
+                        let tc_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                        let tc_name = tc
+                            .get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty());
+                        let tc_index = if let Some(explicit) = tc.get("index").and_then(Value::as_u64) {
+                            explicit as usize
+                        } else if let Some(id) = tc_id
+                            && let Some(&existing_block) = state.claude_tool_ids.get(id)
+                        {
+                            state
+                                .claude_tool_blocks
+                                .iter()
+                                .find_map(|(&k, &v)| (v == existing_block).then_some(k))
+                                .unwrap_or(0)
+                        } else if (tc_id.is_some() || tc_name.is_some()) && !state.claude_tool_blocks.is_empty() {
+                            state.claude_tool_blocks.keys().max().map_or(0, |m| m + 1)
+                        } else {
+                            state.claude_tool_blocks.keys().max().copied().unwrap_or(0)
+                        };
+                        let block_idx = if let Some(&existing) = state.claude_tool_blocks.get(&tc_index) {
+                            existing
+                        } else {
+                            let new_idx = state.claude_next_block_index;
+                            state.claude_next_block_index += 1;
+                            state.claude_tool_blocks.insert(tc_index, new_idx);
+                            state.claude_active_block = Some(new_idx);
+                            state.claude_active_kind = None;
+                            state.claude_saw_tool_use = true;
+                            if state.ttft_ms.is_none() {
+                                state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                            }
+                            let id = claude_compat::sanitize_tool_use_id(tc_id.unwrap_or(""), &state.id, tc_index);
+                            state.claude_tool_ids.insert(id.clone(), new_idx);
+                            out.push(claude_event(
+                                "content_block_start",
+                                json!({
+                                    "type": "content_block_start",
+                                    "index": new_idx,
+                                    "content_block": {
+                                        "type": "tool_use",
+                                        "id": id,
+                                        "name": tc_name.unwrap_or(""),
+                                        "input": {},
+                                    },
+                                }),
+                            ));
+                            new_idx
+                        };
+                        if let Some(args) = tool_args_string(tc.get("function").and_then(|f| f.get("arguments")))
+                            .filter(|s| !s.is_empty())
+                        {
+                            out.push(claude_event(
+                                "content_block_delta",
+                                json!({
+                                    "type": "content_block_delta",
+                                    "index": block_idx,
+                                    "delta": {
+                                        "type": "input_json_delta",
+                                        "partial_json": args,
+                                    },
+                                }),
+                            ));
                         }
                     }
-                    if let Some(args) =
-                        tool_args_string(tc.get("function").and_then(|f| f.get("arguments"))).filter(|s| !s.is_empty())
-                    {
-                        entry.args.push_str(&args);
+                } else {
+                    for tc in tool_calls {
+                        let tc_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                        let tc_name = tc
+                            .get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty());
+                        let tc_index = if let Some(explicit) = tc.get("index").and_then(Value::as_u64) {
+                            explicit as usize
+                        } else if let Some(id) = tc_id
+                            && let Some((&existing_idx, _)) = state
+                                .claude_pending_tools
+                                .iter()
+                                .find(|(_, p)| p.id.as_deref() == Some(id))
+                        {
+                            existing_idx
+                        } else if (tc_id.is_some() || tc_name.is_some()) && !state.claude_pending_tools.is_empty() {
+                            state.claude_pending_tools.keys().max().map_or(0, |m| m + 1)
+                        } else {
+                            state.claude_pending_tools.keys().max().copied().unwrap_or(0)
+                        };
+                        if state.ttft_ms.is_none() {
+                            state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                        }
+                        state.claude_saw_tool_use = true;
+                        let entry = state
+                            .claude_pending_tools
+                            .entry(tc_index)
+                            .or_insert_with(|| ClaudePendingTool {
+                                id: None,
+                                name: String::new(),
+                                args: String::new(),
+                            });
+                        if let Some(id) = tc_id
+                            && entry.id.is_none()
+                        {
+                            entry.id = Some(id.to_string());
+                        }
+                        if let Some(name) = tc_name {
+                            if entry.name.is_empty() {
+                                entry.name = name.to_string();
+                            } else if entry.name != name {
+                                entry.name.push_str(name);
+                            }
+                        }
+                        if let Some(args) = tool_args_string(tc.get("function").and_then(|f| f.get("arguments")))
+                            .filter(|s| !s.is_empty())
+                        {
+                            entry.args.push_str(&args);
+                        }
                     }
                 }
             }
