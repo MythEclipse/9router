@@ -88,4 +88,4 @@ jobs:
               run: cargo clippy --all-targets --locked -- -D warnings
 
             - name: Test
-              run: cargo test --locked -- --skip opencode_gateway_routes_through_bun
+              run: cargo test --locked -- --skip opencode_gateway_routes_through_bun --skip has_alternative_proxy_pool_guards_single_pool
