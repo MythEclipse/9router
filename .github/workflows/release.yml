@@ -414,10 +414,11 @@ jobs:
                   # Backward-compatible aliases for deploy.yml, npm wrappers, and Docker.
                   if [ -n "$DOCKER_ARCH" ]; then
                       ALIAS="${BIN_NAME}-linux-${DOCKER_ARCH}.tar.gz"
+                      ALIAS_SUM="${BIN_NAME}-linux-${DOCKER_ARCH}.sha256"
                       cp "dist/${ARCHIVE}" "dist/${ALIAS}"
-                      awk '{print $1}' "dist/${ARCHIVE}.sha256" > "dist/${ALIAS}.sha256"
+                      awk '{print $1}' "dist/${ARCHIVE}.sha256" > "dist/${ALIAS_SUM}"
                       mkdir -p docker-artifact
-                      cp "dist/${ALIAS}" "dist/${ALIAS}.sha256" docker-artifact/
+                      cp "dist/${ALIAS}" "dist/${ALIAS_SUM}" docker-artifact/
                   fi
 
                   ls -lh dist/
