@@ -683,7 +683,10 @@ async fn clean_early_eof_without_finish_reason_or_done_emits_error_and_records_t
     let body = resp.text();
     assert!(body.contains("thinking part 1 "), "{body}");
     assert!(body.contains("thinking part 2"), "{body}");
-    assert!(body.contains("stream_truncated"), "expected stream_truncated error in: {body}");
+    assert!(
+        body.contains("stream_truncated"),
+        "expected stream_truncated error in: {body}"
+    );
     assert!(body.contains("\"error\""), "expected error payload in: {body}");
     assert!(
         !body.contains("data: [DONE]"),
@@ -870,7 +873,10 @@ async fn clean_early_eof_matrix_across_all_four_clients_from_openai_upstream(app
         }))
         .await
         .text();
-    assert!(responses_body.contains("response.output_text.delta"), "{responses_body}");
+    assert!(
+        responses_body.contains("response.output_text.delta"),
+        "{responses_body}"
+    );
     assert!(responses_body.contains("partial-all"), "{responses_body}");
     assert!(responses_body.contains("response.failed"), "{responses_body}");
     assert!(responses_body.contains("stream_truncated"), "{responses_body}");
@@ -1063,13 +1069,19 @@ async fn clean_early_eof_mid_tool_call_across_openai_claude_and_responses_client
         }))
         .await
         .text();
-    assert!(responses_body.contains("response.output_item.added"), "{responses_body}");
+    assert!(
+        responses_body.contains("response.output_item.added"),
+        "{responses_body}"
+    );
     assert!(
         responses_body.contains("response.function_call_arguments.delta"),
         "{responses_body}"
     );
     assert!(responses_body.contains("response.failed"), "{responses_body}");
-    assert!(!responses_body.contains("response.output_item.done"), "{responses_body}");
+    assert!(
+        !responses_body.contains("response.output_item.done"),
+        "{responses_body}"
+    );
     assert!(!responses_body.contains("response.completed"), "{responses_body}");
 }
 
@@ -1125,7 +1137,9 @@ async fn clean_early_eof_from_claude_upstream_and_healthy_claude_without_message
     let key = seed_key().await;
 
     // Truncated mode across all 4 clients.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let oa_trunc = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1201,7 +1215,9 @@ async fn clean_early_eof_from_claude_upstream_and_healthy_claude_without_message
     }
 
     // Healthy Claude without message_stop (has message_delta stop_reason).
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let oa_ok = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1292,7 +1308,9 @@ async fn clean_early_eof_from_gemini_upstream_and_healthy_gemini_eof(app: Applic
     let key = seed_key().await;
 
     // Truncated mode across all 4 clients.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let oa_trunc = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1359,7 +1377,9 @@ async fn clean_early_eof_from_gemini_upstream_and_healthy_gemini_eof(app: Applic
     );
 
     // Healthy Gemini EOF (no [DONE], has finishReason: STOP).
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let oa_ok = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1454,7 +1474,9 @@ async fn clean_early_eof_from_responses_and_ollama_upstreams(app: Application) {
     let key = seed_key().await;
 
     // Responses upstream truncated -> OpenAI + Responses clients.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let oa_r_trunc = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1494,7 +1516,9 @@ async fn clean_early_eof_from_responses_and_ollama_upstreams(app: Application) {
     );
 
     // Responses upstream healthy -> OpenAI + Responses clients.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let oa_r_ok = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1523,7 +1547,9 @@ async fn clean_early_eof_from_responses_and_ollama_upstreams(app: Application) {
     assert!(!rs_r_ok.contains("stream_truncated"), "{rs_r_ok}");
 
     // Ollama NDJSON truncated -> OpenAI client.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let ol_trunc = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1549,7 +1575,9 @@ async fn clean_early_eof_from_responses_and_ollama_upstreams(app: Application) {
     );
 
     // Ollama NDJSON healthy -> OpenAI client.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let ol_ok = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1652,44 +1680,60 @@ async fn sse_buffer_edge_cases_trailing_line_without_newline_and_keepalives_befo
     };
 
     // done-no-nl
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let b = send("done-no-nl").await;
     assert!(b.contains("data: [DONE]"), "{b}");
     assert!(!b.contains("stream_truncated"), "{b}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("success")
     );
 
     // finish-no-nl
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let b = send("finish-no-nl").await;
     assert!(b.contains("data: [DONE]"), "{b}");
     assert!(!b.contains("stream_truncated"), "{b}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("success")
     );
 
     // mid-json-cut
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let b = send("mid-json-cut").await;
     assert!(b.contains("stream_truncated"), "{b}");
     assert!(!b.contains("data: [DONE]"), "{b}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("truncated")
     );
 
     // keepalive-then-eof
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let b = send("keepalive-then-eof").await;
     assert!(b.contains("alive-"), "{b}");
     assert!(b.contains("stream_truncated"), "{b}");
     assert!(!b.contains("stream_stalled"), "{b}");
     assert!(!b.contains("data: [DONE]"), "{b}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("truncated")
     );
 
@@ -1721,7 +1765,9 @@ async fn opencode_cli_transparent_passthrough_early_eof_and_finish_without_done(
     seed_provider_with_base("opencode-go", &format!("{base}/v1")).await;
     let key = seed_key().await;
 
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let trunc_body = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1736,14 +1782,18 @@ async fn opencode_cli_transparent_passthrough_early_eof_and_finish_without_done(
     assert!(trunc_body.contains("oc-part"), "{trunc_body}");
     assert!(trunc_body.contains("stream_truncated"), "{trunc_body}");
     assert!(!trunc_body.contains("data: [DONE]"), "{trunc_body}");
-    let oc_details = app::services::storage::observability::list_request_details(5).await.unwrap();
+    let oc_details = app::services::storage::observability::list_request_details(5)
+        .await
+        .unwrap();
     assert_eq!(oc_details[0]["status"], json!("truncated"));
     assert!(
         oc_details[0]["completionTokens"].as_i64().unwrap_or(0) > 0,
         "expected completionTokens > 0 for truncated opencode passthrough, got: {oc_details:?}"
     );
 
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let ok_body = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1758,7 +1808,9 @@ async fn opencode_cli_transparent_passthrough_early_eof_and_finish_without_done(
     assert!(ok_body.contains("oc-ok"), "{ok_body}");
     assert!(!ok_body.contains("stream_truncated"), "{ok_body}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("success")
     );
 }
@@ -1845,7 +1897,9 @@ async fn mid_stream_transport_error_combo_eof_and_non_sse_json_stream_edge_cases
     let key = seed_key().await;
 
     // 1. Mid-stream transport error -> OpenAI + Claude.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let oa_reset = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1884,7 +1938,9 @@ async fn mid_stream_transport_error_combo_eof_and_non_sse_json_stream_edge_cases
             .all(|d| d.get("status").and_then(Value::as_str) == Some("error")),
         "expected error status for transport reset, got: {details:?}"
     );
-    let errs = app::services::storage::observability::list_error_logs(20).await.unwrap();
+    let errs = app::services::storage::observability::list_error_logs(20)
+        .await
+        .unwrap();
     assert!(
         errs.iter()
             .any(|e| e.get("errorType").and_then(Value::as_str) == Some("stream_error")),
@@ -1907,7 +1963,9 @@ async fn mid_stream_transport_error_combo_eof_and_non_sse_json_stream_edge_cases
         .assert_see("data: [DONE]");
 
     // 3. Combo post-commit reasoning EOF emits stream_truncated without failover.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let think_body = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1923,12 +1981,16 @@ async fn mid_stream_transport_error_combo_eof_and_non_sse_json_stream_edge_cases
     assert!(!think_body.contains("fallback-ok"), "{think_body}");
     assert!(!think_body.contains("data: [DONE]"), "{think_body}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("truncated")
     );
 
     // 4. Non-SSE application/json returned to stream: true.
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let valid_json_body = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1942,11 +2004,15 @@ async fn mid_stream_transport_error_combo_eof_and_non_sse_json_stream_edge_cases
     assert!(valid_json_body.contains("json-ok"), "{valid_json_body}");
     assert!(!valid_json_body.contains("stream_truncated"), "{valid_json_body}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("success")
     );
 
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let cut_json_body = app
         .post("/api/v1/chat/completions")
         .header("authorization", format!("Bearer {key}"))
@@ -1960,7 +2026,9 @@ async fn mid_stream_transport_error_combo_eof_and_non_sse_json_stream_edge_cases
     assert!(cut_json_body.contains("stream_truncated"), "{cut_json_body}");
     assert!(!cut_json_body.contains("data: [DONE]"), "{cut_json_body}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("truncated")
     );
 }
@@ -1977,7 +2045,10 @@ async fn mid_stream_stall_formats_error_for_gemini_client(app: Application) {
     let stall_base = start_mock_handler(|_| async move {
         let stream = futures::stream::unfold(0u8, |step| async move {
             match step {
-                0 => Some((Ok::<_, std::io::Error>(Bytes::from(sse_chunk("gem-stall-part", None))), 1)),
+                0 => Some((
+                    Ok::<_, std::io::Error>(Bytes::from(sse_chunk("gem-stall-part", None))),
+                    1,
+                )),
                 _ => {
                     futures::future::pending::<()>().await;
                     None
@@ -2138,7 +2209,9 @@ async fn claude_upstream_message_stop_without_message_delta_closes_responses_cli
     seed_provider_with_base("claude", &base).await;
     let key = seed_key().await;
 
-    app::services::storage::observability::clear_request_details().await.unwrap();
+    app::services::storage::observability::clear_request_details()
+        .await
+        .unwrap();
     let body = app
         .post("/api/v1/responses")
         .header("authorization", format!("Bearer {key}"))
@@ -2152,7 +2225,9 @@ async fn claude_upstream_message_stop_without_message_delta_closes_responses_cli
     assert!(body.contains("claude-no-delta"), "{body}");
     assert!(body.contains("response.completed"), "{body}");
     assert_eq!(
-        app::services::storage::observability::list_request_details(5).await.unwrap()[0]["status"],
+        app::services::storage::observability::list_request_details(5)
+            .await
+            .unwrap()[0]["status"],
         json!("success")
     );
 }
@@ -2168,7 +2243,10 @@ async fn finish_stream_preserves_usage_for_claude_and_responses_clients(app: App
             "choices": [],
             "usage": { "prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18 },
         });
-        let body = format!("{}data: {usage_chunk}\n\ndata: [DONE]\n\n", sse_chunk("hello-usage", None));
+        let body = format!(
+            "{}data: {usage_chunk}\n\ndata: [DONE]\n\n",
+            sse_chunk("hello-usage", None)
+        );
         AxumResponse::builder()
             .status(StatusCode::OK)
             .header("content-type", "text/event-stream")

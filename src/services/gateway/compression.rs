@@ -280,9 +280,11 @@ fn is_tool_reply_message(msg: &Value) -> bool {
 }
 
 fn is_gemini_tool_response(item: &Value) -> bool {
-    item.get("parts")
-        .and_then(Value::as_array)
-        .is_some_and(|parts| parts.iter().any(|p| p.get("functionResponse").is_some_and(|v| !v.is_null())))
+    item.get("parts").and_then(Value::as_array).is_some_and(|parts| {
+        parts
+            .iter()
+            .any(|p| p.get("functionResponse").is_some_and(|v| !v.is_null()))
+    })
 }
 
 fn split_messages_safely(items: &[Value], keep_recent: usize) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
@@ -437,10 +439,7 @@ fn extract_item_text(item: &Value, kind: PayloadKind) -> String {
             }
             if let Some(calls) = item.get("tool_calls").and_then(Value::as_array) {
                 for tc in calls {
-                    let name = tc
-                        .pointer("/function/name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("tool");
+                    let name = tc.pointer("/function/name").and_then(Value::as_str).unwrap_or("tool");
                     parts.push(format!("[tool_call: {name}]"));
                 }
             }
@@ -705,7 +704,11 @@ pub async fn compress_context(request: Request) -> laravel::Result<Response> {
         .map(str::to_string);
 
     let original_tokens = estimate_payload_tokens(&body);
-    let original_items = body.get(kind.key()).and_then(Value::as_array).cloned().unwrap_or_default();
+    let original_items = body
+        .get(kind.key())
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let original_messages = original_items.len();
 
     if !force && target_tokens.is_some_and(|limit| original_tokens <= limit) {

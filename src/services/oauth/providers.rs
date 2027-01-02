@@ -175,8 +175,8 @@ pub async fn generate_auth_data(provider: &str, redirect_uri: &str, meta: &Value
     let (auth_url, flow, code_verifier, state, extra) = match canon {
         "claude" => {
             let cid = client_id.unwrap_or_else(|| CLAUDE_CLIENT_ID.to_string());
-            let base =
-                registry_str("claude", "authorizeUrl").unwrap_or_else(|| "https://claude.ai/oauth/authorize".to_string());
+            let base = registry_str("claude", "authorizeUrl")
+                .unwrap_or_else(|| "https://claude.ai/oauth/authorize".to_string());
             let scope = oauth_scopes("claude", "org:create_api_key user:profile user:inference");
             let url = format!(
                 "{base}?code=true&client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}",
@@ -736,7 +736,8 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
                 .and_then(|o| o.get("pollInterval"))
                 .and_then(Value::as_u64)
                 .unwrap_or(5000);
-            let url = registry_str(canon, "stateUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
+            let url =
+                registry_str(canon, "stateUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/state"));
             let state_url = format!("{url}?platform={}", urlencode(&platform));
             let mut last_err = None;
             let mut resp_opt = None;
@@ -761,7 +762,11 @@ pub async fn request_device_code(provider: &str, options: &Value) -> Result<Valu
                     }
                     Err(e) => {
                         last_err = Some(e);
-                        if attempt == 0 && last_err.as_ref().is_some_and(|err| err.is_connect() || err.is_timeout()) {
+                        if attempt == 0
+                            && last_err
+                                .as_ref()
+                                .is_some_and(|err| err.is_connect() || err.is_timeout())
+                        {
                             continue;
                         }
                         break;
@@ -1108,7 +1113,8 @@ pub async fn poll_device_token(provider: &str, device_code: &str, code_verifier:
             };
             let user_agent =
                 registry_str(canon, "userAgent").unwrap_or_else(|| "CLI/2.192.0 CodeBuddy/2.192.0".to_string());
-            let url = registry_str(canon, "tokenUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
+            let url =
+                registry_str(canon, "tokenUrl").unwrap_or_else(|| format!("https://{domain}/v2/plugin/auth/token"));
             let Ok(resp) = client
                 .get(format!("{url}?state={}", urlencode(device_code)))
                 .header(ACCEPT, "application/json")
@@ -1285,8 +1291,8 @@ pub async fn exchange_tokens(
             None => (code, state),
         };
         let cid = resolve_client_id("claude").unwrap_or_else(|| CLAUDE_CLIENT_ID.to_string());
-        let token_url =
-            registry_str("claude", "tokenUrl").unwrap_or_else(|| "https://api.anthropic.com/v1/oauth/token".to_string());
+        let token_url = registry_str("claude", "tokenUrl")
+            .unwrap_or_else(|| "https://api.anthropic.com/v1/oauth/token".to_string());
         let resp = client
             .post(&token_url)
             .header(CONTENT_TYPE, "application/json")

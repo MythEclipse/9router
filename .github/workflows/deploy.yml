@@ -1,0 +1,299 @@
+name: Deploy
+
+# Builds the static musl binary and the frontend once in GitHub Actions, uploads
+# a checksummed payload as a workflow artifact, then ships that exact artifact
+# to orange and imrnes. Neither host builds Rust or frontend assets.
+#
+# The payload is downloaded from the workflow artifact on the runner and copied
+# to each host: imrnes' deploy key is a forced command that only accepts
+# `status`, `deploy` and `scp -O` into /opt/9router/upload, and orange has no
+# GitHub token, so neither host can pull the artifact itself.
+on:
+    push:
+        branches: [master]
+    workflow_dispatch:
+
+concurrency:
+    group: '9router-deploy'
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    frontend:
+        name: Build frontend assets
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: pnpm/action-setup@v4
+              with:
+                  version: 12
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: pnpm
+
+            - name: Install frontend dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Build frontend
+              run: pnpm run build
+
+            - name: Verify build assets
+              run: |
+                  set -euo pipefail
+                  test -f public/build/halogen-extensions/extensions.js
+                  test -f public/build/halogen-extensions/manifest.json
+                  test -f public/build/halogen/theme.css
+
+            - name: Upload built public assets
+              uses: actions/upload-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
+                  if-no-files-found: error
+                  retention-days: 1
+
+    build:
+        name: Build release binary (musl)
+        needs: frontend
+        if: github.ref == 'refs/heads/master'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 40
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: x86_64-unknown-linux-musl
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  key: musl-amd64
+                  cache-on-failure: true
+
+            - name: Install musl build tools
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends musl-tools cmake
+
+            - name: Download built frontend assets
+              uses: actions/download-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
+
+            - name: Build release binary (static musl)
+              run: cargo build --release --locked --target x86_64-unknown-linux-musl --bin 9router
+
+            - name: Assemble deploy payload
+              env:
+                  SHA: ${{ github.sha }}
+              run: |
+                  set -euo pipefail
+                  rm -rf payload 9router-linux-amd64.tar.gz 9router-linux-amd64.sha256
+                  mkdir -p payload/public payload/database payload/deploy/imrnes payload/deploy/orange
+                  printf '%s\n' "$SHA" > payload/.deploy-sha
+                  cp target/x86_64-unknown-linux-musl/release/9router payload/9router
+                  strip payload/9router 2>/dev/null || true
+                  chmod 0755 payload/9router
+                  file payload/9router
+                  cp -a public/. payload/public/
+                  cp -r database/migrations payload/database/
+                  cp deploy/imrnes/9router.service payload/deploy/imrnes/
+                  cp deploy/orange/launcher.sh payload/deploy/orange/
+                  if [ -f CHANGELOG.md ]; then cp CHANGELOG.md payload/; else : > payload/CHANGELOG.md; fi
+                  test -f payload/public/build/halogen-extensions/extensions.js
+                  test -f payload/public/build/halogen-extensions/manifest.json
+                  test -f payload/public/build/halogen/theme.css
+                  tar -C payload -czf 9router-linux-amd64.tar.gz .
+                  sha256sum 9router-linux-amd64.tar.gz | awk '{print $1}' > 9router-linux-amd64.sha256
+                  ls -lh 9router-linux-amd64.tar.gz 9router-linux-amd64.sha256
+
+            - name: Upload deploy payload
+              uses: actions/upload-artifact@v4
+              with:
+                  name: deploy-payload
+                  path: |
+                      9router-linux-amd64.tar.gz
+                      9router-linux-amd64.sha256
+                  retention-days: 14
+                  if-no-files-found: error
+
+    deploy-orange:
+        name: Deploy to orange
+        needs: build
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  name: deploy-payload
+                  path: /tmp/deploy-payload
+
+            - name: Verify payload checksum
+              run: |
+                  set -euo pipefail
+                  cd /tmp/deploy-payload
+                  echo "$(cat 9router-linux-amd64.sha256)  9router-linux-amd64.tar.gz" | sha256sum -c -
+
+            - name: Setup SSH key
+              env:
+                  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p ~/.ssh
+                  chmod 700 ~/.ssh
+                  printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/orange_key
+                  sed -i 's/\r$//' ~/.ssh/orange_key
+                  chmod 600 ~/.ssh/orange_key
+                  ssh-keygen -y -f ~/.ssh/orange_key >/dev/null
+                  ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+            - name: Copy payload to orange
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+              run: |
+                  set -euo pipefail
+                  scp -i ~/.ssh/orange_key -o BatchMode=yes -o ConnectTimeout=20 \
+                      /tmp/deploy-payload/9router-linux-amd64.tar.gz \
+                      "$VPS_USER@$VPS_HOST:/tmp/9router-linux-amd64.tar.gz"
+
+            - name: Install and restart on orange
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  SHA: ${{ github.sha }}
+              run: |
+                  set -euo pipefail
+                  ssh -i ~/.ssh/orange_key -o BatchMode=yes -o ConnectTimeout=20 \
+                      "$VPS_USER@$VPS_HOST" "sudo -n env SHA='$SHA' bash -s" <<'REMOTE'
+                  set -euo pipefail
+                  APP=/opt/9router
+                  RELEASES=$APP/releases
+                  CURRENT=$APP/current
+                  DATA_DIR=/var/lib/9router
+                  TMP=/tmp/9router-linux-amd64.tar.gz
+                  RELEASE=$RELEASES/$SHA
+
+                  [ -f "$TMP" ] || { echo "payload missing at $TMP" >&2; exit 1; }
+                  tar -tzf "$TMP" >/dev/null
+
+                  mkdir -p "$RELEASES" "$DATA_DIR" "$APP/bin"
+                  rm -rf "$RELEASE"
+                  mkdir -p "$RELEASE"
+                  tar -xzf "$TMP" -C "$RELEASE" --exclude=.deploy-sha
+                  chmod +x "$RELEASE/9router"
+                  if [ -d "$RELEASE/views" ] && [ ! -e "$RELEASE/resources/views" ]; then
+                      mkdir -p "$RELEASE/resources"
+                      mv "$RELEASE/views" "$RELEASE/resources/views"
+                  fi
+                  if [ -d "$RELEASE/migrations" ] && [ ! -e "$RELEASE/database/migrations" ]; then
+                      mkdir -p "$RELEASE/database"
+                      mv "$RELEASE/migrations" "$RELEASE/database/migrations"
+                  fi
+                  mkdir -p "$RELEASE/storage"
+                  ln -sfn "$DATA_DIR" "$RELEASE/storage/app"
+                  rm -f "$TMP"
+
+                  if [ -d "$CURRENT" ] && [ ! -L "$CURRENT" ]; then
+                      rm -rf "$APP/current.bak-bun"
+                      mv "$CURRENT" "$APP/current.bak-bun"
+                  fi
+                  ln -sfn "$RELEASE" "$CURRENT"
+                  if [ -f "$CURRENT/deploy/orange/launcher.sh" ]; then
+                      install -m 0755 "$CURRENT/deploy/orange/launcher.sh" "$APP/bin/9router"
+                  fi
+
+                  cd "$CURRENT"
+                  ./9router migrate --force
+                  if [ -f "$DATA_DIR/db/data.sqlite" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
+                      ./9router legacy:import "$DATA_DIR/db/data.sqlite"
+                      touch "$DATA_DIR/.legacy-imported"
+                  fi
+
+                  systemctl restart 9router
+                  systemctl is-active --quiet 9router
+
+                  # Probe the port the unit's own process is listening on rather
+                  # than a guessed one: the launcher defaults to 4014, but the
+                  # host may override PORT. If no socket can be attributed to the
+                  # MainPID, warn instead of failing a deploy that is otherwise up.
+                  main=$(systemctl show -p MainPID --value 9router)
+                  port=""
+                  if [ -n "$main" ] && [ "$main" != "0" ] && command -v ss >/dev/null 2>&1; then
+                      port=$(ss -ltnpH "sport = :*" 2>/dev/null | grep "pid=$main," | sed -n 's/.*:\([0-9]\{2,\}\) .*/\1/p' | head -1)
+                  fi
+                  if [ -z "$port" ]; then
+                      echo "warning: could not attribute a listening port to 9router (pid=${main:-none}); skipping HTTP probe"
+                      exit 0
+                  fi
+                  for attempt in $(seq 1 30); do
+                      if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${port}/up"; then
+                          echo "orange healthy on :${port} after ${attempt}s (sha=$SHA)"
+                          exit 0
+                      fi
+                      sleep 2
+                  done
+                  echo "orange did not answer /up on :${port}; recent logs:" >&2
+                  journalctl -u 9router -n 40 --no-pager >&2 || true
+                  exit 1
+                  REMOTE
+
+    deploy-imrnes:
+        name: Deploy to imrnes
+        needs: build
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  name: deploy-payload
+                  path: /tmp/deploy-payload
+
+            - name: Verify payload checksum
+              run: |
+                  set -euo pipefail
+                  cd /tmp/deploy-payload
+                  echo "$(cat 9router-linux-amd64.sha256)  9router-linux-amd64.tar.gz" | sha256sum -c -
+
+            - name: Setup SSH key
+              env:
+                  IMRNES_SSH_KEY: ${{ secrets.IMRNES_SSH_KEY }}
+                  IMRNES_HOST: ${{ secrets.IMRNES_HOST }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p ~/.ssh
+                  chmod 700 ~/.ssh
+                  printf '%s\n' "$IMRNES_SSH_KEY" > ~/.ssh/imrnes_key
+                  sed -i 's/\r$//' ~/.ssh/imrnes_key
+                  chmod 600 ~/.ssh/imrnes_key
+                  ssh-keygen -y -f ~/.ssh/imrnes_key >/dev/null
+                  ssh-keyscan -H "$IMRNES_HOST" >> ~/.ssh/known_hosts
+
+            - name: Upload payload and deploy on imrnes
+              env:
+                  IMRNES_HOST: ${{ secrets.IMRNES_HOST }}
+                  IMRNES_USER: ${{ secrets.IMRNES_USER }}
+              run: |
+                  set -euo pipefail
+                  SSH="ssh -i $HOME/.ssh/imrnes_key -o BatchMode=yes -o ConnectTimeout=20"
+                  # The forced command accepts `status`, `deploy` and `scp -O` into
+                  # /opt/9router/upload only. deploy.sh expects the archive to land
+                  # there as 9router-payload.tar.gz, so send it under that name.
+                  cp /tmp/deploy-payload/9router-linux-amd64.tar.gz /tmp/9router-payload.tar.gz
+                  $SSH "$IMRNES_USER@$IMRNES_HOST" status
+                  scp -O -i "$HOME/.ssh/imrnes_key" -o BatchMode=yes -o ConnectTimeout=20 \
+                      /tmp/9router-payload.tar.gz \
+                      "$IMRNES_USER@$IMRNES_HOST:upload"
+                  $SSH "$IMRNES_USER@$IMRNES_HOST" deploy

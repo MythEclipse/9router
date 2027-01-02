@@ -52,8 +52,7 @@ pub async fn update(request: Request) -> laravel::Result<Json<Value>> {
         let no_auth_ids: Vec<&str> = candidate_ids
             .into_iter()
             .filter(|id| {
-                crate::services::gateway::providers::find(id)
-                    .is_some_and(crate::services::gateway::providers::no_auth)
+                crate::services::gateway::providers::find(id).is_some_and(crate::services::gateway::providers::no_auth)
             })
             .collect();
         if !no_auth_ids.is_empty()

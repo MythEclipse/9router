@@ -14,10 +14,7 @@ async fn mock_models(State(state): State<(Arc<AtomicUsize>, Arc<AtomicUsize>)>) 
     let (hits, fail_flag) = state;
     hits.fetch_add(1, Ordering::SeqCst);
     if fail_flag.load(Ordering::SeqCst) > 0 {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limited" })),
-        );
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limited" })));
     }
     (
         StatusCode::OK,
@@ -56,7 +53,11 @@ fn derive_and_parse_cover_common_provider_shapes() {
     });
     assert_eq!(
         derive_models_url(Some(&entry), None),
-        Some(("https://api.example.com/v1/models".to_string(), "openai".to_string(), true))
+        Some((
+            "https://api.example.com/v1/models".to_string(),
+            "openai".to_string(),
+            true
+        ))
     );
 
     let mf_entry = json!({
@@ -149,10 +150,7 @@ async fn fetch_suggested_url_sends_user_agent_header(_app: Application) {
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|s| !s.trim().is_empty());
             if !has_ua {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({ "error": "missing user-agent" })),
-                );
+                return (StatusCode::FORBIDDEN, Json(json!({ "error": "missing user-agent" })));
             }
             (
                 StatusCode::OK,

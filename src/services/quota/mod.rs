@@ -302,13 +302,10 @@ pub async fn prime_connections_if_needed(connections: &[Value], provider_id: &st
         return;
     }
     let node = if is_compatible_provider(provider_id) {
-        provider_nodes::list()
-            .await
-            .ok()
-            .and_then(|list| {
-                list.into_iter()
-                    .find(|n| n.get("id").and_then(Value::as_str) == Some(provider_id))
-            })
+        provider_nodes::list().await.ok().and_then(|list| {
+            list.into_iter()
+                .find(|n| n.get("id").and_then(Value::as_str) == Some(provider_id))
+        })
     } else {
         None
     };
@@ -325,10 +322,8 @@ pub async fn prime_connections_if_needed(connections: &[Value], provider_id: &st
         if !is_usage_eligible(provider_id, auth_type, node.as_ref()) {
             continue;
         }
-        if crate::services::gateway::account_rotation::has_fresh_quota_observation(
-            conn_id,
-            PROACTIVE_QUOTA_MAX_AGE_MS,
-        ) {
+        if crate::services::gateway::account_rotation::has_fresh_quota_observation(conn_id, PROACTIVE_QUOTA_MAX_AGE_MS)
+        {
             any_warm = true;
             continue;
         }
@@ -357,11 +352,9 @@ pub async fn prime_connections_if_needed(connections: &[Value], provider_id: &st
             });
         }
     } else {
-        let futs = to_refresh
-            .into_iter()
-            .map(|cid| async move {
-                let _ = fetch_connection_quota(&cid, false).await;
-            });
+        let futs = to_refresh.into_iter().map(|cid| async move {
+            let _ = fetch_connection_quota(&cid, false).await;
+        });
         let _ = tokio::time::timeout(COLD_PRIME_TIMEOUT, futures::future::join_all(futs)).await;
     }
 }

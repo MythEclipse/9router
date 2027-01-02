@@ -37,7 +37,10 @@ async fn load_code_assist(client: &crate::services::gateway::proxy::RelayClient,
     resp.json().await.ok()
 }
 
-pub async fn fetch_gemini(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_gemini(
+    client: &crate::services::gateway::proxy::RelayClient,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((
@@ -112,7 +115,10 @@ pub async fn fetch_gemini(client: &crate::services::gateway::proxy::RelayClient,
     Ok((200, json!({ "plan": plan, "quotas": Value::Object(quotas) })))
 }
 
-pub async fn fetch_antigravity(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch_antigravity(
+    client: &crate::services::gateway::proxy::RelayClient,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Antigravity access token" })));

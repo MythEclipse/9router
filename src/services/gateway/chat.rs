@@ -1173,8 +1173,13 @@ fn clamp_codebuddy_effort(raw: &str, model: &str) -> String {
         .to_ascii_lowercase();
     let effort = raw.trim().to_ascii_lowercase();
     match bare.as_str() {
-        "deepseek-v4.1-flash" | "deepseek-v4.1-flash-sg" | "deepseek-v4-pro" | "glm-5.3" | "glm-5.3-flash"
-        | "kimi-k2.8-preview" | "kimi-k3-1" => match effort.as_str() {
+        "deepseek-v4.1-flash"
+        | "deepseek-v4.1-flash-sg"
+        | "deepseek-v4-pro"
+        | "glm-5.3"
+        | "glm-5.3-flash"
+        | "kimi-k2.8-preview"
+        | "kimi-k3-1" => match effort.as_str() {
             "minimal" | "low" => "low",
             "xhigh" | "ultra" | "max" => "max",
             _ => "high",
@@ -1262,8 +1267,7 @@ fn strip_codebuddy_message_fields(msg: &serde_json::Map<String, Value>) -> serde
 
 fn is_gif_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
-    lower.starts_with("data:image/gif")
-        || lower.split(['?', '#']).next().is_some_and(|p| p.ends_with(".gif"))
+    lower.starts_with("data:image/gif") || lower.split(['?', '#']).next().is_some_and(|p| p.ends_with(".gif"))
 }
 
 fn sanitize_codebuddy_user_blocks(blocks: &[Value]) -> Value {
@@ -1419,14 +1423,13 @@ fn prepare_codebuddy_body(body: &mut Value, model: &str) {
         map.insert("max_tokens".into(), json!(24000));
     }
     map.entry("cache_retention").or_insert_with(|| json!("long"));
-    if !map.contains_key("reasoning_effort") {
-        if let Some(eff) = map
+    if !map.contains_key("reasoning_effort")
+        && let Some(eff) = map
             .get("reasoning")
             .and_then(|r| r.get("effort"))
             .and_then(Value::as_str)
-        {
-            map.insert("reasoning_effort".into(), json!(eff));
-        }
+    {
+        map.insert("reasoning_effort".into(), json!(eff));
     }
     map.remove("reasoning");
     if map.get("stop").and_then(Value::as_array).is_some_and(Vec::is_empty) {
@@ -1526,7 +1529,10 @@ fn prepare_codebuddy_body(body: &mut Value, model: &str) {
     if reconciled.len() > 1
         && let Some(last) = reconciled.last()
         && last.get("role").and_then(Value::as_str) == Some("assistant")
-        && last.get("tool_calls").and_then(Value::as_array).is_none_or(Vec::is_empty)
+        && last
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
     {
         reconciled.pop();
     }
@@ -2474,8 +2480,8 @@ fn strip_identity_instructions(text: &str) -> String {
         let mut start = 0usize;
         let bytes = trimmed.as_bytes();
         for i in 0..bytes.len() {
-            let is_end = matches!(bytes[i], b'.' | b'!' | b'?')
-                && (i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace());
+            let is_end =
+                matches!(bytes[i], b'.' | b'!' | b'?') && (i + 1 == bytes.len() || bytes[i + 1].is_ascii_whitespace());
             if is_end {
                 let seg = trimmed[start..=i].trim();
                 if !seg.is_empty() && !is_identity_sentence(seg) {
@@ -2628,7 +2634,7 @@ fn should_failover_proxy(provider_id: &str, proxy: &super::proxy::ProxyResolutio
     }
     if proxy.is_serverless_relay()
         && matches!(code, 401 | 403 | 405 | 500 | 502 | 503 | 504)
-        && (matches!(code, 502 | 503 | 504)
+        && (matches!(code, 502..=504)
             || body.contains("relay")
             || body.contains("Authentication Required")
             || body.contains("Vercel"))
@@ -2949,11 +2955,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             )
                             .await
                             .map(|r| UpstreamResponse::Bun(Box::new(r)))
-                            .map_err(|e| {
-                                if is_timeout_error_message(&e) {
+                            .inspect_err(|e| {
+                                if is_timeout_error_message(e) {
                                     timed_out = true;
                                 }
-                                e
                             })
                         } else {
                             match tokio::time::timeout(
@@ -3529,11 +3534,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                             });
                         }
                         break_target_accounts = true;
-                    } else if decision.should_fallback
-                        || code == 429
-                        || code >= 500
-                        || matches!(code, 401 | 402 | 403 | 404)
-                    {
+                    } else if decision.should_fallback || code == 429 || code >= 500 || matches!(code, 401..=404) {
                         last_capacity_failure = Some(FailedAttempt {
                             status: code,
                             message: formatted_err.clone(),
@@ -3879,7 +3880,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     if decision.should_fallback
                         || err_status == 429
                         || err_status >= 500
-                        || matches!(err_status, 401 | 402 | 403 | 404)
+                        || matches!(err_status, 401..=404)
                     {
                         last_capacity_failure = Some(FailedAttempt {
                             status: err_status,
@@ -4024,10 +4025,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                                 }
                             }
                             drop(upstream_stream);
-                            if !client_disconnected
-                                && stream_failure.is_none()
-                                && !state.upstream_done
-                            {
+                            if !client_disconnected && stream_failure.is_none() && !state.upstream_done {
                                 match ks.finish_chunks() {
                                     Ok(chunks) => {
                                         'kiro_fin: for openai_chunk in chunks {
@@ -4816,17 +4814,16 @@ pub fn is_context_overflow_error(error_text: &str) -> bool {
 }
 
 fn extract_error_message(raw: &str) -> Option<String> {
-    if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
-        if let Some(msg) = parsed
+    if let Ok(parsed) = serde_json::from_str::<Value>(raw)
+        && let Some(msg) = parsed
             .pointer("/error/message")
             .or_else(|| parsed.get("message"))
             .or_else(|| parsed.get("error").filter(|v| v.is_string()))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            return Some(msg.to_string());
-        }
+    {
+        return Some(msg.to_string());
     }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -4966,18 +4963,16 @@ fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bo
             }
             if upstream_fmt == UpstreamFormat::Ollama
                 && let Some(msg) = payload.get("message")
-            {
-                if msg
+                && (msg
                     .get("content")
                     .and_then(Value::as_str)
                     .is_some_and(|s| !s.is_empty())
                     || msg
                         .get("tool_calls")
                         .and_then(Value::as_array)
-                        .is_some_and(|a| !a.is_empty())
-                {
-                    usable = true;
-                }
+                        .is_some_and(|a| !a.is_empty()))
+            {
+                usable = true;
             }
         }
         UpstreamFormat::Claude => match payload.get("type").and_then(Value::as_str) {
@@ -4998,14 +4993,13 @@ fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bo
                                 usable = true;
                             }
                         }
-                        Some("thinking_delta") => {
+                        Some("thinking_delta")
                             if delta
                                 .get("thinking")
                                 .and_then(Value::as_str)
-                                .is_some_and(|s| !s.is_empty())
-                            {
-                                reasoning_only = true;
-                            }
+                                .is_some_and(|s| !s.is_empty()) =>
+                        {
+                            reasoning_only = true;
                         }
                         _ => {}
                     }
@@ -5022,10 +5016,10 @@ fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bo
                     }
                 }
             }
-            Some("message_delta") => {
-                if payload.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("refusal") {
-                    no_retry_finish = true;
-                }
+            Some("message_delta")
+                if payload.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("refusal") =>
+            {
+                no_retry_finish = true;
             }
             _ => {}
         },
@@ -5090,14 +5084,13 @@ fn line_has_usable_content(upstream_fmt: UpstreamFormat, payload: &Value) -> (bo
                     usable = true;
                 }
             }
-            Some("response.incomplete") => {
+            Some("response.incomplete")
                 if payload
                     .pointer("/response/incomplete_details/reason")
                     .and_then(Value::as_str)
-                    == Some("content_filter")
-                {
-                    no_retry_finish = true;
-                }
+                    == Some("content_filter") =>
+            {
+                no_retry_finish = true;
             }
             _ => {}
         },
@@ -6143,7 +6136,7 @@ fn transform_claude_payload(
                 state.saw_finish_reason = true;
             }
             match ctx.client {
-                ClientFormat::Claude => return vec![claude_event("message_delta", payload.clone())],
+                ClientFormat::Claude => vec![claude_event("message_delta", payload.clone())],
                 ClientFormat::OpenAi | ClientFormat::Responses => {
                     let stop_reason = payload
                         .get("delta")
@@ -6158,7 +6151,7 @@ fn transform_claude_payload(
                     let chunk = json!({
                         "choices": [{ "index": 0, "delta": {}, "finish_reason": finish }]
                     });
-                    return transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion);
+                    transform_openai_payload(ctx, &chunk, state, usage_prompt, usage_completion)
                 }
                 ClientFormat::Gemini => unreachable!(),
             }

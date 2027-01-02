@@ -58,7 +58,10 @@ fn append_windows(quotas: &mut serde_json::Map<String, Value>, prefix: &str, sna
     }
 }
 
-pub async fn fetch(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch(
+    client: &crate::services::gateway::proxy::RelayClient,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Codex access token" })));

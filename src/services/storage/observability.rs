@@ -241,12 +241,8 @@ pub async fn list_audit_events(limit: i64, action_filter: Option<&str>) -> larav
         }
         let status: i64 = row.try_get::<Option<i64>>("status")?.unwrap_or(0);
         let ms: i64 = row.try_get::<Option<i64>>("ms")?.unwrap_or(0);
-        let ip = row
-            .try_get::<Option<String>>("ip")?
-            .unwrap_or_else(|| "unknown".into());
-        let role = row
-            .try_get::<Option<String>>("role")?
-            .unwrap_or_else(|| "admin".into());
+        let ip = row.try_get::<Option<String>>("ip")?.unwrap_or_else(|| "unknown".into());
+        let role = row.try_get::<Option<String>>("role")?.unwrap_or_else(|| "admin".into());
         let (action, subject) = audit_action_and_subject(&method, &path);
         if let Some(ref f) = filter_norm
             && action != *f

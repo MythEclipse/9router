@@ -704,7 +704,10 @@ pub async fn deploy_cloudflare(
         return Err(DeployError::new(400, "Cloudflare Account ID is required"));
     }
     if !is_safe_path_segment(cf_id) {
-        return Err(DeployError::new(400, "Cloudflare Account ID contains invalid characters"));
+        return Err(DeployError::new(
+            400,
+            "Cloudflare Account ID contains invalid characters",
+        ));
     }
     let token = token.trim();
     if token.is_empty() {

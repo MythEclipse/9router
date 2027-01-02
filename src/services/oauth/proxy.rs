@@ -144,7 +144,9 @@ fn fixed_port_and_path(provider: &str) -> (u16, &'static str) {
 pub fn register_session(session: ProxySession) {
     let mut guard = state().lock().unwrap_or_else(|e| e.into_inner());
     evict_expired(&mut guard);
-    guard.session_times.insert(session.state.clone(), std::time::Instant::now());
+    guard
+        .session_times
+        .insert(session.state.clone(), std::time::Instant::now());
     guard.sessions.insert(session.state.clone(), session);
 }
 

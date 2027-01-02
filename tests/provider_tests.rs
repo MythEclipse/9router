@@ -9,10 +9,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 async fn login(app: &Application) -> laravel::testing::TestResponse {
-    let response = app
-        .post("/api/auth/login")
-        .json(json!({ "password": "123456" }))
-        .await;
+    let response = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
     response.assert_ok();
     response
 }

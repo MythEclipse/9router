@@ -141,10 +141,7 @@ async fn combo_falls_back_past_deepai_code_context_guard_non_streaming_and_strea
             "messages": [{ "role": "user", "content": big_prompt }],
         }))
         .await;
-    streamed
-        .assert_ok()
-        .assert_see("served-by-openai")
-        .assert_see("[DONE]");
+    streamed.assert_ok().assert_see("served-by-openai").assert_see("[DONE]");
 }
 
 #[laravel::test]
@@ -174,12 +171,7 @@ async fn combo_falls_back_past_all_locked_provider_and_deepai_overflow_to_health
     })
     .await;
     let future_lock = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
-    seed_provider_with_extra(
-        "claude",
-        &ok_base,
-        json!({ "modelLock___all": future_lock }),
-    )
-    .await;
+    seed_provider_with_extra("claude", &ok_base, json!({ "modelLock___all": future_lock })).await;
     seed_provider_with_extra("deepai-code", &format!("{ok_base}/v1"), json!({})).await;
     seed_provider_with_extra("openai", &format!("{ok_base}/v1"), json!({})).await;
     app::services::storage::combos::create(&json!({
@@ -207,12 +199,7 @@ async fn combo_falls_back_past_all_locked_provider_and_deepai_overflow_to_health
 async fn combo_exhausted_reports_capacity_fault_not_window_rejection(app: Application) {
     let ok_base = start_mock_handler(|_| async move { ok_openai_response("unused", false) }).await;
     let future_lock = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
-    seed_provider_with_extra(
-        "claude",
-        &ok_base,
-        json!({ "modelLock___all": future_lock }),
-    )
-    .await;
+    seed_provider_with_extra("claude", &ok_base, json!({ "modelLock___all": future_lock })).await;
     seed_provider_with_extra("deepai-code", &format!("{ok_base}/v1"), json!({})).await;
     app::services::storage::combos::create(&json!({
         "name": "locked-plus-overflow",
@@ -246,10 +233,8 @@ async fn combo_streaming_falls_back_on_http_200_sse_error_and_json_error_and_emp
             .unwrap()
     })
     .await;
-    let json_err_base = start_mock_handler(|_| async move {
-        json_error_response(StatusCode::OK, "rate limit exceeded")
-    })
-    .await;
+    let json_err_base =
+        start_mock_handler(|_| async move { json_error_response(StatusCode::OK, "rate limit exceeded") }).await;
     let empty_sse_base = start_mock_handler(|_| async move {
         let role_only = json!({
             "id": "chatcmpl-empty",
@@ -305,9 +290,7 @@ async fn combo_streaming_falls_back_on_http_200_sse_error_and_json_error_and_emp
                 "messages": [{ "role": "user", "content": "hi" }],
             }))
             .await;
-        resp.assert_ok()
-            .assert_see("stream-recovered")
-            .assert_see("[DONE]");
+        resp.assert_ok().assert_see("stream-recovered").assert_see("[DONE]");
     }
 }
 
@@ -317,10 +300,9 @@ async fn combo_falls_back_on_request_scoped_400_and_prefers_real_defect_when_all
         json_error_response(StatusCode::BAD_REQUEST, "Unsupported parameter: reasoning_effort")
     })
     .await;
-    let rate_limit_base = start_mock_handler(|_| async move {
-        json_error_response(StatusCode::TOO_MANY_REQUESTS, "Too Many Requests")
-    })
-    .await;
+    let rate_limit_base =
+        start_mock_handler(|_| async move { json_error_response(StatusCode::TOO_MANY_REQUESTS, "Too Many Requests") })
+            .await;
     let ok_base = start_mock_handler(|_| async move { ok_openai_response("accepted-by-second", false) }).await;
 
     for (prefix, base) in [("badp", bad_param_base), ("rlim", rate_limit_base)] {
@@ -376,10 +358,8 @@ async fn combo_falls_back_on_request_scoped_400_and_prefers_real_defect_when_all
 
 #[laravel::test]
 async fn nested_combo_and_alias_resolve_and_fallback(app: Application) {
-    let fail_base = start_mock_handler(|_| async move {
-        json_error_response(StatusCode::TOO_MANY_REQUESTS, "rate limited")
-    })
-    .await;
+    let fail_base =
+        start_mock_handler(|_| async move { json_error_response(StatusCode::TOO_MANY_REQUESTS, "rate limited") }).await;
     let ok_base = start_mock_handler(|_| async move { ok_openai_response("nested-ok", false) }).await;
 
     app::services::storage::provider_nodes::create(&json!({

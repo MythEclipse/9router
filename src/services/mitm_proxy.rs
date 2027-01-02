@@ -212,9 +212,7 @@ async fn forward(scheme: &str, host: &str, port: u16, request: &[u8]) -> Vec<u8>
     let url = format!("{scheme}://{authority}{path}");
     let allow_test_loopback =
         std::env::var("APP_ENV").as_deref() == Ok("testing") && matches!(host, "127.0.0.1" | "localhost");
-    if !allow_test_loopback
-        && let Err(reason) = crate::services::gateway::proxy::validate_public_url(&url).await
-    {
+    if !allow_test_loopback && let Err(reason) = crate::services::gateway::proxy::validate_public_url(&url).await {
         let body = format!("{{\"error\":{{\"message\":\"Blocked target: {reason}\"}}}}");
         let mut result = format!(
             "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",

@@ -106,11 +106,9 @@ pub async fn sync_codebuddy_paid_lock(connection_id: &str, provider: &str) {
         if pct < min_pct {
             // Lock even when upstream omits or returns a stale resetAt.
             if !is_codebuddy_tier_lock_active(&conn, "paid") {
-                let until = DateTime::from_timestamp_millis(
-                    Utc::now().timestamp_millis() + MAX_RATE_LIMIT_COOLDOWN_MS,
-                )
-                .unwrap_or_else(Utc::now)
-                .to_rfc3339();
+                let until = DateTime::from_timestamp_millis(Utc::now().timestamp_millis() + MAX_RATE_LIMIT_COOLDOWN_MS)
+                    .unwrap_or_else(Utc::now)
+                    .to_rfc3339();
                 let mut patch = serde_json::Map::new();
                 patch.insert(MODEL_LOCK_CODEBUDDY_PAID.into(), json!(until));
                 let _ = provider_store::update(connection_id, &Value::Object(patch)).await;
@@ -587,8 +585,7 @@ pub fn find_connection_quota_block(connection_id: &str, min_remaining_pct: f64) 
             return None;
         }
         if fallback_reset_ms > now_ms {
-            return DateTime::from_timestamp_millis(fallback_reset_ms)
-                .map(|dt| (dt.to_rfc3339(), fallback_reset_ms));
+            return DateTime::from_timestamp_millis(fallback_reset_ms).map(|dt| (dt.to_rfc3339(), fallback_reset_ms));
         }
         None
     };
@@ -1228,8 +1225,7 @@ pub async fn mark_account_unavailable(
         && !is_cb_freq
         && model.is_some()
         && !is_cb_free
-        && (status == 429
-            || (matches!(status, 402 | 403) && is_codebuddy_credit_exhausted_text(error_text)));
+        && (status == 429 || (matches!(status, 402 | 403) && is_codebuddy_credit_exhausted_text(error_text)));
 
     let mut patch = serde_json::Map::new();
     patch.insert(lock_key.clone(), json!(lock_until));
@@ -1241,10 +1237,7 @@ pub async fn mark_account_unavailable(
         json!(decision.new_backoff_level.unwrap_or(backoff_level)),
     );
 
-    let auth_type = connection
-        .get("authType")
-        .and_then(Value::as_str)
-        .unwrap_or("oauth");
+    let auth_type = connection.get("authType").and_then(Value::as_str).unwrap_or("oauth");
     let should_observe_quota = is_cb_paid_quota
         || ((status == 429 || status == 402 || is_codebuddy_credit_exhausted_text(error_text))
             && crate::services::quota::is_usage_eligible(provider_id, auth_type, None));

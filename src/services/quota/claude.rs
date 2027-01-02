@@ -23,7 +23,10 @@ fn parse_window(window: &Value) -> Option<Value> {
     }))
 }
 
-pub async fn fetch(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch(
+    client: &crate::services::gateway::proxy::RelayClient,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
     let token = connection.get("accessToken").and_then(Value::as_str).unwrap_or("");
     if token.is_empty() {
         return Ok((401, json!({ "error": "Missing Claude access token" })));
@@ -81,13 +84,9 @@ pub async fn consume_reset_grant(connection: &Value, grant_id: Option<&str>) -> 
     if token.is_empty() {
         return (401, json!({ "error": "Missing Claude access token" }));
     }
-    let proxy = crate::services::gateway::proxy::resolve_proxy_for_request(
-        "claude",
-        Some(connection),
-        Some(RESET_URL),
-        &[],
-    )
-    .await;
+    let proxy =
+        crate::services::gateway::proxy::resolve_proxy_for_request("claude", Some(connection), Some(RESET_URL), &[])
+            .await;
     let client =
         crate::services::gateway::proxy::RelayClient::new(proxy.as_ref(), Some(std::time::Duration::from_secs(25)))
             .unwrap_or_default();

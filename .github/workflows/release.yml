@@ -1,21 +1,37 @@
-name: Release and Deploy
+name: Release
 
+# Tag-driven release pipeline: validate the tag against every manifest, build
+# the frontend once, build each musl binary ONCE on its native architecture,
+# attach the archives to the GitHub Release, package those exact prebuilt
+# binaries into a multi-arch GHCR image, and publish the npm wrapper.
+# On a push to master, the `version` job derives the next version from
+# conventional commits, commits the manifest bump and pushes `vX.Y.Z`, which
+# triggers this workflow again on the tag.
 on:
     push:
         branches: [master]
+        tags: ['v*']
     workflow_dispatch:
+        inputs:
+            tag:
+                description: Release tag to publish (blank = v<Cargo.toml version>)
+                required: false
+                type: string
 
 permissions:
     contents: write
+    packages: write
 
 concurrency:
-    group: versioned-release
+    group: release-${{ github.ref }}
     cancel-in-progress: false
 
 jobs:
     version:
-        name: Increment version and tag release
-        runs-on: ubuntu-latest
+        name: Bump version and push tag
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
         outputs:
             version: ${{ steps.bump.outputs.version }}
             tag: ${{ steps.bump.outputs.tag }}
@@ -35,41 +51,114 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
                   set -euo pipefail
+                  # Guard against re-tagging forever after our own manifest bump
+                  # commit lands on master (no [skip ci], so the tag push runs).
+                  subject=$(git log -1 --format=%s)
+                  author=$(git log -1 --format=%an)
+                  if [[ "$subject" =~ ^chore\(release\):\ v[0-9]+\.[0-9]+\.[0-9]+$ && "$author" == "github-actions[bot]" ]]; then
+                      echo "HEAD is already an automated release commit; skipping bump"
+                      exit 0
+                  fi
+
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git fetch origin master
+                  git rebase origin/master
+
                   VERSION=$(node scripts/release-version.mjs)
                   [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $VERSION" >&2; exit 1; }
                   node scripts/release-version.mjs --write
                   echo "version=$VERSION" >> "$GITHUB_OUTPUT"
                   echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
-                  git config user.name "github-actions[bot]"
-                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                   git add Cargo.toml Cargo.lock npm/package.json
                   if ! git diff --cached --quiet; then
-                      git commit -m "chore(release): v$VERSION [skip ci]"
+                      git commit -m "chore(release): v$VERSION"
                   fi
                   if ! git rev-parse "v$VERSION" >/dev/null 2>&1; then
                       git tag -a "v$VERSION" -m "v$VERSION"
                   fi
-                  # Create the tag before the manifest commit; then push the commit with a bounded retry.
-                  git push origin "v$VERSION" 2>/dev/null || true
-                  git push origin HEAD:master || {
-                      git fetch origin master
-                      git rebase origin/master
-                      git push origin HEAD:master
-                  }
+                  git push origin HEAD:master
+                  git push origin "v$VERSION"
 
                   gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
                     || gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
-                         --title "9router v$VERSION" --notes "Release v$VERSION (Cargo.toml, Cargo.lock and npm/package.json updated together)."
+                         --title "9router v$VERSION" \
+                         --notes "Release v$VERSION (Cargo.toml, Cargo.lock and npm/package.json updated together)."
 
-    frontend:
-        name: Build frontend assets
+    validate:
+        name: Validate release tag
         needs: version
-        runs-on: ubuntu-latest
+        # A tag push skips the branch-only version job, so explicitly allow
+        # that skipped dependency while still blocking on a failed version job.
+        if: >-
+            always() &&
+            (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' ||
+             (github.ref == 'refs/heads/master' && needs.version.result == 'success'))
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        outputs:
+            version: ${{ steps.meta.outputs.version }}
+            tag: ${{ steps.meta.outputs.tag }}
         steps:
             - uses: actions/checkout@v7
               with:
-                  ref: ${{ needs.version.outputs.tag }}
+                  fetch-depth: 0
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+
+            - name: Check tag matches every manifest
+              id: meta
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  INPUT_TAG: ${{ inputs.tag }}
+                  EVENT: ${{ github.event_name }}
+                  REF: ${{ github.ref }}
+              run: |
+                  set -euo pipefail
+                  if [[ "$EVENT" == "push" ]]; then
+                      [[ "$REF" == refs/tags/v* ]] || { echo "::error::expected a v* tag push"; exit 1; }
+                      TAG="${REF#refs/tags/}"
+                      git checkout "$REF"
+                  elif [[ -n "$INPUT_TAG" ]]; then
+                      TAG="$INPUT_TAG"
+                      [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid tag $TAG"; exit 1; }
+                      git fetch --force --tags origin "refs/tags/$TAG:refs/tags/$TAG"
+                      git checkout "refs/tags/$TAG"
+                  else
+                      TAG="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+                      git fetch --force --tags origin
+                      git checkout "refs/tags/$TAG"
+                  fi
+
+                  [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::error::tag must be vX.Y.Z, got $TAG"; exit 1; }
+                  VERSION="${BASH_REMATCH[1]}"
+                  CARGO_VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+                  LOCK_VERSION=$(grep -A1 '^name = "nine-router"' Cargo.lock | grep '^version = ' | cut -d'"' -f2)
+                  NPM_VERSION=$(node -p 'require("./npm/package.json").version')
+                  test "$VERSION" = "$CARGO_VERSION" || { echo "::error::tag $TAG != Cargo.toml $CARGO_VERSION"; exit 1; }
+                  test "$VERSION" = "$LOCK_VERSION" || { echo "::error::tag $TAG != Cargo.lock $LOCK_VERSION"; exit 1; }
+                  test "$VERSION" = "$NPM_VERSION" || { echo "::error::tag $TAG != npm/package.json $NPM_VERSION"; exit 1; }
+
+                  echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+                  echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+                  echo "validated $TAG against Cargo.toml, Cargo.lock and npm/package.json"
+
+                  gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+                    || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                         --title "9router $TAG" --generate-notes
+
+    frontend:
+        name: Build frontend assets
+        needs: validate
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.validate.outputs.tag }}
 
             - uses: pnpm/action-setup@v4
               with:
@@ -80,10 +169,18 @@ jobs:
                   node-version: 24
                   cache: pnpm
 
+            - name: Install frontend dependencies
+              run: pnpm install --frozen-lockfile
+
             - name: Build frontend
+              run: pnpm run build
+
+            - name: Verify build assets
               run: |
-                  pnpm install --frozen-lockfile
-                  pnpm run build
+                  set -euo pipefail
+                  test -f public/build/halogen-extensions/extensions.js
+                  test -f public/build/halogen-extensions/manifest.json
+                  test -f public/build/halogen/theme.css
 
             - name: Upload built public assets
               uses: actions/upload-artifact@v4
@@ -93,14 +190,21 @@ jobs:
                   if-no-files-found: error
                   retention-days: 1
 
-    build-and-release:
-        name: Build and publish release ${{ needs.version.outputs.tag }}
-        needs: [version, frontend]
-        runs-on: ubuntu-24.04
-        outputs:
-            version: ${{ needs.version.outputs.version }}
-            tag: ${{ needs.version.outputs.tag }}
-            download_url: ${{ steps.meta.outputs.download_url }}
+    build:
+        name: Build static musl (${{ matrix.arch }})
+        needs: [validate, frontend]
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 40
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - arch: amd64
+                      target: x86_64-unknown-linux-musl
+                      runner: ubuntu-24.04
+                    - arch: arm64
+                      target: aarch64-unknown-linux-musl
+                      runner: ubuntu-24.04-arm
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
@@ -108,30 +212,21 @@ jobs:
         steps:
             - uses: actions/checkout@v7
               with:
-                  ref: ${{ needs.version.outputs.tag }}
+                  ref: ${{ needs.validate.outputs.tag }}
 
             - uses: dtolnay/rust-toolchain@stable
               with:
-                  targets: x86_64-unknown-linux-musl
+                  targets: ${{ matrix.target }}
 
             - uses: Swatinem/rust-cache@v2
               with:
-                  key: amd64-musl
+                  key: musl-${{ matrix.arch }}
                   cache-on-failure: true
 
             - name: Install musl build tools
               run: |
                   sudo apt-get update
                   sudo apt-get install -y --no-install-recommends musl-tools cmake
-
-            - name: Validate version in manifests equals tag
-              env:
-                  VERSION: ${{ needs.version.outputs.version }}
-              run: |
-                  set -euo pipefail
-                  test "$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)" = "$VERSION"
-                  test "$(node -p 'require("./npm/package.json").version')" = "$VERSION"
-                  test "$(grep -A1 '^name = "nine-router"' Cargo.lock | grep '^version = ' | cut -d'"' -f2)" = "$VERSION"
 
             - name: Download built frontend assets
               uses: actions/download-artifact@v4
@@ -140,182 +235,147 @@ jobs:
                   path: public
 
             - name: Build release binary (static musl)
-              run: cargo build --release --target x86_64-unknown-linux-musl --bin 9router
+              run: cargo build --release --locked --target ${{ matrix.target }} --bin 9router
 
             - name: Package release archive
-              id: meta
+              env:
+                  ARCH: ${{ matrix.arch }}
+                  TARGET: ${{ matrix.target }}
+                  TAG: ${{ needs.validate.outputs.tag }}
               run: |
                   set -euo pipefail
-                  rm -rf payload 9router-linux-amd64.tar.gz
+                  rm -rf payload "9router-linux-${ARCH}.tar.gz" "9router-linux-${ARCH}.sha256"
                   mkdir -p payload/public payload/database payload/deploy/imrnes payload/deploy/orange
-                  echo "${{ needs.version.outputs.tag }}" > payload/.deploy-sha
-                  cp target/x86_64-unknown-linux-musl/release/9router payload/9router
-                  strip payload/9router
-                  chmod +x payload/9router
+                  printf '%s\n' "$TAG" > payload/.deploy-sha
+                  cp "target/${TARGET}/release/9router" payload/9router
+                  strip payload/9router 2>/dev/null || true
+                  chmod 0755 payload/9router
                   file payload/9router
-                  cp -r public payload/
+                  cp -a public/. payload/public/
                   cp -r database/migrations payload/database/
                   cp deploy/imrnes/9router.service payload/deploy/imrnes/
                   cp deploy/orange/launcher.sh payload/deploy/orange/
-                  [ -f CHANGELOG.md ] && cp CHANGELOG.md payload/ || true
+                  if [ -f CHANGELOG.md ]; then cp CHANGELOG.md payload/; else : > payload/CHANGELOG.md; fi
                   test -f payload/public/build/halogen-extensions/extensions.js
                   test -f payload/public/build/halogen-extensions/manifest.json
                   test -f payload/public/build/halogen/theme.css
-                  tar -czf 9router-linux-amd64.tar.gz -C payload .
-                  echo "download_url=https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.tag }}/9router-linux-amd64.tar.gz" >> "$GITHUB_OUTPUT"
+                  tar -C payload -czf "9router-linux-${ARCH}.tar.gz" .
+                  sha256sum "9router-linux-${ARCH}.tar.gz" | awk '{print $1}' > "9router-linux-${ARCH}.sha256"
+                  ls -lh "9router-linux-${ARCH}.tar.gz" "9router-linux-${ARCH}.sha256"
 
             - name: Upload archive to GitHub Release
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG: ${{ needs.validate.outputs.tag }}
+                  ARCH: ${{ matrix.arch }}
               run: |
                   set -euo pipefail
-                  gh release upload "${{ needs.version.outputs.tag }}" 9router-linux-amd64.tar.gz --repo "${{ github.repository }}" --clobber
+                  gh release upload "$TAG" \
+                      "9router-linux-${ARCH}.tar.gz" \
+                      "9router-linux-${ARCH}.sha256" \
+                      --repo "${GITHUB_REPOSITORY}" --clobber
 
-    build-arm64:
-        name: Build aarch64 release asset
-        needs: [version, frontend]
-        runs-on: ubuntu-latest
+            - name: Upload archive for container image
+              uses: actions/upload-artifact@v4
+              with:
+                  name: release-musl-${{ matrix.arch }}
+                  path: |
+                      9router-linux-${{ matrix.arch }}.tar.gz
+                      9router-linux-${{ matrix.arch }}.sha256
+                  retention-days: 1
+                  if-no-files-found: error
+
+    docker:
+        name: Publish multi-arch GHCR image
+        needs: [validate, build]
+        runs-on: ubuntu-24.04
+        timeout-minutes: 25
         steps:
             - uses: actions/checkout@v7
               with:
-                  ref: ${{ needs.version.outputs.tag }}
+                  ref: ${{ needs.validate.outputs.tag }}
 
-            - uses: Swatinem/rust-cache@v2
+            - uses: actions/download-artifact@v4
               with:
-                  key: arm64-musl
-                  cache-on-failure: true
+                  name: release-musl-amd64
+                  path: /tmp/release-amd64
 
-            - name: Download built frontend assets
-              uses: actions/download-artifact@v4
+            - uses: actions/download-artifact@v4
               with:
-                  name: frontend-public
-                  path: public
+                  name: release-musl-arm64
+                  path: /tmp/release-arm64
 
-            - name: Build and upload aarch64 binary
-              uses: taiki-e/upload-rust-binary-action@v1
+            - name: Stage multi-arch Docker context
+              run: |
+                  set -euo pipefail
+                  rm -rf /tmp/docker-ctx /tmp/unpack-amd64 /tmp/unpack-arm64
+                  mkdir -p /tmp/docker-ctx/amd64 /tmp/docker-ctx/arm64
+                  for arch in amd64 arm64; do
+                      (cd "/tmp/release-${arch}" && echo "$(cat "9router-linux-${arch}.sha256")  9router-linux-${arch}.tar.gz" | sha256sum -c -)
+                      mkdir -p "/tmp/unpack-${arch}"
+                      tar -xzf "/tmp/release-${arch}/9router-linux-${arch}.tar.gz" -C "/tmp/unpack-${arch}"
+                      cp "/tmp/unpack-${arch}/9router" "/tmp/docker-ctx/${arch}/9router"
+                      chmod 0755 "/tmp/docker-ctx/${arch}/9router"
+                  done
+                  cp -a /tmp/unpack-amd64/public /tmp/docker-ctx/public
+                  cp -a /tmp/unpack-amd64/database /tmp/docker-ctx/database
+                  cp /tmp/unpack-amd64/CHANGELOG.md /tmp/docker-ctx/CHANGELOG.md
+                  cp Dockerfile.release /tmp/docker-ctx/Dockerfile
+                  ls -la /tmp/docker-ctx /tmp/docker-ctx/amd64 /tmp/docker-ctx/arm64
+
+            - uses: docker/setup-qemu-action@v3
+
+            - uses: docker/setup-buildx-action@v3
+
+            - uses: docker/login-action@v3
               with:
-                  bin: 9router
-                  target: aarch64-unknown-linux-musl
-                  archive: 9router-linux-arm64
-                  include: public,database/migrations,CHANGELOG.md
-                  ref: refs/tags/${{ needs.version.outputs.tag }}
-                  token: ${{ secrets.GITHUB_TOKEN }}
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
 
-    container-image:
-        name: Build and publish container image
-        needs: [version, build-and-release]
-        permissions:
-            contents: read
-            packages: write
-        uses: ./.github/workflows/image.yml
-        with:
-            release_tag: ${{ needs.version.outputs.tag }}
-        secrets: inherit
+            - name: Build and push multi-arch image
+              uses: docker/build-push-action@v6
+              with:
+                  context: /tmp/docker-ctx
+                  file: /tmp/docker-ctx/Dockerfile
+                  platforms: linux/amd64,linux/arm64
+                  push: true
+                  build-args: APP_VERSION=${{ needs.validate.outputs.version }}
+                  tags: |
+                      ghcr.io/mytheclipse/9router:${{ needs.validate.outputs.version }}
+                      ghcr.io/mytheclipse/9router:${{ needs.validate.outputs.tag }}
+                      ghcr.io/mytheclipse/9router:latest
+                  labels: |
+                      org.opencontainers.image.title=9router
+                      org.opencontainers.image.source=https://github.com/${{ github.repository }}
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.version=${{ needs.validate.outputs.version }}
 
     publish-npm:
         name: Publish npm wrapper
-        needs: [version, build-and-release]
-        runs-on: ubuntu-latest
+        needs: [validate, build]
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
         steps:
             - uses: actions/checkout@v7
               with:
-                  ref: ${{ needs.version.outputs.tag }}
+                  ref: ${{ needs.validate.outputs.tag }}
 
             - uses: actions/setup-node@v7
               with:
                   node-version: 24
                   registry-url: https://registry.npmjs.org
-                  scope: "@asepharyana"
+                  scope: '@asepharyana'
 
             - name: Publish
               working-directory: npm
               env:
                   NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-                  VERSION: ${{ needs.version.outputs.version }}
-              run: |
-                  npm publish --access public
-
-    deploy-orange:
-        name: Deploy release to orange
-        needs: [version, build-and-release]
-        runs-on: ubuntu-latest
-        steps:
-            - name: Download release and restart on orange
-              env:
-                  VPS_HOST: ${{ secrets.VPS_HOST }}
-                  VPS_USER: ${{ secrets.VPS_USER }}
-                  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-                  DOWNLOAD_URL: ${{ needs.build-and-release.outputs.download_url }}
-                  TAG: ${{ needs.version.outputs.tag }}
+                  VERSION: ${{ needs.validate.outputs.version }}
               run: |
                   set -euo pipefail
-                  mkdir -p ~/.ssh
-                  printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/orange_key
-                  chmod 600 ~/.ssh/orange_key
-                  ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-                  ssh -i ~/.ssh/orange_key "$VPS_USER@$VPS_HOST" \
-                      "sudo -n env DOWNLOAD_URL='$DOWNLOAD_URL' SHA='$TAG' bash -s" <<'EOF'
-                  set -euo pipefail
-                  APP=/opt/9router
-                  RELEASES=$APP/releases
-                  CURRENT=$APP/current
-                  DATA_DIR=/var/lib/9router
-                  TMP=$APP/9router-linux-amd64.tar.gz
-                  RELEASE=$RELEASES/$SHA
-
-                  curl -fsSL -o "$TMP" "$DOWNLOAD_URL"
-                  mkdir -p "$RELEASES" "$DATA_DIR" "$APP/bin"
-                  rm -rf "$RELEASE"
-                  mkdir -p "$RELEASE"
-                  tar -xzf "$TMP" -C "$RELEASE" --exclude=.deploy-sha
-                  chmod +x "$RELEASE/9router"
-                  if [ -d "$RELEASE/views" ] && [ ! -e "$RELEASE/resources/views" ]; then
-                      mkdir -p "$RELEASE/resources"
-                      mv "$RELEASE/views" "$RELEASE/resources/views"
+                  if npm view "@asepharyana/9router@${VERSION}" version >/dev/null 2>&1; then
+                      echo "npm package ${VERSION} already published"
+                  else
+                      npm publish --access public
                   fi
-                  if [ -d "$RELEASE/migrations" ] && [ ! -e "$RELEASE/database/migrations" ]; then
-                      mkdir -p "$RELEASE/database"
-                      mv "$RELEASE/migrations" "$RELEASE/database/migrations"
-                  fi
-                  mkdir -p "$RELEASE/storage"
-                  ln -sfn "$DATA_DIR" "$RELEASE/storage/app"
-                  rm -f "$TMP"
-
-                  if [ -d "$CURRENT" ] && [ ! -L "$CURRENT" ]; then
-                      rm -rf "$APP/current.bak-bun"
-                      mv "$CURRENT" "$APP/current.bak-bun"
-                  fi
-                  ln -sfn "$RELEASE" "$CURRENT"
-                  if [ -f "$CURRENT/deploy/orange/launcher.sh" ]; then
-                      install -m 0755 "$CURRENT/deploy/orange/launcher.sh" "$APP/bin/9router"
-                  fi
-
-                  cd "$CURRENT"
-                  ./9router migrate --force
-                  if [ -f "$DATA_DIR/db/data.sqlite" ] && [ ! -f "$DATA_DIR/.legacy-imported" ]; then
-                      ./9router legacy:import "$DATA_DIR/db/data.sqlite"
-                      touch "$DATA_DIR/.legacy-imported"
-                  fi
-
-                  systemctl restart 9router
-                  systemctl is-active --quiet 9router
-                  EOF
-
-    deploy-imrnes:
-        name: Deploy release to imrnes
-        needs: [version, build-and-release]
-        runs-on: ubuntu-latest
-        steps:
-            - name: Download release and restart on imrnes
-              env:
-                  IMRNES_HOST: ${{ secrets.IMRNES_HOST }}
-                  IMRNES_USER: ${{ secrets.IMRNES_USER }}
-                  IMRNES_SSH_KEY: ${{ secrets.IMRNES_SSH_KEY }}
-                  TAG: ${{ needs.version.outputs.tag }}
-              run: |
-                  set -euo pipefail
-                  mkdir -p ~/.ssh
-                  printf '%s\n' "$IMRNES_SSH_KEY" > ~/.ssh/imrnes_key
-                  chmod 600 ~/.ssh/imrnes_key
-                  ssh-keyscan -H "$IMRNES_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-                  ssh -i ~/.ssh/imrnes_key "$IMRNES_USER@$IMRNES_HOST" release

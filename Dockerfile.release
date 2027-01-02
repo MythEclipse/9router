@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
-# Fast release image: packages the prebuilt static linux/amd64 musl archive
-# uploaded by release.yml, avoiding a duplicate frontend and Rust build inside
-# Docker. Use `Dockerfile` for standalone source builds.
+# Packages prebuilt static musl binaries from the amd64/arm64 release archives;
+# buildx selects the matching binary through TARGETARCH (no Rust build in Docker).
 ARG APP_VERSION=unknown
 
 FROM alpine:3.21 AS runtime
 ARG APP_VERSION
+ARG TARGETARCH
 LABEL org.opencontainers.image.title="9router" \
       org.opencontainers.image.version="${APP_VERSION}"
 
@@ -17,7 +17,7 @@ RUN apk add --no-cache ca-certificates \
 
 WORKDIR /app
 
-COPY --chmod=0755 9router /usr/local/bin/9router
+COPY --chmod=0755 ${TARGETARCH}/9router /usr/local/bin/9router
 COPY CHANGELOG.md /app/CHANGELOG.md
 COPY public /app/public
 COPY database/migrations /app/database/migrations
