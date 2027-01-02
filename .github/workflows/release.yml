@@ -1,12 +1,10 @@
 name: Release
 
-# Tag-driven release pipeline: validate the tag against every manifest, build
-# the frontend once, build each musl binary ONCE on its native architecture,
-# attach the archives to the GitHub Release, package those exact prebuilt
-# binaries into a multi-arch GHCR image, and publish the npm wrapper.
-# On a push to master, the `version` job derives the next version from
-# conventional commits, commits the manifest bump and pushes `vX.Y.Z`, which
-# triggers this workflow again on the tag.
+# Cross-platform tag-driven release pipeline:
+#   version -> validate -> frontend -> build (8 targets) + macos-universal
+#           -> release (SHA256SUMS.txt + install/uninstall scripts + SLSA attestation + GH Release)
+#           -> docker (multi-arch GHCR reusing prebuilt musl archives)
+#           -> publish-npm (@asepharyana/9router)
 on:
     push:
         branches: [master]
@@ -17,14 +15,35 @@ on:
                 description: Release tag to publish (blank = v<Cargo.toml version>)
                 required: false
                 type: string
+            prerelease:
+                description: Mark GitHub Release as pre-release
+                required: false
+                default: false
+                type: boolean
+            publish_release:
+                description: Create/update GitHub Release with all built assets
+                required: false
+                default: true
+                type: boolean
+            publish_docker:
+                description: Build and push multi-arch Docker image to GHCR
+                required: false
+                default: true
+                type: boolean
 
 permissions:
     contents: write
     packages: write
+    id-token: write
+    attestations: write
 
 concurrency:
     group: release-${{ github.ref }}
     cancel-in-progress: false
+
+env:
+    CARGO_TERM_COLOR: always
+    BIN_NAME: 9router
 
 jobs:
     version:
@@ -54,10 +73,6 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
                   set -euo pipefail
-                  # The tag push from this job uses GITHUB_TOKEN, which never
-                  # triggers a new workflow run. The same master-push run must
-                  # therefore continue into validate -> build -> docker -> npm
-                  # using the tag emitted here.
                   bumped=false
                   subject=$(git log -1 --format=%s)
                   author=$(git log -1 --format=%an)
@@ -89,16 +104,9 @@ jobs:
                   git push origin "v$VERSION"
                   echo "bumped=true" >> "$GITHUB_OUTPUT"
 
-                  gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-                    || gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
-                         --title "9router v$VERSION" \
-                         --notes "Release v$VERSION (Cargo.toml, Cargo.lock and npm/package.json updated together)."
-
     validate:
         name: Validate release tag
         needs: version
-        # The master-push run only proceeds when version actually cut a tag;
-        # tag pushes and manual dispatch skip the branch-only version job.
         if: >-
             always() &&
             (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' ||
@@ -108,6 +116,9 @@ jobs:
         outputs:
             version: ${{ steps.meta.outputs.version }}
             tag: ${{ steps.meta.outputs.tag }}
+            prerelease: ${{ steps.meta.outputs.prerelease }}
+            publish_release: ${{ steps.meta.outputs.publish_release }}
+            publish_docker: ${{ steps.meta.outputs.publish_docker }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -120,30 +131,40 @@ jobs:
             - name: Check tag matches every manifest
               id: meta
               env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   INPUT_TAG: ${{ inputs.tag }}
                   VERSION_TAG: ${{ needs.version.outputs.tag }}
                   EVENT: ${{ github.event_name }}
                   REF: ${{ github.ref }}
+                  INPUT_PRERELEASE: ${{ inputs.prerelease }}
+                  INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+                  INPUT_PUBLISH_DOCKER: ${{ inputs.publish_docker }}
               run: |
                   set -euo pipefail
                   if [[ "$EVENT" == "push" && "$REF" == refs/tags/v* ]]; then
                       TAG="${REF#refs/tags/}"
                       git checkout "$REF"
+                      PUBLISH_RELEASE="true"
+                      PUBLISH_DOCKER="true"
                   elif [[ "$EVENT" == "push" && "$REF" == refs/heads/master ]]; then
                       TAG="$VERSION_TAG"
                       [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version job produced no tag"; exit 1; }
                       git fetch --force --tags origin "refs/tags/$TAG:refs/tags/$TAG"
                       git checkout "refs/tags/$TAG"
+                      PUBLISH_RELEASE="true"
+                      PUBLISH_DOCKER="true"
                   elif [[ -n "$INPUT_TAG" ]]; then
                       TAG="$INPUT_TAG"
                       [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid tag $TAG"; exit 1; }
                       git fetch --force --tags origin "refs/tags/$TAG:refs/tags/$TAG"
                       git checkout "refs/tags/$TAG"
+                      PUBLISH_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
+                      PUBLISH_DOCKER="${INPUT_PUBLISH_DOCKER:-true}"
                   else
                       TAG="v$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
                       git fetch --force --tags origin
                       git checkout "refs/tags/$TAG"
+                      PUBLISH_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
+                      PUBLISH_DOCKER="${INPUT_PUBLISH_DOCKER:-true}"
                   fi
 
                   [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::error::tag must be vX.Y.Z, got $TAG"; exit 1; }
@@ -155,13 +176,17 @@ jobs:
                   test "$VERSION" = "$LOCK_VERSION" || { echo "::error::tag $TAG != Cargo.lock $LOCK_VERSION"; exit 1; }
                   test "$VERSION" = "$NPM_VERSION" || { echo "::error::tag $TAG != npm/package.json $NPM_VERSION"; exit 1; }
 
+                  PRERELEASE="${INPUT_PRERELEASE:-false}"
+                  if [[ "$TAG" == *-* ]]; then
+                      PRERELEASE="true"
+                  fi
+
                   echo "version=$VERSION" >> "$GITHUB_OUTPUT"
                   echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+                  echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+                  echo "publish_release=$PUBLISH_RELEASE" >> "$GITHUB_OUTPUT"
+                  echo "publish_docker=$PUBLISH_DOCKER" >> "$GITHUB_OUTPUT"
                   echo "validated $TAG against Cargo.toml, Cargo.lock and npm/package.json"
-
-                  gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-                    || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-                         --title "9router $TAG" --generate-notes
 
     frontend:
         name: Build frontend assets
@@ -204,24 +229,99 @@ jobs:
                   retention-days: 1
 
     build:
-        name: Build static musl (${{ matrix.arch }})
+        name: Build (${{ matrix.target }})
         needs: [validate, frontend]
         runs-on: ${{ matrix.runner }}
-        timeout-minutes: 40
+        timeout-minutes: 45
         strategy:
             fail-fast: false
             matrix:
                 include:
-                    - arch: amd64
-                      target: x86_64-unknown-linux-musl
+                    # Linux x86_64 (glibc >= 2.35)
+                    - target: x86_64-unknown-linux-gnu
+                      runner: ubuntu-22.04
+                      archive: tar.gz
+                      musl: false
+                      docker_arch: ''
+                      linux_extras: true
+                      upload_raw_bin: false
+                      prebuilt_nasm: '0'
+
+                    # Linux x86_64 (static musl — Alpine, minimal containers, legacy glibc)
+                    - target: x86_64-unknown-linux-musl
                       runner: ubuntu-24.04
-                    - arch: arm64
-                      target: aarch64-unknown-linux-musl
+                      archive: tar.gz
+                      musl: true
+                      docker_arch: amd64
+                      linux_extras: true
+                      upload_raw_bin: false
+                      prebuilt_nasm: '0'
+
+                    # Linux ARM64 (glibc — Raspberry Pi 4/5 64-bit, AWS Graviton, Oracle ARM)
+                    - target: aarch64-unknown-linux-gnu
                       runner: ubuntu-24.04-arm
+                      archive: tar.gz
+                      musl: false
+                      docker_arch: ''
+                      linux_extras: true
+                      upload_raw_bin: false
+                      prebuilt_nasm: '0'
+
+                    # Linux ARM64 (static musl — Alpine ARM64, NAS, ARM64 routers)
+                    - target: aarch64-unknown-linux-musl
+                      runner: ubuntu-24.04-arm
+                      archive: tar.gz
+                      musl: true
+                      docker_arch: arm64
+                      linux_extras: true
+                      upload_raw_bin: false
+                      prebuilt_nasm: '0'
+
+                    # macOS Apple Silicon (M1-M4)
+                    - target: aarch64-apple-darwin
+                      runner: macos-15
+                      archive: tar.gz
+                      musl: false
+                      docker_arch: ''
+                      linux_extras: false
+                      upload_raw_bin: true
+                      prebuilt_nasm: '0'
+
+                    # macOS Intel (x86_64)
+                    - target: x86_64-apple-darwin
+                      runner: macos-15-intel
+                      archive: tar.gz
+                      musl: false
+                      docker_arch: ''
+                      linux_extras: false
+                      upload_raw_bin: true
+                      prebuilt_nasm: '0'
+
+                    # Windows x86_64 (MSVC)
+                    - target: x86_64-pc-windows-msvc
+                      runner: windows-2022
+                      archive: zip
+                      musl: false
+                      docker_arch: ''
+                      linux_extras: false
+                      upload_raw_bin: false
+                      prebuilt_nasm: '1'
+
+                    # Windows ARM64 (MSVC — Snapdragon X / Surface ARM)
+                    - target: aarch64-pc-windows-msvc
+                      runner: windows-11-arm
+                      archive: zip
+                      musl: false
+                      docker_arch: ''
+                      linux_extras: false
+                      upload_raw_bin: false
+                      prebuilt_nasm: '0'
+
         env:
-            CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            MACOSX_DEPLOYMENT_TARGET: '11.0'
+            AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.prebuilt_nasm }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -233,10 +333,17 @@ jobs:
 
             - uses: Swatinem/rust-cache@v2
               with:
-                  key: musl-${{ matrix.arch }}
+                  key: release-${{ matrix.target }}
                   cache-on-failure: true
 
-            - name: Install musl build tools
+            - name: Install Linux build tools (gnu)
+              if: runner.os == 'Linux' && !matrix.musl
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends cmake pkg-config
+
+            - name: Install Linux build tools (musl)
+              if: runner.os == 'Linux' && matrix.musl
               run: |
                   sudo apt-get update
                   sudo apt-get install -y --no-install-recommends musl-tools cmake
@@ -247,60 +354,285 @@ jobs:
                   name: frontend-public
                   path: public
 
-            - name: Build release binary (static musl)
+            - name: Build release binary
               run: cargo build --release --locked --target ${{ matrix.target }} --bin 9router
 
-            - name: Package release archive
-              env:
-                  ARCH: ${{ matrix.arch }}
-                  TARGET: ${{ matrix.target }}
-                  TAG: ${{ needs.validate.outputs.tag }}
+            - name: Smoke test binary (Unix)
+              if: matrix.archive == 'tar.gz'
+              shell: bash
               run: |
                   set -euo pipefail
-                  rm -rf payload "9router-linux-${ARCH}.tar.gz" "9router-linux-${ARCH}.sha256"
-                  mkdir -p payload/public payload/database payload/deploy/imrnes payload/deploy/orange
-                  printf '%s\n' "$TAG" > payload/.deploy-sha
-                  cp "target/${TARGET}/release/9router" payload/9router
-                  strip payload/9router 2>/dev/null || true
-                  chmod 0755 payload/9router
-                  file payload/9router
+                  "./target/${{ matrix.target }}/release/${BIN_NAME}" --version
+
+            - name: Smoke test binary (Windows)
+              if: matrix.archive == 'zip'
+              shell: pwsh
+              run: |
+                  & ".\target\${{ matrix.target }}\release\${env:BIN_NAME}.exe" --version
+
+            - name: Package release archive & SHA-256 (Unix)
+              if: matrix.archive == 'tar.gz'
+              shell: bash
+              env:
+                  TARGET: ${{ matrix.target }}
+                  TAG: ${{ needs.validate.outputs.tag }}
+                  DOCKER_ARCH: ${{ matrix.docker_arch }}
+                  LINUX_EXTRAS: ${{ matrix.linux_extras }}
+              run: |
+                  set -euo pipefail
+                  ARCHIVE="${BIN_NAME}-${TAG}-${TARGET}.tar.gz"
+                  rm -rf dist payload
+                  mkdir -p dist payload/public
+
+                  cp "target/${TARGET}/release/${BIN_NAME}" "payload/${BIN_NAME}"
+                  strip "payload/${BIN_NAME}" 2>/dev/null || true
+                  chmod 0755 "payload/${BIN_NAME}"
                   cp -a public/. payload/public/
-                  cp -r database/migrations payload/database/
-                  cp deploy/imrnes/9router.service payload/deploy/imrnes/
-                  cp deploy/orange/launcher.sh payload/deploy/orange/
-                  if [ -f CHANGELOG.md ]; then cp CHANGELOG.md payload/; else : > payload/CHANGELOG.md; fi
+                  [ -f CHANGELOG.md ] && cp CHANGELOG.md payload/ || : > payload/CHANGELOG.md
+                  [ -f README.md ] && cp README.md payload/ || true
+                  [ -f LICENSE.md ] && cp LICENSE.md payload/ || true
+
+                  if [ "$LINUX_EXTRAS" = "true" ]; then
+                      mkdir -p payload/database payload/deploy/imrnes payload/deploy/orange
+                      printf '%s\n' "$TAG" > payload/.deploy-sha
+                      cp -r database/migrations payload/database/
+                      cp deploy/imrnes/9router.service payload/deploy/imrnes/
+                      cp deploy/orange/launcher.sh payload/deploy/orange/
+                  fi
+
                   test -f payload/public/build/halogen-extensions/extensions.js
                   test -f payload/public/build/halogen-extensions/manifest.json
                   test -f payload/public/build/halogen/theme.css
-                  tar -C payload -czf "9router-linux-${ARCH}.tar.gz" .
-                  sha256sum "9router-linux-${ARCH}.tar.gz" | awk '{print $1}' > "9router-linux-${ARCH}.sha256"
-                  ls -lh "9router-linux-${ARCH}.tar.gz" "9router-linux-${ARCH}.sha256"
 
-            - name: Upload archive to GitHub Release
-              env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  TAG: ${{ needs.validate.outputs.tag }}
-                  ARCH: ${{ matrix.arch }}
+                  tar -C payload -czf "dist/${ARCHIVE}" .
+                  if command -v sha256sum >/dev/null 2>&1; then
+                      (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+                  else
+                      (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+                  fi
+
+                  # Backward-compatible aliases for deploy.yml, npm wrappers, and Docker.
+                  if [ -n "$DOCKER_ARCH" ]; then
+                      ALIAS="${BIN_NAME}-linux-${DOCKER_ARCH}.tar.gz"
+                      cp "dist/${ARCHIVE}" "dist/${ALIAS}"
+                      awk '{print $1}' "dist/${ARCHIVE}.sha256" > "dist/${ALIAS}.sha256"
+                      mkdir -p docker-artifact
+                      cp "dist/${ALIAS}" "dist/${ALIAS}.sha256" docker-artifact/
+                  fi
+
+                  ls -lh dist/
+                  cat "dist/${ARCHIVE}.sha256"
+
+            - name: Package release archive & SHA-256 (Windows)
+              if: matrix.archive == 'zip'
+              shell: pwsh
               run: |
-                  set -euo pipefail
-                  gh release upload "$TAG" \
-                      "9router-linux-${ARCH}.tar.gz" \
-                      "9router-linux-${ARCH}.sha256" \
-                      --repo "${GITHUB_REPOSITORY}" --clobber
+                  $ErrorActionPreference = 'Stop'
+                  $ProgressPreference = 'SilentlyContinue'
+                  $tag = "${{ needs.validate.outputs.tag }}"
+                  $target = "${{ matrix.target }}"
+                  $binName = $env:BIN_NAME
+                  $archive = "$binName-$tag-$target.zip"
 
-            - name: Upload archive for container image
+                  if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+                  if (Test-Path payload) { Remove-Item -Recurse -Force payload }
+                  New-Item -ItemType Directory -Force dist, payload, payload\public | Out-Null
+
+                  Copy-Item "target\$target\release\$binName.exe" "payload\$binName.exe"
+                  Copy-Item -Recurse -Force "public\*" "payload\public\"
+                  if (Test-Path CHANGELOG.md) { Copy-Item CHANGELOG.md payload\CHANGELOG.md }
+                  if (Test-Path README.md) { Copy-Item README.md payload\README.md }
+                  if (Test-Path LICENSE.md) { Copy-Item LICENSE.md payload\LICENSE.md }
+
+                  Compress-Archive -Path "payload\*" -DestinationPath "dist\$archive" -CompressionLevel Optimal
+                  $hash = (Get-FileHash -Algorithm SHA256 -Path "dist\$archive").Hash.ToLowerInvariant()
+                  "$hash  $archive" | Set-Content -Encoding ascii -NoNewline "dist\$archive.sha256"
+                  Add-Content -Encoding ascii "dist\$archive.sha256" ""
+                  Get-ChildItem dist
+                  Get-Content "dist\$archive.sha256"
+
+            - name: Upload packaged release artifact
               uses: actions/upload-artifact@v4
               with:
-                  name: release-musl-${{ matrix.arch }}
-                  path: |
-                      9router-linux-${{ matrix.arch }}.tar.gz
-                      9router-linux-${{ matrix.arch }}.sha256
+                  name: asset-${{ matrix.target }}
+                  path: dist/*
+                  retention-days: 7
+
+            - name: Upload musl alias artifact for Docker image
+              if: matrix.docker_arch != ''
+              uses: actions/upload-artifact@v4
+              with:
+                  name: release-musl-${{ matrix.docker_arch }}
+                  path: docker-artifact/*
                   retention-days: 1
                   if-no-files-found: error
 
+            - name: Upload raw macOS binary for universal lipo build
+              if: matrix.upload_raw_bin
+              uses: actions/upload-artifact@v4
+              with:
+                  name: raw-bin-${{ matrix.target }}
+                  path: target/${{ matrix.target }}/release/9router
+                  retention-days: 1
+
+    macos-universal:
+        name: Build (universal-apple-darwin)
+        needs: [validate, frontend, build]
+        runs-on: macos-15
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.validate.outputs.tag }}
+
+            - name: Download built frontend assets
+              uses: actions/download-artifact@v4
+              with:
+                  name: frontend-public
+                  path: public
+
+            - name: Download Apple Silicon binary
+              uses: actions/download-artifact@v4
+              with:
+                  name: raw-bin-aarch64-apple-darwin
+                  path: raw/aarch64
+
+            - name: Download Intel macOS binary
+              uses: actions/download-artifact@v4
+              with:
+                  name: raw-bin-x86_64-apple-darwin
+                  path: raw/x86_64
+
+            - name: Create universal binary with lipo & package
+              shell: bash
+              env:
+                  TAG: ${{ needs.validate.outputs.tag }}
+              run: |
+                  set -euo pipefail
+                  TARGET="universal-apple-darwin"
+                  ARCHIVE="${BIN_NAME}-${TAG}-${TARGET}.tar.gz"
+                  rm -rf dist payload
+                  mkdir -p dist payload/public
+
+                  lipo -create \
+                      "raw/aarch64/${BIN_NAME}" \
+                      "raw/x86_64/${BIN_NAME}" \
+                      -output "payload/${BIN_NAME}"
+                  chmod 0755 "payload/${BIN_NAME}"
+                  lipo -info "payload/${BIN_NAME}"
+                  "payload/${BIN_NAME}" --version
+
+                  cp -a public/. payload/public/
+                  [ -f CHANGELOG.md ] && cp CHANGELOG.md payload/ || : > payload/CHANGELOG.md
+                  [ -f README.md ] && cp README.md payload/ || true
+                  [ -f LICENSE.md ] && cp LICENSE.md payload/ || true
+
+                  tar -C payload -czf "dist/${ARCHIVE}" .
+                  (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+                  ls -lh dist/
+                  cat "dist/${ARCHIVE}.sha256"
+
+            - name: Upload universal macOS release artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: asset-universal-apple-darwin
+                  path: dist/*
+                  retention-days: 7
+
+    release:
+        name: Assemble Checksums & Publish Release
+        needs: [validate, build, macos-universal]
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.validate.outputs.tag }}
+
+            - name: Download all platform release assets
+              uses: actions/download-artifact@v4
+              with:
+                  pattern: asset-*
+                  path: release-assets
+                  merge-multiple: true
+
+            - name: Assemble SHA256SUMS.txt & copy installer scripts
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  cd release-assets
+                  LC_ALL=C sort -k2 *.tar.gz.sha256 *.zip.sha256 > SHA256SUMS.txt
+                  sha256sum -c SHA256SUMS.txt
+
+                  cp ../scripts/install.sh ./install.sh
+                  cp ../scripts/uninstall.sh ./uninstall.sh
+                  cp ../scripts/install.ps1 ./install.ps1
+                  cp ../scripts/uninstall.ps1 ./uninstall.ps1
+                  chmod 0755 ./install.sh ./uninstall.sh
+
+                  echo "=== Release Assets ==="
+                  ls -lh
+                  echo "=== SHA256SUMS.txt ==="
+                  cat SHA256SUMS.txt
+
+            - name: Upload consolidated release bundle artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: release-bundle-${{ needs.validate.outputs.tag }}
+                  path: release-assets/*
+                  retention-days: 14
+
+            - name: Attest build provenance (SLSA)
+              if: needs.validate.outputs.publish_release == 'true'
+              uses: actions/attest-build-provenance@v2
+              with:
+                  subject-path: |
+                      release-assets/*.tar.gz
+                      release-assets/*.zip
+                      release-assets/SHA256SUMS.txt
+
+            - name: Publish GitHub Release
+              if: needs.validate.outputs.publish_release == 'true'
+              uses: softprops/action-gh-release@v2
+              with:
+                  tag_name: ${{ needs.validate.outputs.tag }}
+                  name: "9router ${{ needs.validate.outputs.tag }}"
+                  prerelease: ${{ needs.validate.outputs.prerelease == 'true' }}
+                  generate_release_notes: true
+                  files: release-assets/*
+                  body: |
+                      ## Quick Install
+
+                      **Linux / macOS / Raspberry Pi (64-bit) / WSL:**
+                      ```sh
+                      curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ needs.validate.outputs.tag }}/install.sh | sh -s -- --version ${{ needs.validate.outputs.tag }}
+                      ```
+
+                      **Windows (PowerShell — x64 & ARM64):**
+                      ```powershell
+                      & ([scriptblock]::Create((irm https://github.com/${{ github.repository }}/releases/download/${{ needs.validate.outputs.tag }}/install.ps1))) -Version ${{ needs.validate.outputs.tag }}
+                      ```
+
+                      **npm (Linux / macOS / Windows):**
+                      ```sh
+                      npm install -g @asepharyana/9router@${{ needs.validate.outputs.version }}
+                      ```
+
+                      **Docker (multi-arch `linux/amd64` & `linux/arm64`):**
+                      ```sh
+                      docker run -d --name 9router -p 20128:20128 -v 9router-data:/var/lib/9router \
+                        ghcr.io/mytheclipse/9router:${{ needs.validate.outputs.version }}
+                      ```
+
+                      **Self-update an existing install:**
+                      ```sh
+                      9router update
+                      ```
+
+                      All archives are verified against `SHA256SUMS.txt` and signed with GitHub build provenance attestations.
+
     docker:
         name: Publish multi-arch GHCR image
-        needs: [validate, build]
+        needs: [validate, build, release]
+        if: needs.validate.outputs.publish_docker == 'true'
         runs-on: ubuntu-24.04
         timeout-minutes: 25
         steps:
@@ -366,7 +698,8 @@ jobs:
 
     publish-npm:
         name: Publish npm wrapper
-        needs: [validate, build]
+        needs: [validate, release]
+        if: needs.validate.outputs.publish_release == 'true'
         runs-on: ubuntu-24.04
         timeout-minutes: 10
         steps:

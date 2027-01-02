@@ -10,3 +10,4 @@ pub mod quota;
 pub mod relay_deploy;
 pub mod storage;
 pub mod tray;
+pub mod update;

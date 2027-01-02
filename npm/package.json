@@ -1,7 +1,7 @@
 {
     "name": "@asepharyana/9router",
     "version": "38.22.7",
-    "description": "Self-hosted AI routing gateway & dashboard (149 providers, OpenAI/Claude/Responses/Gemini compatible) — single Rust binary with npm launcher.",
+    "description": "High-performance native Rust AI routing gateway & dashboard (149 providers, OpenAI/Claude/Responses/Gemini compatible) — enhanced Rust fork of decolua/9router with cross-platform prebuilt binaries.",
     "license": "MIT",
     "author": "Asep Haryana (https://github.com/MythEclipse)",
     "repository": {

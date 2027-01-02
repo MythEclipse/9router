@@ -2,6 +2,7 @@ mod inspire;
 mod legacy;
 mod make_halogen_user;
 mod router;
+mod update;
 
 use laravel::schedule::{self, Schedule};
 

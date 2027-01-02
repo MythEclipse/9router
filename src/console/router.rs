@@ -185,10 +185,30 @@ pub async fn serve(
     /// Run in tray mode (records TRAY_ENABLED for the session).
     #[arg(long)]
     tray: bool,
+    /// Skip the background startup update check.
+    #[arg(long)]
+    skip_update: bool,
     console: &mut Console,
 ) -> laravel::Result<()> {
     if tray {
         unsafe { std::env::set_var("TRAY_ENABLED", "1") };
+    }
+    if !skip_update && !crate::services::update::checks_disabled() {
+        tokio::spawn(async {
+            if let Ok(client) = crate::services::update::build_client()
+                && let Ok(Some(latest)) = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    crate::services::update::check(&client, env!("CARGO_PKG_VERSION")),
+                )
+                .await
+            {
+                let current = env!("CARGO_PKG_VERSION");
+                tracing::info!("A newer 9router release is available: v{current} -> {latest} (run `9router update`)");
+                eprintln!(
+                    "[9router] A newer release is available: v{current} -> {latest}. Run `9router update` to upgrade."
+                );
+            }
+        });
     }
     console.line(format!("Starting 9router on http://{host}:{port}"));
     let address = format!("{host}:{port}");

@@ -262,6 +262,8 @@ pub fn routes(route: &mut Router) {
                 route.put("/locale", admin::locale_update);
                 route.post("/locale", admin::locale_update);
                 route.post("/shutdown", admin::shutdown);
+                route.get("/version/check", health::version_check);
+                route.post("/version/update", health::version_update);
                 route.post("/version/shutdown", admin::shutdown);
                 route.get("/notifications", admin::notifications_index);
                 route.post("/notifications", admin::notifications_store);
