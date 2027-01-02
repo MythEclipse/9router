@@ -46,9 +46,11 @@ fn parse_kiro_payload(data: &Value) -> Value {
                     .get("freeTrialExpiry")
                     .and_then(parse_reset_time)
                     .or_else(|| reset_at.clone());
-                let exp_ms = ft.get("freeTrialExpiry").and_then(crate::services::quota::parse_timestamp_ms);
-                let is_expired = ft_status == "EXPIRED"
-                    || exp_ms.is_some_and(|ms| ms <= chrono::Utc::now().timestamp_millis());
+                let exp_ms = ft
+                    .get("freeTrialExpiry")
+                    .and_then(crate::services::quota::parse_timestamp_ms);
+                let is_expired =
+                    ft_status == "EXPIRED" || exp_ms.is_some_and(|ms| ms <= chrono::Utc::now().timestamp_millis());
                 let fu = ft
                     .get("currentUsageWithPrecision")
                     .and_then(Value::as_f64)
@@ -80,7 +82,10 @@ fn parse_kiro_payload(data: &Value) -> Value {
     })
 }
 
-pub async fn fetch(client: &crate::services::gateway::proxy::RelayClient, connection: &Value) -> Result<(u16, Value), String> {
+pub async fn fetch(
+    client: &crate::services::gateway::proxy::RelayClient,
+    connection: &Value,
+) -> Result<(u16, Value), String> {
     let token = connection
         .get("accessToken")
         .or_else(|| connection.get("apiKey"))

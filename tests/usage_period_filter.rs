@@ -4,10 +4,7 @@ use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
 async fn login(app: &Application) -> laravel::testing::TestResponse {
-    let response = app
-        .post("/api/auth/login")
-        .json(json!({ "password": "123456" }))
-        .await;
+    let response = app.post("/api/auth/login").json(json!({ "password": "123456" })).await;
     response.assert_ok();
     response
 }
@@ -17,7 +14,8 @@ async fn insert_usage(ts: String, model: &str, status: &str, prompt: i64, cached
     let completion = prompt / 10;
     let cost = (prompt / 100) as f64;
     let latency = prompt;
-    let tokens = json!({ "prompt": prompt, "completion": completion, "cached": if cached == 1 { prompt } else { 0 } }).to_string();
+    let tokens = json!({ "prompt": prompt, "completion": completion, "cached": if cached == 1 { prompt } else { 0 } })
+        .to_string();
     let req_id = format!("req-{model}-{prompt}");
     db::query!(
         "INSERT INTO usageHistory (timestamp, provider, model, endpoint, promptTokens, completionTokens, cost, status, tokens, requestId, latencyMs, cached) VALUES ({ts}, {provider}, {model}, '/v1/chat/completions', {prompt}, {completion}, {cost}, {status}, {tokens}, {req_id}, {latency}, {cached})"
@@ -53,14 +51,7 @@ async fn usage_endpoints_filter_by_period(app: Application) {
     insert_usage(ts_45d, "m-45d", "error", 400, 0).await;
     insert_usage(ts_90d, "m-90d", "success", 500, 0).await;
 
-    for (period, expected_requests) in [
-        ("today", 1),
-        ("24h", 1),
-        ("7d", 2),
-        ("30d", 3),
-        ("60d", 4),
-        ("all", 5),
-    ] {
+    for (period, expected_requests) in [("today", 1), ("24h", 1), ("7d", 2), ("30d", 3), ("60d", 4), ("all", 5)] {
         let stats: Value = app
             .get(format!("/api/usage/stats?period={period}"))
             .with_cookies_from(&session)

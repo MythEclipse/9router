@@ -1,6 +1,6 @@
 use app::services::gateway::chat::{
-    DEEPAI_CODE_CONTEXT_BUDGET, DEEPAI_CODE_LANE, apply_deepai_code_headers,
-    check_deepai_code_context_fits, estimate_deepai_code_tokens, prepare_deepai_code_body,
+    DEEPAI_CODE_CONTEXT_BUDGET, DEEPAI_CODE_LANE, apply_deepai_code_headers, check_deepai_code_context_fits,
+    estimate_deepai_code_tokens, prepare_deepai_code_body,
 };
 use app::services::quota::providers_ext::{fetch_deepai_code_from_url, parse_deepai_code_usage_response};
 use axum::Router;
@@ -106,12 +106,16 @@ fn deepai_code_usage_parser_handles_strings_and_empty_allowance() {
     let disabled = parse_deepai_code_usage_response(&json!({ "enabled": false }));
     assert!(disabled["message"].as_str().unwrap().contains("not enabled"));
 
-    let zero = parse_deepai_code_usage_response(&json!({ "enabled": true, "balance": "0.00000", "granted": "0.00000" }));
+    let zero =
+        parse_deepai_code_usage_response(&json!({ "enabled": true, "balance": "0.00000", "granted": "0.00000" }));
     assert!(zero["message"].as_str().unwrap().contains("no daily allowance"));
 }
 
 async fn mock_theos_ok(headers: HeaderMap) -> impl IntoResponse {
-    assert_eq!(headers.get("api-key").and_then(|v| v.to_str().ok()), Some("uuid-test-key"));
+    assert_eq!(
+        headers.get("api-key").and_then(|v| v.to_str().ok()),
+        Some("uuid-test-key")
+    );
     assert_eq!(
         headers.get("x-deepai-code-theos").and_then(|v| v.to_str().ok()),
         Some(DEEPAI_CODE_LANE)

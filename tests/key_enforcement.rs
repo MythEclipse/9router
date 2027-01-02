@@ -170,11 +170,7 @@ async fn key_enforces_allowed_endpoints_by_kind(app: Application) {
         ("/api/v1/systemone", json!({})),
     ] {
         let resp = app.post(path).header("authorization", &media_auth).json(body).await;
-        assert_ne!(
-            resp.status(),
-            403,
-            "media key should not be blocked with 403 on {path}"
-        );
+        assert_ne!(resp.status(), 403, "media key should not be blocked with 403 on {path}");
     }
 
     let chat_key = app::services::storage::api_keys::create(&json!({

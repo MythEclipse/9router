@@ -283,7 +283,11 @@ async fn codebuddy_two_tier_locks_separate_free_and_paid_credits(_app: Applicati
     app::services::gateway::account_rotation::sync_codebuddy_paid_lock("cb-tier-acc", "codebuddy-intl").await;
     let synced_no_reset = providers::get("cb-tier-acc").await.unwrap().unwrap();
     assert!(synced_no_reset.get(MODEL_LOCK_CODEBUDDY_PAID).is_some());
-    assert!(is_conn_locked_for_request("codebuddy-intl", &synced_no_reset, Some("glm-5.2")));
+    assert!(is_conn_locked_for_request(
+        "codebuddy-intl",
+        &synced_no_reset,
+        Some("glm-5.2")
+    ));
 
     // sync_codebuddy_paid_lock clears modelLock___codebuddy_paid when >= 5%
     prime_quota_observation(
@@ -309,7 +313,11 @@ async fn codebuddy_two_tier_locks_separate_free_and_paid_credits(_app: Applicati
     .await;
     let paid_locked = providers::get("cb-tier-acc").await.unwrap().unwrap();
     assert!(paid_locked.get(MODEL_LOCK_CODEBUDDY_PAID).is_some());
-    assert!(is_conn_locked_for_request("codebuddy-intl", &paid_locked, Some("glm-5.2")));
+    assert!(is_conn_locked_for_request(
+        "codebuddy-intl",
+        &paid_locked,
+        Some("glm-5.2")
+    ));
 
     unsafe {
         std::env::remove_var("ACC_PRODUCT_CONFIG_PATH");
@@ -343,15 +351,8 @@ async fn nvidia_provider_never_locks_account(_app: Application) {
         (401, "invalid api key"),
         (500, "internal server error"),
     ] {
-        let decision = mark_account_unavailable(
-            &conn,
-            status,
-            msg,
-            "nvidia",
-            Some("meta/llama-3.3-70b-instruct"),
-            None,
-        )
-        .await;
+        let decision =
+            mark_account_unavailable(&conn, status, msg, "nvidia", Some("meta/llama-3.3-70b-instruct"), None).await;
         assert!(decision.should_fallback);
         assert_eq!(decision.cooldown_ms, 0);
     }
@@ -438,16 +439,8 @@ async fn kiro_and_other_providers_skip_below_five_percent_quota_and_lock_monthly
         }),
     );
 
-    assert!(is_conn_locked_for_request(
-        "kiro",
-        &kiro_low,
-        Some("qwen3-coder-next")
-    ));
-    assert!(!is_conn_locked_for_request(
-        "kiro",
-        &kiro_ok,
-        Some("qwen3-coder-next")
-    ));
+    assert!(is_conn_locked_for_request("kiro", &kiro_low, Some("qwen3-coder-next")));
+    assert!(!is_conn_locked_for_request("kiro", &kiro_ok, Some("qwen3-coder-next")));
 
     let sel = select_ordered_connections("kiro", "kiro", Some("qwen3-coder-next")).await;
     assert_eq!(sel.connections.len(), 1);

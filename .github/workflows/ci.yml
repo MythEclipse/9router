@@ -22,6 +22,7 @@ jobs:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            APP_ENV: testing
         steps:
             - uses: actions/checkout@v7
 

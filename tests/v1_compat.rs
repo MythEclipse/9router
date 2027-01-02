@@ -110,9 +110,7 @@ async fn v1beta_models_and_audio_voices(app: Application) {
     )
     .await;
     let response = app.get("/api/v1beta/models").await;
-    response
-        .assert_ok()
-        .assert_see("models/openai/gpt-4o-mini");
+    response.assert_ok().assert_see("models/openai/gpt-4o-mini");
 
     let voices = app.get("/api/v1/audio/voices").await;
     voices.assert_ok().assert_json_path("voices.0.id", json!("alloy"));

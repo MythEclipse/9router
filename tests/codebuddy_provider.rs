@@ -420,13 +420,18 @@ async fn gateway_strips_agent_identity_sentences_from_system_prompts(app: Applic
     assert_eq!(sent.len(), 1);
     let sys_text = sent[0]["messages"][0]["content"].as_str().unwrap_or("");
     assert!(!sys_text.to_ascii_lowercase().contains("you are hermes"), "{sys_text}");
-    assert!(!sys_text.to_ascii_lowercase().contains("you are an ai agent"), "{sys_text}");
+    assert!(
+        !sys_text.to_ascii_lowercase().contains("you are an ai agent"),
+        "{sys_text}"
+    );
     assert!(
         !sys_text.to_ascii_lowercase().contains("you are a helpful ai assistant"),
         "{sys_text}"
     );
     assert!(
-        !sys_text.to_ascii_lowercase().contains("for help with hermes agent itself"),
+        !sys_text
+            .to_ascii_lowercase()
+            .contains("for help with hermes agent itself"),
         "{sys_text}"
     );
     assert!(sys_text.contains("Always reply in Indonesian."), "{sys_text}");
