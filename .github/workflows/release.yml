@@ -122,14 +122,19 @@ jobs:
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   INPUT_TAG: ${{ inputs.tag }}
+                  VERSION_TAG: ${{ needs.version.outputs.tag }}
                   EVENT: ${{ github.event_name }}
                   REF: ${{ github.ref }}
               run: |
                   set -euo pipefail
-                  if [[ "$EVENT" == "push" ]]; then
-                      [[ "$REF" == refs/tags/v* ]] || { echo "::error::expected a v* tag push"; exit 1; }
+                  if [[ "$EVENT" == "push" && "$REF" == refs/tags/v* ]]; then
                       TAG="${REF#refs/tags/}"
                       git checkout "$REF"
+                  elif [[ "$EVENT" == "push" && "$REF" == refs/heads/master ]]; then
+                      TAG="$VERSION_TAG"
+                      [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version job produced no tag"; exit 1; }
+                      git fetch --force --tags origin "refs/tags/$TAG:refs/tags/$TAG"
+                      git checkout "refs/tags/$TAG"
                   elif [[ -n "$INPUT_TAG" ]]; then
                       TAG="$INPUT_TAG"
                       [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid tag $TAG"; exit 1; }
