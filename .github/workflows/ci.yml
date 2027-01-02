@@ -78,6 +78,9 @@ jobs:
                   name: frontend-build
                   path: public/build
 
+            - name: Setup Bun
+              uses: oven-sh/setup-bun@v2
+
             - name: Check formatting
               run: cargo fmt --check
 
