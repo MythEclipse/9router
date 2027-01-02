@@ -72,6 +72,8 @@ fn v1_routes(route: &mut Router) {
 pub fn routes(route: &mut Router) {
     // Mount OpenAI/Anthropic/Gemini compatibility endpoints at root (`/v1/*`, `/v1beta/*`).
     v1_routes(route);
+    // Also alias `/v1/v1/*` for Anthropic SDK / Claude Code clients configured with `ANTHROPIC_BASE_URL=.../v1`.
+    route.prefix("/v1").group(v1_routes);
 
     // Mount all API endpoints (including `/api/v1/*` and management routes) under `/api`.
     route.prefix("/api").group(|route| {
@@ -93,6 +95,7 @@ pub fn routes(route: &mut Router) {
         route.get("/changelog/api", changelog::api);
 
         v1_routes(route);
+        route.prefix("/v1").group(v1_routes);
 
         // Dashboard management API (session cookie or Halogen User session guarded).
         route

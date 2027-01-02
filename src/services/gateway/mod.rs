@@ -1,5 +1,6 @@
 pub mod account_rotation;
 pub mod chat;
+pub mod claude_compat;
 pub mod compression;
 pub mod kiro;
 pub mod media;

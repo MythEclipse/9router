@@ -330,3 +330,24 @@ async fn gateway_records_request_details_and_access_events(app: Application) {
         .assert_ok()
         .assert_see("/api/request-details");
 }
+
+#[laravel::test]
+async fn v1_v1_messages_alias_routes_to_messages_handler(app: Application) {
+    let base = start_mock().await;
+    seed_openai(&base).await;
+    let created = app::services::storage::api_keys::create(&json!({ "name": "claude-alias" }))
+        .await
+        .unwrap();
+    let key = created["key"].as_str().unwrap();
+    app.post("/v1/v1/messages")
+        .header("x-api-key", key)
+        .header("anthropic-version", "2023-06-01")
+        .json(json!({
+            "model": "openai/gpt-4o-mini",
+            "max_tokens": 16,
+            "messages": [{ "role": "user", "content": "hi" }]
+        }))
+        .await
+        .assert_ok()
+        .assert_json_path("type", json!("message"));
+}

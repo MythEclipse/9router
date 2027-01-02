@@ -524,10 +524,14 @@ pub fn claude_request_to_openai(body: &Value, target_model: &str) -> Value {
             Value::Array(blocks) => {
                 if role == "assistant" {
                     let mut text = String::new();
+                    let mut reasoning = String::new();
                     let mut tool_calls = Vec::new();
                     for block in &blocks {
                         match block.get("type").and_then(Value::as_str) {
                             Some("text") => text.push_str(block.get("text").and_then(Value::as_str).unwrap_or("")),
+                            Some("thinking") => {
+                                reasoning.push_str(block.get("thinking").and_then(Value::as_str).unwrap_or(""))
+                            }
                             Some("tool_use") => tool_calls.push(json!({
                                 "id": block.get("id").and_then(Value::as_str).unwrap_or(""),
                                 "type": "function",
@@ -541,6 +545,9 @@ pub fn claude_request_to_openai(body: &Value, target_model: &str) -> Value {
                     }
                     let mut msg = Map::new();
                     msg.insert("role".into(), json!("assistant"));
+                    if !reasoning.is_empty() {
+                        msg.insert("reasoning_content".into(), json!(reasoning));
+                    }
                     if !text.is_empty() {
                         msg.insert("content".into(), json!(text));
                     }
@@ -549,32 +556,64 @@ pub fn claude_request_to_openai(body: &Value, target_model: &str) -> Value {
                     }
                     messages.push(Value::Object(msg));
                 } else {
+                    let mut user_texts: Vec<String> = Vec::new();
+                    let mut user_parts: Vec<Value> = Vec::new();
+                    let mut has_image = false;
                     for block in &blocks {
                         match block.get("type").and_then(Value::as_str) {
                             Some("tool_result") => {
+                                let mut content_str = text_of_content(block.get("content").unwrap_or(&Value::Null));
+                                if block.get("is_error").and_then(Value::as_bool) == Some(true)
+                                    && !content_str.is_empty()
+                                    && !content_str.starts_with("Error")
+                                    && !content_str.starts_with("[Error]")
+                                {
+                                    content_str = format!("[Error] {content_str}");
+                                }
                                 messages.push(json!({
                                     "role": "tool",
                                     "tool_call_id": block.get("tool_use_id").and_then(Value::as_str).unwrap_or(""),
-                                    "content": text_of_content(block.get("content").unwrap_or(&Value::Null)),
+                                    "content": content_str,
                                 }));
                             }
                             Some("image") => {
-                                let url = block
-                                    .get("source")
-                                    .and_then(|s| s.get("url"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("");
-                                messages.push(json!({
-                                    "role": "user",
-                                    "content": [{ "type": "image_url", "image_url": { "url": url } }],
-                                }));
+                                let url = if let Some(source) = block.get("source") {
+                                    if source.get("type").and_then(Value::as_str) == Some("base64") {
+                                        if let Some(data) =
+                                            source.get("data").and_then(Value::as_str).filter(|s| !s.is_empty())
+                                        {
+                                            let media_type = source
+                                                .get("media_type")
+                                                .and_then(Value::as_str)
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or("image/png");
+                                            format!("data:{media_type};base64,{data}")
+                                        } else {
+                                            String::new()
+                                        }
+                                    } else {
+                                        source.get("url").and_then(Value::as_str).unwrap_or("").to_string()
+                                    }
+                                } else {
+                                    String::new()
+                                };
+                                if !url.is_empty() {
+                                    has_image = true;
+                                    user_parts.push(json!({ "type": "image_url", "image_url": { "url": url } }));
+                                }
                             }
-                            Some("text") => messages.push(json!({
-                                "role": "user",
-                                "content": block.get("text").and_then(Value::as_str).unwrap_or(""),
-                            })),
+                            Some("text") => {
+                                let t = block.get("text").and_then(Value::as_str).unwrap_or("");
+                                user_texts.push(t.to_string());
+                                user_parts.push(json!({ "type": "text", "text": t }));
+                            }
                             _ => {}
                         }
+                    }
+                    if has_image {
+                        messages.push(json!({ "role": "user", "content": user_parts }));
+                    } else if !user_texts.is_empty() {
+                        messages.push(json!({ "role": "user", "content": user_texts.join("\n") }));
                     }
                 }
             }
@@ -602,19 +641,64 @@ pub fn claude_request_to_openai(body: &Value, target_model: &str) -> Value {
     if let Some(tools) = body.get("tools").and_then(Value::as_array) {
         let converted: Vec<Value> = tools
             .iter()
-            .map(|tool| {
-                json!({
+            .filter_map(|tool| {
+                let name = tool
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?;
+                let mut params = tool
+                    .get("input_schema")
+                    .cloned()
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+                if let Some(obj) = params.as_object_mut() {
+                    obj.entry("type".to_string()).or_insert_with(|| json!("object"));
+                    obj.entry("properties".to_string()).or_insert_with(|| json!({}));
+                }
+                Some(json!({
                     "type": "function",
                     "function": {
-                        "name": tool.get("name").and_then(Value::as_str).unwrap_or(""),
+                        "name": name,
                         "description": tool.get("description").and_then(Value::as_str).unwrap_or(""),
-                        "parameters": tool.get("input_schema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
+                        "parameters": params,
                     }
-                })
+                }))
             })
             .collect();
         if !converted.is_empty() {
             out.insert("tools".into(), Value::Array(converted));
+        }
+    }
+    if let Some(choice) = body.get("tool_choice") {
+        if let Some(obj) = choice.as_object() {
+            match obj.get("type").and_then(Value::as_str) {
+                Some("auto") => {
+                    out.insert("tool_choice".into(), json!("auto"));
+                }
+                Some("any") => {
+                    out.insert("tool_choice".into(), json!("required"));
+                }
+                Some("none") => {
+                    out.insert("tool_choice".into(), json!("none"));
+                }
+                Some("tool") => {
+                    if let Some(name) = obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        out.insert(
+                            "tool_choice".into(),
+                            json!({ "type": "function", "function": { "name": name } }),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        } else if choice.is_string() {
+            out.insert("tool_choice".into(), choice.clone());
         }
     }
     Value::Object(out)
@@ -622,6 +706,7 @@ pub fn claude_request_to_openai(body: &Value, target_model: &str) -> Value {
 
 /// OpenAI chat completion response -> Claude Messages response.
 pub fn openai_response_to_claude(body: &Value, model: &str) -> Value {
+    let msg_id = body.get("id").and_then(Value::as_str).unwrap_or("msg");
     let choice = body
         .get("choices")
         .and_then(Value::as_array)
@@ -630,17 +715,26 @@ pub fn openai_response_to_claude(body: &Value, model: &str) -> Value {
         .unwrap_or_else(|| json!({}));
     let message = choice.get("message").cloned().unwrap_or_else(|| json!({}));
     let mut content: Vec<Value> = Vec::new();
+    if let Some(reasoning) = message
+        .get("reasoning_content")
+        .or_else(|| message.get("reasoning"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        content.push(json!({ "type": "thinking", "thinking": reasoning }));
+    }
     if let Some(text) = message.get("content").and_then(Value::as_str)
         && !text.is_empty()
     {
         content.push(json!({ "type": "text", "text": text }));
     }
     if let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) {
-        for call in tool_calls {
+        for (idx, call) in tool_calls.iter().enumerate() {
             let function = call.get("function").cloned().unwrap_or_else(|| json!({}));
+            let raw_id = call.get("id").and_then(Value::as_str).unwrap_or("");
             content.push(json!({
                 "type": "tool_use",
-                "id": call.get("id").and_then(Value::as_str).unwrap_or(""),
+                "id": super::claude_compat::sanitize_tool_use_id(raw_id, msg_id, idx),
                 "name": function.get("name").and_then(Value::as_str).unwrap_or(""),
                 "input": parse_arguments(function.get("arguments").unwrap_or(&Value::Null)),
             }));
@@ -2131,5 +2225,79 @@ mod tests {
         assert!(sse.contains("\"tool_calls\""), "{sse}");
         assert!(sse.contains("\"finish_reason\":\"tool_calls\""), "{sse}");
         assert!(sse.contains("skill_manage"), "{sse}");
+    }
+
+    #[test]
+    fn claude_request_to_openai_handles_thinking_images_tool_results_and_tool_choice() {
+        let req = json!({
+            "model": "claude-opus-5",
+            "max_tokens": 100,
+            "tool_choice": { "type": "any" },
+            "tools": [
+                { "name": "", "input_schema": { "type": "object" } },
+                { "name": "Read", "description": "Read file", "input_schema": {} }
+            ],
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": [
+                        { "type": "thinking", "thinking": "Plan first." },
+                        { "type": "text", "text": "Checking file." },
+                        { "type": "tool_use", "id": "tu_1", "name": "Read", "input": { "file_path": "a.txt" } }
+                    ]
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        { "type": "tool_result", "tool_use_id": "tu_1", "is_error": true, "content": "not found" },
+                        { "type": "text", "text": "Look at this" },
+                        { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": "QUJD" } }
+                    ]
+                }
+            ]
+        });
+        let out = claude_request_to_openai(&req, "oc/model");
+        assert_eq!(out["tool_choice"], "required");
+        assert_eq!(out["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(out["tools"][0]["function"]["name"], "Read");
+        assert_eq!(out["tools"][0]["function"]["parameters"]["type"], "object");
+        assert_eq!(out["messages"][0]["reasoning_content"], "Plan first.");
+        assert_eq!(out["messages"][0]["content"], "Checking file.");
+        assert_eq!(out["messages"][1]["role"], "tool");
+        assert_eq!(out["messages"][1]["content"], "[Error] not found");
+        assert_eq!(out["messages"][2]["role"], "user");
+        assert_eq!(out["messages"][2]["content"][0]["type"], "text");
+        assert_eq!(
+            out["messages"][2]["content"][1]["image_url"]["url"],
+            "data:image/jpeg;base64,QUJD"
+        );
+    }
+
+    #[test]
+    fn openai_response_to_claude_includes_thinking_and_sanitizes_tool_id() {
+        let resp = openai_response_to_claude(
+            &json!({
+                "id": "chatcmpl:1",
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "reasoning_content": "Hmm",
+                        "content": "Done",
+                        "tool_calls": [{
+                            "id": "call:1/a",
+                            "function": { "name": "Bash", "arguments": "{\"command\":\"ls\"}" }
+                        }]
+                    },
+                    "finish_reason": "tool_calls"
+                }]
+            }),
+            "claude-opus-5",
+        );
+        assert_eq!(resp["content"][0]["type"], "thinking");
+        assert_eq!(resp["content"][0]["thinking"], "Hmm");
+        assert_eq!(resp["content"][1]["type"], "text");
+        assert_eq!(resp["content"][2]["type"], "tool_use");
+        assert_eq!(resp["content"][2]["id"], "call_1_a");
+        assert_eq!(resp["stop_reason"], "tool_use");
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -10,6 +10,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
 use crate::services::gateway::account_rotation;
+use crate::services::gateway::claude_compat;
 use crate::services::gateway::kiro;
 use crate::services::gateway::oauth_refresh;
 use crate::services::gateway::opencode;
@@ -2695,6 +2696,11 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
     if targets.is_empty() {
         return Ok(error_response(client, 400, &format!("Model not found: {model_str}")));
     }
+    let client_tools = Arc::new(if client == ClientFormat::Claude {
+        claude_compat::ClientToolCatalog::from_claude_request(&body)
+    } else {
+        claude_compat::ClientToolCatalog::default()
+    });
 
     let mut last_error: Option<String> = None;
     let mut first_request_defect: Option<FailedAttempt> = None;
@@ -3598,6 +3604,7 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
                     endpoint: endpoint.clone(),
                     started,
                     renamed_tools: renamed_tools.clone(),
+                    client_tools: Arc::clone(&client_tools),
                     reasoning_alias_fields: upstream.reasoning_alias_fields,
                     transparent_passthrough,
                 };
@@ -4698,7 +4705,10 @@ pub async fn handle_value(request: Request, client: ClientFormat, mut body: Valu
             if let Some(conn) = upstream.connection.as_ref() {
                 account_rotation::record_account_success(conn, &upstream.provider_id, Some(&target.model_id)).await;
             }
-            let client_json = openai_to_client_response(client, openai_equivalent, &model_name);
+            let mut client_json = openai_to_client_response(client, openai_equivalent, &model_name);
+            if client == ClientFormat::Claude {
+                claude_compat::reconcile_claude_response(&mut client_json, &client_tools);
+            }
             return Ok(Response::new(Json(client_json)));
         }
     }
@@ -5166,8 +5176,21 @@ struct StreamContext {
     endpoint: String,
     started: std::time::Instant,
     renamed_tools: HashMap<String, String>,
+    client_tools: Arc<claude_compat::ClientToolCatalog>,
     reasoning_alias_fields: bool,
     transparent_passthrough: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaudeBlockKind {
+    Thinking,
+    Text,
+}
+
+struct ClaudePendingTool {
+    id: Option<String>,
+    name: String,
+    args: String,
 }
 
 struct SseState {
@@ -5177,9 +5200,13 @@ struct SseState {
     claude_block_started: bool,
     claude_block_index: usize,
     claude_active_block: Option<usize>,
+    claude_active_kind: Option<ClaudeBlockKind>,
     claude_next_block_index: usize,
     claude_tool_blocks: HashMap<usize, usize>,
     claude_tool_ids: HashMap<String, usize>,
+    claude_pending_tools: BTreeMap<usize, ClaudePendingTool>,
+    claude_saw_tool_use: bool,
+    claude_passthrough_tool_buffers: HashMap<usize, (String, String)>,
     openai_tool_indices: HashMap<usize, usize>,
     openai_next_tool_index: usize,
     openai_saw_tool_call: bool,
@@ -5215,9 +5242,13 @@ impl SseState {
             claude_block_started: false,
             claude_block_index: 0,
             claude_active_block: None,
+            claude_active_kind: None,
             claude_next_block_index: 0,
             claude_tool_blocks: HashMap::new(),
             claude_tool_ids: HashMap::new(),
+            claude_pending_tools: BTreeMap::new(),
+            claude_saw_tool_use: false,
+            claude_passthrough_tool_buffers: HashMap::new(),
             openai_tool_indices: HashMap::new(),
             openai_next_tool_index: 0,
             openai_saw_tool_call: false,
@@ -5263,6 +5294,71 @@ fn openai_chunk(state: &SseState, model: &str, delta: Value, finish: Option<&str
 
 fn claude_event(event: &str, payload: Value) -> String {
     format!("event: {event}\ndata: {payload}\n\n")
+}
+
+fn close_claude_active_block(state: &mut SseState, out: &mut Vec<String>) {
+    if let Some(open_idx) = state.claude_active_block.take() {
+        out.push(claude_event(
+            "content_block_stop",
+            json!({ "type": "content_block_stop", "index": open_idx }),
+        ));
+        state.claude_block_started = false;
+        state.claude_active_kind = None;
+    } else if state.claude_block_started {
+        out.push(claude_event(
+            "content_block_stop",
+            json!({ "type": "content_block_stop", "index": state.claude_block_index }),
+        ));
+        state.claude_block_started = false;
+        state.claude_active_kind = None;
+    }
+}
+
+fn flush_claude_pending_tools(ctx: &StreamContext, state: &mut SseState, out: &mut Vec<String>) {
+    if state.claude_pending_tools.is_empty() {
+        return;
+    }
+    let pending_tools = std::mem::take(&mut state.claude_pending_tools);
+    for (tc_index, pending) in pending_tools {
+        let (resolved_name, _) = ctx.client_tools.resolve_tool_name(&pending.name);
+        let id = claude_compat::sanitize_tool_use_id(pending.id.as_deref().unwrap_or(""), &state.id, tc_index);
+        let block_idx = state.claude_next_block_index;
+        state.claude_next_block_index += 1;
+        state.claude_tool_blocks.insert(tc_index, block_idx);
+        state.claude_tool_ids.insert(id.clone(), block_idx);
+        state.claude_saw_tool_use = true;
+        out.push(claude_event(
+            "content_block_start",
+            json!({
+                "type": "content_block_start",
+                "index": block_idx,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": id,
+                    "name": resolved_name,
+                    "input": {},
+                },
+            }),
+        ));
+        let normalized_args = ctx.client_tools.normalize_tool_args_json(&resolved_name, &pending.args);
+        if !normalized_args.is_empty() {
+            out.push(claude_event(
+                "content_block_delta",
+                json!({
+                    "type": "content_block_delta",
+                    "index": block_idx,
+                    "delta": {
+                        "type": "input_json_delta",
+                        "partial_json": normalized_args,
+                    },
+                }),
+            ));
+        }
+        out.push(claude_event(
+            "content_block_stop",
+            json!({ "type": "content_block_stop", "index": block_idx }),
+        ));
+    }
 }
 
 fn transform_line_with_state(
@@ -5601,15 +5697,54 @@ fn transform_openai_payload(
                     }),
                 ));
             }
-            if let Some(text) = delta.get("content").and_then(Value::as_str)
-                && !text.is_empty()
+            if let Some(thinking) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
             {
-                if state.claude_active_block.is_none() && state.claude_tool_blocks.is_empty() {
+                flush_claude_pending_tools(ctx, state, &mut out);
+                if state.claude_active_kind != Some(ClaudeBlockKind::Thinking) {
+                    close_claude_active_block(state, &mut out);
                     let block_idx = state.claude_next_block_index;
                     state.claude_next_block_index += 1;
                     state.claude_block_started = true;
                     state.claude_block_index = block_idx;
                     state.claude_active_block = Some(block_idx);
+                    state.claude_active_kind = Some(ClaudeBlockKind::Thinking);
+                    if state.ttft_ms.is_none() {
+                        state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                    }
+                    out.push(claude_event(
+                        "content_block_start",
+                        json!({
+                            "type": "content_block_start",
+                            "index": block_idx,
+                            "content_block": { "type": "thinking", "thinking": "" },
+                        }),
+                    ));
+                }
+                out.push(claude_event(
+                    "content_block_delta",
+                    json!({
+                        "type": "content_block_delta",
+                        "index": state.claude_block_index,
+                        "delta": { "type": "thinking_delta", "thinking": thinking },
+                    }),
+                ));
+            }
+            if let Some(text) = delta.get("content").and_then(Value::as_str)
+                && !text.is_empty()
+            {
+                flush_claude_pending_tools(ctx, state, &mut out);
+                if state.claude_active_kind != Some(ClaudeBlockKind::Text) {
+                    close_claude_active_block(state, &mut out);
+                    let block_idx = state.claude_next_block_index;
+                    state.claude_next_block_index += 1;
+                    state.claude_block_started = true;
+                    state.claude_block_index = block_idx;
+                    state.claude_active_block = Some(block_idx);
+                    state.claude_active_kind = Some(ClaudeBlockKind::Text);
                     if state.ttft_ms.is_none() {
                         state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
                     }
@@ -5635,6 +5770,7 @@ fn transform_openai_payload(
                 }
             }
             if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                close_claude_active_block(state, &mut out);
                 for tc in tool_calls {
                     let tc_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
                     let tc_name = tc
@@ -5645,99 +5781,71 @@ fn transform_openai_payload(
                     let tc_index = if let Some(explicit) = tc.get("index").and_then(Value::as_u64) {
                         explicit as usize
                     } else if let Some(id) = tc_id
-                        && let Some(&existing_block) = state.claude_tool_ids.get(id)
-                    {
-                        state
-                            .claude_tool_blocks
+                        && let Some((&existing_idx, _)) = state
+                            .claude_pending_tools
                             .iter()
-                            .find_map(|(&k, &v)| (v == existing_block).then_some(k))
-                            .unwrap_or(0)
-                    } else if (tc_id.is_some() || tc_name.is_some()) && !state.claude_tool_blocks.is_empty() {
-                        state.claude_tool_blocks.keys().max().map_or(0, |m| m + 1)
+                            .find(|(_, p)| p.id.as_deref() == Some(id))
+                    {
+                        existing_idx
+                    } else if (tc_id.is_some() || tc_name.is_some()) && !state.claude_pending_tools.is_empty() {
+                        state.claude_pending_tools.keys().max().map_or(0, |m| m + 1)
                     } else {
-                        state.claude_tool_blocks.keys().max().copied().unwrap_or(0)
+                        state.claude_pending_tools.keys().max().copied().unwrap_or(0)
                     };
-                    let block_idx = if let Some(&existing) = state.claude_tool_blocks.get(&tc_index) {
-                        existing
-                    } else {
-                        if let Some(open_idx) = state.claude_active_block.take() {
-                            out.push(claude_event(
-                                "content_block_stop",
-                                json!({ "type": "content_block_stop", "index": open_idx }),
-                            ));
-                            state.claude_block_started = false;
+                    if state.ttft_ms.is_none() {
+                        state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
+                    }
+                    state.claude_saw_tool_use = true;
+                    let entry = state
+                        .claude_pending_tools
+                        .entry(tc_index)
+                        .or_insert_with(|| ClaudePendingTool {
+                            id: None,
+                            name: String::new(),
+                            args: String::new(),
+                        });
+                    if let Some(id) = tc_id
+                        && entry.id.is_none()
+                    {
+                        entry.id = Some(id.to_string());
+                    }
+                    if let Some(name) = tc_name {
+                        if entry.name.is_empty() {
+                            entry.name = name.to_string();
+                        } else if entry.name != name {
+                            entry.name.push_str(name);
                         }
-                        let new_idx = state.claude_next_block_index;
-                        state.claude_next_block_index += 1;
-                        state.claude_tool_blocks.insert(tc_index, new_idx);
-                        state.claude_active_block = Some(new_idx);
-                        if state.ttft_ms.is_none() {
-                            state.ttft_ms = Some(ctx.started.elapsed().as_millis() as i64);
-                        }
-                        let id = tc_id
-                            .map(str::to_string)
-                            .unwrap_or_else(|| format!("toolu_{}_{tc_index}", state.id));
-                        state.claude_tool_ids.insert(id.clone(), new_idx);
-                        let name = tc_name.unwrap_or("");
-                        out.push(claude_event(
-                            "content_block_start",
-                            json!({
-                                "type": "content_block_start",
-                                "index": new_idx,
-                                "content_block": {
-                                    "type": "tool_use",
-                                    "id": id,
-                                    "name": name,
-                                    "input": {},
-                                },
-                            }),
-                        ));
-                        new_idx
-                    };
+                    }
                     if let Some(args) =
                         tool_args_string(tc.get("function").and_then(|f| f.get("arguments"))).filter(|s| !s.is_empty())
                     {
-                        out.push(claude_event(
-                            "content_block_delta",
-                            json!({
-                                "type": "content_block_delta",
-                                "index": block_idx,
-                                "delta": {
-                                    "type": "input_json_delta",
-                                    "partial_json": args,
-                                },
-                            }),
-                        ));
+                        entry.args.push_str(&args);
                     }
                 }
             }
             if finish.is_some() {
                 state.finished = true;
-                if let Some(open_idx) = state.claude_active_block.take() {
-                    out.push(claude_event(
-                        "content_block_stop",
-                        json!({ "type": "content_block_stop", "index": open_idx }),
-                    ));
-                    state.claude_block_started = false;
-                } else if state.claude_block_started {
-                    out.push(claude_event(
-                        "content_block_stop",
-                        json!({ "type": "content_block_stop", "index": 0 }),
-                    ));
-                    state.claude_block_started = false;
-                }
+                close_claude_active_block(state, &mut out);
+                flush_claude_pending_tools(ctx, state, &mut out);
                 let stop_reason = match finish.as_deref() {
                     Some("length") => "max_tokens",
                     Some("tool_calls") => "tool_use",
-                    _ if !state.claude_tool_blocks.is_empty() => "tool_use",
+                    _ if state.claude_saw_tool_use || !state.claude_tool_blocks.is_empty() => "tool_use",
                     _ => "end_turn",
                 };
+                let mut usage_obj = json!({ "output_tokens": *usage_completion });
+                if *usage_prompt > 0 || state.cached_tokens > 0 {
+                    usage_obj["input_tokens"] = json!((*usage_prompt).saturating_sub(state.cached_tokens));
+                    if state.cached_tokens > 0 {
+                        usage_obj["cache_read_input_tokens"] = json!(state.cached_tokens);
+                    }
+                }
                 out.push(claude_event(
                     "message_delta",
                     json!({
                         "type": "message_delta",
                         "delta": { "stop_reason": stop_reason, "stop_sequence": null },
-                        "usage": { "output_tokens": *usage_completion },
+                        "usage": usage_obj,
                     }),
                 ));
                 out.push(claude_event("message_stop", json!({ "type": "message_stop" })));
@@ -5983,7 +6091,32 @@ fn transform_claude_payload(
         }
         "content_block_start" => {
             if ctx.client == ClientFormat::Claude {
-                state.claude_active_block = Some(payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize);
+                let block_idx = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                state.claude_active_block = Some(block_idx);
+                if !ctx.client_tools.is_empty()
+                    && let Some(block) = payload.get("content_block").and_then(Value::as_object)
+                    && block.get("type").and_then(Value::as_str) == Some("tool_use")
+                {
+                    let mut rewritten = payload.clone();
+                    if let Some(rb) = rewritten.get_mut("content_block").and_then(Value::as_object_mut) {
+                        let raw_name = rb.get("name").and_then(Value::as_str).unwrap_or("");
+                        let (resolved_name, _) = ctx.client_tools.resolve_tool_name(raw_name);
+                        rb.insert("name".into(), json!(resolved_name));
+                        let raw_id = rb.get("id").and_then(Value::as_str).unwrap_or("");
+                        let sanitized_id = claude_compat::sanitize_tool_use_id(raw_id, &state.id, block_idx);
+                        rb.insert("id".into(), json!(sanitized_id));
+                        if let Some(input) = rb.get_mut("input")
+                            && input.as_object().is_some_and(|m| !m.is_empty())
+                        {
+                            ctx.client_tools.normalize_tool_input(&resolved_name, input);
+                        }
+                        state
+                            .claude_passthrough_tool_buffers
+                            .insert(block_idx, (resolved_name, String::new()));
+                    }
+                    state.claude_saw_tool_use = true;
+                    return vec![claude_event(event_type, rewritten)];
+                }
                 return vec![claude_event(event_type, payload.clone())];
             }
             if matches!(ctx.client, ClientFormat::OpenAi | ClientFormat::Responses)
@@ -6093,6 +6226,13 @@ fn transform_claude_payload(
                         }
                         if let Some(s) = delta.get("partial_json").and_then(Value::as_str) {
                             state.est_completion_bytes += s.len();
+                            let block_idx = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            if delta.get("type").and_then(Value::as_str) == Some("input_json_delta")
+                                && let Some((_, buf)) = state.claude_passthrough_tool_buffers.get_mut(&block_idx)
+                            {
+                                buf.push_str(s);
+                                return Vec::new();
+                            }
                         }
                         return vec![claude_event("content_block_delta", payload.clone())];
                     }
@@ -6102,8 +6242,29 @@ fn transform_claude_payload(
         }
         "content_block_stop" => {
             if ctx.client == ClientFormat::Claude {
+                let block_idx = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 state.claude_active_block = None;
                 state.claude_block_started = false;
+                state.claude_active_kind = None;
+                if let Some((resolved_name, raw_args)) = state.claude_passthrough_tool_buffers.remove(&block_idx) {
+                    let mut out = Vec::new();
+                    let normalized_args = ctx.client_tools.normalize_tool_args_json(&resolved_name, &raw_args);
+                    if !normalized_args.is_empty() {
+                        out.push(claude_event(
+                            "content_block_delta",
+                            json!({
+                                "type": "content_block_delta",
+                                "index": block_idx,
+                                "delta": {
+                                    "type": "input_json_delta",
+                                    "partial_json": normalized_args,
+                                },
+                            }),
+                        ));
+                    }
+                    out.push(claude_event(event_type, payload.clone()));
+                    return out;
+                }
                 return vec![claude_event(event_type, payload.clone())];
             }
             Vec::new()
@@ -6345,19 +6506,10 @@ fn finish_stream(ctx: &StreamContext, state: &mut SseState, usage_prompt: i64, u
                     }),
                 ));
             }
-            if let Some(open_idx) = state.claude_active_block.take() {
-                out.push(claude_event(
-                    "content_block_stop",
-                    json!({ "type": "content_block_stop", "index": open_idx }),
-                ));
-            } else if state.claude_block_started {
-                out.push(claude_event(
-                    "content_block_stop",
-                    json!({ "type": "content_block_stop", "index": 0 }),
-                ));
-            }
+            close_claude_active_block(state, &mut out);
+            flush_claude_pending_tools(ctx, state, &mut out);
             if !state.saw_finish_reason {
-                let stop_reason = if !state.claude_tool_blocks.is_empty() {
+                let stop_reason = if state.claude_saw_tool_use || !state.claude_tool_blocks.is_empty() {
                     "tool_use"
                 } else {
                     "end_turn"
@@ -7248,6 +7400,7 @@ mod tests {
             endpoint: "/v1/messages".to_string(),
             started: std::time::Instant::now(),
             renamed_tools: HashMap::new(),
+            client_tools: Arc::new(claude_compat::ClientToolCatalog::default()),
             reasoning_alias_fields: false,
             transparent_passthrough: false,
         };
@@ -7314,6 +7467,166 @@ mod tests {
     }
 
     #[test]
+    fn openai_stream_remaps_opencode_tools_and_thinking_to_claude_blocks() {
+        let catalog = claude_compat::ClientToolCatalog::from_claude_request(&json!({
+            "tools": [
+                {
+                    "name": "Bash",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": { "command": { "type": "string" } },
+                        "required": ["command"],
+                        "additionalProperties": false
+                    }
+                },
+                {
+                    "name": "Read",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": { "file_path": { "type": "string" } },
+                        "required": ["file_path"],
+                        "additionalProperties": false
+                    }
+                }
+            ]
+        }));
+        let ctx = StreamContext {
+            upstream: UpstreamFormat::OpenAi,
+            client: ClientFormat::Claude,
+            model: "oc/test".to_string(),
+            requested_model: "claude-opus-5".to_string(),
+            is_combo: false,
+            provider: "opencode".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/messages".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            client_tools: Arc::new(catalog),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut state = SseState::new();
+        let (mut p, mut c) = (0, 0);
+        let mut events = Vec::new();
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({ "choices": [{ "delta": { "reasoning_content": "Let me inspect" } }] }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({ "choices": [{ "delta": { "content": "Checking." } }] }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        // Interleaved parallel tool calls
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({ "choices": [{ "delta": { "tool_calls": [
+                { "index": 0, "id": "call_0", "function": { "name": "shell", "arguments": "{\"command\":\"ls\"," } },
+                { "index": 1, "id": "call_1", "function": { "name": "read", "arguments": "{\"path\":" } }
+            ] } }] }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_openai_payload(
+            &ctx,
+            &json!({ "choices": [{ "delta": { "tool_calls": [
+                { "index": 0, "function": { "arguments": "\"workdir\":\"/tmp\"}" } },
+                { "index": 1, "function": { "arguments": "\"README.md\"}" } }
+            ] }, "finish_reason": "tool_calls" }] }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+
+        let joined = events.join("");
+        assert!(joined.contains("\"type\":\"thinking\""), "{joined}");
+        assert!(joined.contains("\"thinking\":\"Let me inspect\""), "{joined}");
+        assert!(joined.contains("\"type\":\"text\""), "{joined}");
+        assert!(joined.contains("\"name\":\"Bash\""), "{joined}");
+        assert!(joined.contains("cd '/tmp' && ls"), "{joined}");
+        assert!(joined.contains("\"name\":\"Read\""), "{joined}");
+        assert!(joined.contains("\\\"file_path\\\":\\\"README.md\\\""), "{joined}");
+        assert!(joined.contains("\"stop_reason\":\"tool_use\""), "{joined}");
+    }
+
+    #[test]
+    fn claude_upstream_stream_remaps_tool_names_and_normalizes_args() {
+        let catalog = claude_compat::ClientToolCatalog::from_claude_request(&json!({
+            "tools": [
+                {
+                    "name": "Read",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": { "file_path": { "type": "string" } },
+                        "required": ["file_path"],
+                        "additionalProperties": false
+                    }
+                }
+            ]
+        }));
+        let ctx = StreamContext {
+            upstream: UpstreamFormat::Claude,
+            client: ClientFormat::Claude,
+            model: "oc/test".to_string(),
+            requested_model: "claude-opus-5".to_string(),
+            is_combo: false,
+            provider: "opencode".to_string(),
+            connection_id: None,
+            api_key_id: None,
+            endpoint: "/v1/messages".to_string(),
+            started: std::time::Instant::now(),
+            renamed_tools: HashMap::new(),
+            client_tools: Arc::new(catalog),
+            reasoning_alias_fields: false,
+            transparent_passthrough: false,
+        };
+        let mut state = SseState::new();
+        let (mut p, mut c) = (0, 0);
+        let mut events = Vec::new();
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": { "type": "tool_use", "id": "tu:1", "name": "read", "input": {} }
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": { "type": "input_json_delta", "partial_json": "{\"path\":\"Cargo.toml\"}" }
+            }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+        events.extend(transform_claude_payload(
+            &ctx,
+            &json!({ "type": "content_block_stop", "index": 0 }),
+            &mut state,
+            &mut p,
+            &mut c,
+        ));
+
+        let joined = events.join("");
+        assert!(joined.contains("\"name\":\"Read\""), "{joined}");
+        assert!(joined.contains("\"id\":\"tu_1\""), "{joined}");
+        assert!(joined.contains("\\\"file_path\\\":\\\"Cargo.toml\\\""), "{joined}");
+    }
+
+    #[test]
     fn claude_stream_tool_use_translates_to_openai_tool_calls() {
         let ctx = StreamContext {
             upstream: UpstreamFormat::Claude,
@@ -7327,6 +7640,7 @@ mod tests {
             endpoint: "/v1/chat/completions".to_string(),
             started: std::time::Instant::now(),
             renamed_tools: HashMap::new(),
+            client_tools: Arc::new(claude_compat::ClientToolCatalog::default()),
             reasoning_alias_fields: false,
             transparent_passthrough: false,
         };
@@ -7414,6 +7728,7 @@ mod tests {
             endpoint: "/v1/chat/completions".to_string(),
             started: std::time::Instant::now(),
             renamed_tools: HashMap::new(),
+            client_tools: Arc::new(claude_compat::ClientToolCatalog::default()),
             reasoning_alias_fields: false,
             transparent_passthrough: false,
         };
@@ -7463,6 +7778,7 @@ mod tests {
             endpoint: "/v1/responses".to_string(),
             started: std::time::Instant::now(),
             renamed_tools: HashMap::new(),
+            client_tools: Arc::new(claude_compat::ClientToolCatalog::default()),
             reasoning_alias_fields: false,
             transparent_passthrough: false,
         };
@@ -7540,6 +7856,7 @@ mod tests {
             endpoint: "/v1/responses".to_string(),
             started: std::time::Instant::now(),
             renamed_tools: HashMap::new(),
+            client_tools: Arc::new(claude_compat::ClientToolCatalog::default()),
             reasoning_alias_fields: false,
             transparent_passthrough: false,
         };
@@ -7616,6 +7933,7 @@ mod tests {
             endpoint: "/v1/chat/completions".to_string(),
             started: std::time::Instant::now(),
             renamed_tools: HashMap::new(),
+            client_tools: Arc::new(claude_compat::ClientToolCatalog::default()),
             reasoning_alias_fields: false,
             transparent_passthrough: false,
         };
@@ -7641,6 +7959,7 @@ mod tests {
             endpoint: "/v1/messages".to_string(),
             started: std::time::Instant::now(),
             renamed_tools: HashMap::new(),
+            client_tools: Arc::new(claude_compat::ClientToolCatalog::default()),
             reasoning_alias_fields: false,
             transparent_passthrough: false,
         };
