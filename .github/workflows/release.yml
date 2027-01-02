@@ -29,12 +29,15 @@ concurrency:
 jobs:
     version:
         name: Bump version and push tag
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: >-
+            github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+            !startsWith(github.event.head_commit.message, 'chore(release): v')
         runs-on: ubuntu-24.04
         timeout-minutes: 15
         outputs:
             version: ${{ steps.bump.outputs.version }}
             tag: ${{ steps.bump.outputs.tag }}
+            bumped: ${{ steps.bump.outputs.bumped }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -51,12 +54,16 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
                   set -euo pipefail
-                  # Guard against re-tagging forever after our own manifest bump
-                  # commit lands on master (no [skip ci], so the tag push runs).
+                  # The tag push from this job uses GITHUB_TOKEN, which never
+                  # triggers a new workflow run. The same master-push run must
+                  # therefore continue into validate -> build -> docker -> npm
+                  # using the tag emitted here.
+                  bumped=false
                   subject=$(git log -1 --format=%s)
                   author=$(git log -1 --format=%an)
                   if [[ "$subject" =~ ^chore\(release\):\ v[0-9]+\.[0-9]+\.[0-9]+$ && "$author" == "github-actions[bot]" ]]; then
                       echo "HEAD is already an automated release commit; skipping bump"
+                      echo "bumped=$bumped" >> "$GITHUB_OUTPUT"
                       exit 0
                   fi
 
@@ -80,6 +87,7 @@ jobs:
                   fi
                   git push origin HEAD:master
                   git push origin "v$VERSION"
+                  echo "bumped=true" >> "$GITHUB_OUTPUT"
 
                   gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
                     || gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
@@ -89,12 +97,12 @@ jobs:
     validate:
         name: Validate release tag
         needs: version
-        # A tag push skips the branch-only version job, so explicitly allow
-        # that skipped dependency while still blocking on a failed version job.
+        # The master-push run only proceeds when version actually cut a tag;
+        # tag pushes and manual dispatch skip the branch-only version job.
         if: >-
             always() &&
             (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' ||
-             (github.ref == 'refs/heads/master' && needs.version.result == 'success'))
+             (github.ref == 'refs/heads/master' && needs.version.result == 'success' && needs.version.outputs.bumped == 'true'))
         runs-on: ubuntu-24.04
         timeout-minutes: 10
         outputs:
@@ -114,14 +122,19 @@ jobs:
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   INPUT_TAG: ${{ inputs.tag }}
+                  VERSION_TAG: ${{ needs.version.outputs.tag }}
                   EVENT: ${{ github.event_name }}
                   REF: ${{ github.ref }}
               run: |
                   set -euo pipefail
-                  if [[ "$EVENT" == "push" ]]; then
-                      [[ "$REF" == refs/tags/v* ]] || { echo "::error::expected a v* tag push"; exit 1; }
+                  if [[ "$EVENT" == "push" && "$REF" == refs/tags/v* ]]; then
                       TAG="${REF#refs/tags/}"
                       git checkout "$REF"
+                  elif [[ "$EVENT" == "push" && "$REF" == refs/heads/master ]]; then
+                      TAG="$VERSION_TAG"
+                      [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version job produced no tag"; exit 1; }
+                      git fetch --force --tags origin "refs/tags/$TAG:refs/tags/$TAG"
+                      git checkout "refs/tags/$TAG"
                   elif [[ -n "$INPUT_TAG" ]]; then
                       TAG="$INPUT_TAG"
                       [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid tag $TAG"; exit 1; }
