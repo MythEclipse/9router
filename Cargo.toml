@@ -1,6 +1,6 @@
 [package]
 name = "nine-router"
-version = "38.24.0"
+version = "38.24.1"
 description = "High-performance native Rust AI routing gateway & dashboard (149 providers, OpenAI/Claude/Responses/Gemini compatible) — enhanced Rust fork of decolua/9router."
 edition = "2024"
 rust-version = "1.99"
