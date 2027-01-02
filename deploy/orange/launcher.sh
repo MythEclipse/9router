@@ -24,4 +24,7 @@ if [ ! -x "$BIN" ]; then
 fi
 
 cd "$APP_DIR"
-exec "$BIN" --host "$HOST" --port "$PORT" "$@"
+if [ "$#" -eq 0 ] || [ "${1#-}" != "$1" ]; then
+  exec "$BIN" serve --host "$HOST" --port "$PORT" "$@"
+fi
+exec "$BIN" "$@"

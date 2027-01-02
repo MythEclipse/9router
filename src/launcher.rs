@@ -104,6 +104,20 @@ fn run_child(args: &[String]) -> ExitCode {
     }
 }
 
+fn exec_or_run(args: &[String]) -> ExitCode {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let error = Command::new(exe()).args(args).exec();
+        eprintln!("Failed to launch 9router: {error}");
+        ExitCode::FAILURE
+    }
+    #[cfg(not(unix))]
+    {
+        run_child(args)
+    }
+}
+
 fn spawn_background(port: u16, host: &str, tray: bool, skip_update: bool) -> ExitCode {
     let log_dir = std::env::var("DATA_DIR")
         .ok()
@@ -173,7 +187,7 @@ fn menu() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         match line.trim() {
-            "1" => return run_child(&["serve".to_string()]),
+            "1" => return exec_or_run(&["serve".to_string()]),
             "2" => return spawn_background(20128, "0.0.0.0", false, false),
             "3" => {
                 let _ = run_child(&["connect".to_string()]);
@@ -235,7 +249,7 @@ pub fn run() -> Option<ExitCode> {
                 if skip_update {
                     args.push("--skip-update".to_string());
                 }
-                Some(run_child(&args))
+                Some(exec_or_run(&args))
             }
         }
     }
