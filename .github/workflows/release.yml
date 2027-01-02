@@ -88,7 +88,13 @@ jobs:
 
     validate:
         name: Validate release tag
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        needs: version
+        # A tag push skips the branch-only version job, so explicitly allow
+        # that skipped dependency while still blocking on a failed version job.
+        if: >-
+            always() &&
+            (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' ||
+             (github.ref == 'refs/heads/master' && needs.version.result == 'success'))
         runs-on: ubuntu-24.04
         timeout-minutes: 10
         outputs:
