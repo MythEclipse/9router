@@ -1,3 +1,9 @@
+# [Unreleased]
+
+## Fixes
+
+- CI/release: `validate` no longer depends on `version`, so `v*` tag pushes build the musl binaries and publish the multi-arch Docker image instead of being skipped.
+
 # v37.26.0 (2026-12-24) · 1 commit
 
 ## Features

@@ -1,0 +1,73 @@
+name: CI
+
+on:
+    pull_request:
+    push:
+        branches: [master]
+    workflow_dispatch:
+
+concurrency:
+    group: ci-${{ github.head_ref || github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    rust:
+        name: Rust (fmt, clippy, test)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 30
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  key: verify-linux
+                  cache-on-failure: true
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - name: Lint
+              run: cargo clippy --all-targets --locked -- -D warnings
+
+            - name: Test
+              run: cargo test --locked
+
+    frontend:
+        name: Frontend (pnpm build)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: pnpm/action-setup@v4
+              with:
+                  version: 12
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: pnpm
+
+            - name: Install frontend dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Build frontend
+              run: pnpm run build
+
+            - name: Verify build assets
+              run: |
+                  set -euo pipefail
+                  test -f public/build/halogen-extensions/extensions.js
+                  test -f public/build/halogen-extensions/manifest.json
+                  test -f public/build/halogen/theme.css
